@@ -15,12 +15,24 @@
         </nav>
       </div>
 
-      <!-- Role Info Badge -->
-      <div class="badge-role-info shadow-sm d-flex align-items-center gap-2 px-3 py-2 rounded-pill d-none d-md-flex">
-        <i :class="canEdit ? 'bi-shield-check text-success' : 'bi-info-circle text-primary'"></i>
-        <span class="small fw-semibold text-secondary">
-          Role: <span class="text-uppercase text-dark font-monospace">{{ auth.userRole || 'staff' }}</span>
-        </span>
+      <!-- Role & Access Info -->
+      <div class="d-flex align-items-center gap-2">
+        <button
+          v-if="isSupervisor"
+          class="btn btn-sm btn-outline-dark shadow-sm d-flex align-items-center gap-2 px-3 py-2 rounded-pill fw-semibold"
+          @click="openAccessModal"
+          title="Atur siapa saja yang bisa mengedit data layanan dan informasi operasional"
+        >
+          <i class="bi bi-shield-lock-fill text-gold"></i>
+          <span>Kelola Akses Edit</span>
+        </button>
+
+        <div class="badge-role-info shadow-sm d-flex align-items-center gap-2 px-3 py-2 rounded-pill d-none d-md-flex">
+          <i :class="canEdit ? 'bi-shield-check text-success' : 'bi-info-circle text-primary'"></i>
+          <span class="small fw-semibold text-secondary">
+            Role: <span class="text-uppercase text-dark font-monospace">{{ auth.userRole || 'staff' }}</span>
+          </span>
+        </div>
       </div>
     </div>
 
@@ -67,44 +79,210 @@
                 </div>
                 <div class="d-flex align-items-center gap-2 w-100 w-md-auto justify-content-between justify-content-md-end ms-0 ms-md-auto">
                   <!-- Search Input -->
-                  <div v-if="!editingStateOps" class="input-group input-group-sm position-relative flex-grow-1 flex-md-grow-0 search-input-container">
-                    <span class="input-group-text bg-transparent border-end-0 text-muted rounded-start-pill"><i class="bi bi-search"></i></span>
+                  <div class="input-group position-relative shadow-sm rounded-pill flex-grow-1 flex-md-grow-0" style="max-width: 220px; height: 36px;">
+                    <span class="input-group-text bg-white border-0 text-muted rounded-start-pill py-1"><i class="bi bi-search small"></i></span>
                     <input
                       v-model="searchQueryOps"
                       type="text"
-                      class="form-control border-start-0 ps-2 form-control-sm border-gold-subtle rounded-end-pill pe-5 search-input-custom"
+                      class="form-control border-0 ps-1 rounded-end-pill pe-5 search-input-custom bg-white py-1"
+                      style="height: 36px; font-size: 0.85rem;"
                       placeholder="Cari Topik..."
                     />
                     <button v-if="searchQueryOps" class="btn btn-link text-muted border-0 p-1 px-2 position-absolute end-0 top-50 translate-middle-y z-3" @click="searchQueryOps = ''">
                       <i class="bi bi-x fs-6"></i>
                     </button>
                   </div>
-                  <!-- Edit Button -->
+                  <!-- Atur Urutan Button -->
+                  <button
+                    v-if="canEdit && data.opsTopics?.length > 1"
+                    class="btn btn-outline-secondary btn-sm px-3 d-flex align-items-center justify-content-center gap-2 text-nowrap rounded-3"
+                    style="height: 36px;"
+                    @click="openReorderOpsModal"
+                    title="Atur susunan letak posisi card manual"
+                  >
+                    <i class="bi bi-arrow-down-up text-gold"></i> Atur Urutan
+                  </button>
+                  <!-- Tambah Topik Button -->
                   <button
                     v-if="canEdit"
-                    class="btn btn-sm btn-outline-gold px-3 d-flex align-items-center gap-1 rounded-pill text-nowrap btn-edit-responsive d-none d-md-flex"
-                    @click="toggleEditOps"
+                    class="btn btn-gold btn-sm px-3 d-flex align-items-center justify-content-center gap-2 text-nowrap"
+                    style="height: 36px;"
+                    @click="openAddTopicModal"
                   >
-                    <i :class="['bi', editingStateOps ? 'bi-eye' : 'bi-pencil-square']"></i>
-                    {{ editingStateOps ? 'Selesai Edit' : 'Edit' }}
+                    <i class="bi bi-plus-circle"></i> Tambah Topik
                   </button>
                 </div>
               </div>
 
-              <!-- Text Area Editor (Supervisor) -->
-              <div v-if="editingStateOps" class="mb-3">
-                <textarea v-model="formOpsSOP" class="form-control font-monospace mb-2" rows="18"></textarea>
-                <div class="d-flex justify-content-end gap-2">
-                  <button class="btn btn-secondary btn-sm px-3" @click="cancelEditOps">Batal</button>
-                  <button class="btn btn-gold btn-sm px-3" :disabled="saving" @click="saveOpsSOP">
-                    <span v-if="saving" class="spinner-border spinner-border-sm me-1"></span>
-                    Simpan
-                  </button>
-                </div>
+              <!-- Case 1: Belum ada data di database -->
+              <div v-if="!data.opsTopics?.length" class="text-center py-5 border rounded-4 bg-light shadow-sm">
+                <i class="bi bi-journal-x fs-1 text-gold-subtle d-block mb-3"></i>
+                <h6 class="fw-bold text-secondary">Belum ada data topik operasional</h6>
+                <p class="text-muted small mb-0">Klik tombol "Tambah Topik" untuk menambahkan alur kerja baru.</p>
               </div>
 
-              <!-- Display Content (Structured Cards Layout) -->
-              <div v-else class="content-preview" v-html="parsedOpsSOP"></div>
+              <!-- Case 2: Ada data, tapi tidak cocok dengan filter pencarian -->
+              <div v-else-if="!filteredOpsTopics.length" class="text-center py-5 border rounded-4 bg-light shadow-sm">
+                <i class="bi bi-search fs-1 text-gold-subtle d-block mb-3"></i>
+                <h6 class="fw-bold text-secondary">Tidak ada topik yang cocok dengan pencarian "{{ searchQueryOps }}"</h6>
+                <p class="text-muted small mb-0">Coba gunakan kata kunci pencarian lainnya.</p>
+              </div>
+
+              <!-- Case 3: Topic Cards Masonry Grid (Desktop 2-Kolom, Mobile 1-Kolom Bebas Gap) -->
+              <div v-else>
+                <!-- Desktop 2-Column Masonry (Screen >= 992px) -->
+                <div class="d-none d-lg-flex row g-4 align-items-start">
+                  <!-- Kolom Kiri -->
+                  <div class="col-6 d-flex flex-column gap-4">
+                    <div v-for="topic in colLeftOpsTopics" :key="topic.id" class="w-100">
+                      <div class="card border border-light-subtle p-3 p-md-4 shadow-sm rounded-4 interactive-card position-relative bg-white">
+                        <!-- Card Header -->
+                        <div class="d-flex align-items-center justify-content-between pb-3 mb-3 border-bottom border-light">
+                          <div class="d-flex align-items-center gap-2.5">
+                            <div class="sop-icon-circle bg-light rounded-circle d-flex align-items-center justify-content-center shadow-xs flex-shrink-0" style="width: 40px; height: 40px;">
+                              <i :class="['bi', topic.icon || 'bi-journal-check', 'fs-5', 'text-' + (topic.color || 'gold')]"></i>
+                            </div>
+                            <h5 class="fw-extrabold text-dark mb-0" style="font-size: 1rem;" v-html="highlightText(topic.title, searchQueryOps)"></h5>
+                          </div>
+
+                          <!-- Dropdown Actions -->
+                          <div v-if="canEdit" class="dropdown flex-shrink-0">
+                            <button class="btn btn-link text-muted p-1 border-0" type="button" data-bs-toggle="dropdown" aria-expanded="false">
+                              <i class="bi bi-three-dots-vertical fs-6"></i>
+                            </button>
+                            <ul class="dropdown-menu dropdown-menu-end shadow border-0 py-2">
+                              <li>
+                                <a class="dropdown-item d-flex align-items-center gap-2 py-2" href="#" @click.prevent="openEditTopicModal(topic)">
+                                  <i class="bi bi-pencil text-primary"></i> Edit Topik
+                                </a>
+                              </li>
+                              <li>
+                                <a class="dropdown-item d-flex align-items-center gap-2 py-2" href="#" @click.prevent="moveTopicInList(topic.id, 'up')">
+                                  <i class="bi bi-arrow-up text-secondary"></i> Geser ke Atas
+                                </a>
+                              </li>
+                              <li>
+                                <a class="dropdown-item d-flex align-items-center gap-2 py-2" href="#" @click.prevent="moveTopicInList(topic.id, 'down')">
+                                  <i class="bi bi-arrow-down text-secondary"></i> Geser ke Bawah
+                                </a>
+                              </li>
+                              <li><hr class="dropdown-divider my-1"></li>
+                              <li>
+                                <a class="dropdown-item text-danger d-flex align-items-center gap-2 py-2" href="#" @click.prevent="deleteTopicItem(topic)">
+                                  <i class="bi bi-trash text-danger"></i> Hapus Topik
+                                </a>
+                              </li>
+                            </ul>
+                          </div>
+                        </div>
+
+                        <!-- Card Body -->
+                        <div class="sop-card-body small text-secondary-emphasis lh-relaxed" v-html="renderTopicContent(topic.content, searchQueryOps)"></div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Kolom Kanan -->
+                  <div class="col-6 d-flex flex-column gap-4">
+                    <div v-for="topic in colRightOpsTopics" :key="topic.id" class="w-100">
+                      <div class="card border border-light-subtle p-3 p-md-4 shadow-sm rounded-4 interactive-card position-relative bg-white">
+                        <!-- Card Header -->
+                        <div class="d-flex align-items-center justify-content-between pb-3 mb-3 border-bottom border-light">
+                          <div class="d-flex align-items-center gap-2.5">
+                            <div class="sop-icon-circle bg-light rounded-circle d-flex align-items-center justify-content-center shadow-xs flex-shrink-0" style="width: 40px; height: 40px;">
+                              <i :class="['bi', topic.icon || 'bi-journal-check', 'fs-5', 'text-' + (topic.color || 'gold')]"></i>
+                            </div>
+                            <h5 class="fw-extrabold text-dark mb-0" style="font-size: 1rem;" v-html="highlightText(topic.title, searchQueryOps)"></h5>
+                          </div>
+
+                          <!-- Dropdown Actions -->
+                          <div v-if="canEdit" class="dropdown flex-shrink-0">
+                            <button class="btn btn-link text-muted p-1 border-0" type="button" data-bs-toggle="dropdown" aria-expanded="false">
+                              <i class="bi bi-three-dots-vertical fs-6"></i>
+                            </button>
+                            <ul class="dropdown-menu dropdown-menu-end shadow border-0 py-2">
+                              <li>
+                                <a class="dropdown-item d-flex align-items-center gap-2 py-2" href="#" @click.prevent="openEditTopicModal(topic)">
+                                  <i class="bi bi-pencil text-primary"></i> Edit Topik
+                                </a>
+                              </li>
+                              <li>
+                                <a class="dropdown-item d-flex align-items-center gap-2 py-2" href="#" @click.prevent="moveTopicInList(topic.id, 'up')">
+                                  <i class="bi bi-arrow-up text-secondary"></i> Geser ke Atas
+                                </a>
+                              </li>
+                              <li>
+                                <a class="dropdown-item d-flex align-items-center gap-2 py-2" href="#" @click.prevent="moveTopicInList(topic.id, 'down')">
+                                  <i class="bi bi-arrow-down text-secondary"></i> Geser ke Bawah
+                                </a>
+                              </li>
+                              <li><hr class="dropdown-divider my-1"></li>
+                              <li>
+                                <a class="dropdown-item text-danger d-flex align-items-center gap-2 py-2" href="#" @click.prevent="deleteTopicItem(topic)">
+                                  <i class="bi bi-trash text-danger"></i> Hapus Topik
+                                </a>
+                              </li>
+                            </ul>
+                          </div>
+                        </div>
+
+                        <!-- Card Body -->
+                        <div class="sop-card-body small text-secondary-emphasis lh-relaxed" v-html="renderTopicContent(topic.content, searchQueryOps)"></div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Mobile / Tablet 1-Column Stack (Screen < 992px) -->
+                <div class="d-flex d-lg-none flex-column gap-3">
+                  <div v-for="topic in filteredOpsTopics" :key="topic.id" class="w-100">
+                    <div class="card border border-light-subtle p-3 shadow-sm rounded-4 interactive-card position-relative bg-white">
+                      <!-- Card Header -->
+                      <div class="d-flex align-items-center justify-content-between pb-3 mb-3 border-bottom border-light">
+                        <div class="d-flex align-items-center gap-2.5">
+                          <div class="sop-icon-circle bg-light rounded-circle d-flex align-items-center justify-content-center shadow-xs flex-shrink-0" style="width: 38px; height: 38px;">
+                            <i :class="['bi', topic.icon || 'bi-journal-check', 'fs-5', 'text-' + (topic.color || 'gold')]"></i>
+                          </div>
+                          <h5 class="fw-extrabold text-dark mb-0" style="font-size: 0.95rem;" v-html="highlightText(topic.title, searchQueryOps)"></h5>
+                        </div>
+
+                        <!-- Dropdown Actions -->
+                        <div v-if="canEdit" class="dropdown flex-shrink-0">
+                          <button class="btn btn-link text-muted p-1 border-0" type="button" data-bs-toggle="dropdown" aria-expanded="false">
+                            <i class="bi bi-three-dots-vertical fs-6"></i>
+                          </button>
+                          <ul class="dropdown-menu dropdown-menu-end shadow border-0 py-2">
+                            <li>
+                              <a class="dropdown-item d-flex align-items-center gap-2 py-2" href="#" @click.prevent="openEditTopicModal(topic)">
+                                <i class="bi bi-pencil text-primary"></i> Edit Topik
+                              </a>
+                            </li>
+                            <li>
+                              <a class="dropdown-item d-flex align-items-center gap-2 py-2" href="#" @click.prevent="moveTopicInList(topic.id, 'up')">
+                                <i class="bi bi-arrow-up text-secondary"></i> Geser ke Atas
+                              </a>
+                            </li>
+                            <li>
+                              <a class="dropdown-item d-flex align-items-center gap-2 py-2" href="#" @click.prevent="moveTopicInList(topic.id, 'down')">
+                                <i class="bi bi-arrow-down text-secondary"></i> Geser ke Bawah
+                              </a>
+                            </li>
+                            <li><hr class="dropdown-divider my-1"></li>
+                            <li>
+                              <a class="dropdown-item text-danger d-flex align-items-center gap-2 py-2" href="#" @click.prevent="deleteTopicItem(topic)">
+                                <i class="bi bi-trash text-danger"></i> Hapus Topik
+                              </a>
+                            </li>
+                          </ul>
+                        </div>
+                      </div>
+
+                      <!-- Card Body -->
+                      <div class="sop-card-body small text-secondary-emphasis lh-relaxed" v-html="renderTopicContent(topic.content, searchQueryOps)"></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
 
             <!-- TAB 2: ONGKOS SERVIS -->
@@ -792,6 +970,167 @@
       </div>
     </div>
 
+    <!-- MODAL 0: CRUD TOPIK OPERASIONAL -->
+    <div class="modal fade" id="topicModal" ref="topicModalRef" tabindex="-1" aria-hidden="true">
+      <div class="modal-dialog modal-dialog-centered modal-lg">
+        <div class="modal-content border-0 shadow rounded-4">
+          <div class="modal-header border-bottom border-light">
+            <h5 class="modal-title fw-extrabold text-dark d-flex align-items-center gap-2">
+              <i class="bi bi-journal-text text-gold"></i>
+              {{ editingTopicId ? 'Edit Topik Operasional' : 'Tambah Topik Operasional' }}
+            </h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+          </div>
+          <form @submit.prevent="saveTopic">
+            <div class="modal-body py-3">
+              <div class="row g-3 mb-3">
+                <!-- Judul Topik -->
+                <div class="col-12 col-md-6">
+                  <label class="form-label small fw-bold text-secondary">Judul Topik</label>
+                  <input
+                    v-model="formTopic.title"
+                    type="text"
+                    class="form-control"
+                    placeholder="Contoh: A. Buka Toko (Opening)"
+                    required
+                  />
+                </div>
+
+                <!-- Pilihan Icon -->
+                <div class="col-12 col-sm-6 col-md-3">
+                  <label class="form-label small fw-bold text-secondary">Ikon</label>
+                  <select v-model="formTopic.icon" class="form-select">
+                    <option v-for="opt in topicIconOptions" :key="opt.icon" :value="opt.icon">
+                      {{ opt.label }}
+                    </option>
+                  </select>
+                </div>
+
+                <!-- Warna Aksen -->
+                <div class="col-12 col-sm-6 col-md-3">
+                  <label class="form-label small fw-bold text-secondary">Warna Aksen</label>
+                  <select v-model="formTopic.color" class="form-select">
+                    <option v-for="opt in topicColorOptions" :key="opt.value" :value="opt.value">
+                      {{ opt.label }}
+                    </option>
+                  </select>
+                </div>
+              </div>
+
+              <!-- Toolbar Tombol Format Bantuan -->
+              <div class="mb-2">
+                <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-1">
+                  <label class="form-label small fw-bold text-secondary mb-0">Isi / Ketentuan Topik</label>
+                  <span class="text-muted" style="font-size: 0.75rem;">Gunakan tombol bantu di bawah untuk format cepat</span>
+                </div>
+                
+                <div class="toolbar-container p-2 bg-light border rounded-3 d-flex flex-wrap align-items-center gap-1.5 mb-2">
+                  <button
+                    type="button"
+                    class="btn btn-sm btn-white border shadow-xs d-flex align-items-center gap-1 py-1 px-2.5 rounded-2 font-monospace"
+                    style="font-size: 0.78rem;"
+                    @click="insertBulletToTopic"
+                    title="Tambah Poin Bullet (*)"
+                  >
+                    <i class="bi bi-list-ul text-gold"></i>
+                    <span>Bullet (•)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    class="btn btn-sm btn-white border shadow-xs d-flex align-items-center gap-1 py-1 px-2.5 rounded-2 font-monospace"
+                    style="font-size: 0.78rem;"
+                    @click="insertSubpointToTopic"
+                    title="Tambah Sub-poin Bullet (   *)"
+                  >
+                    <i class="bi bi-arrow-return-right text-secondary"></i>
+                    <span>Sub-bullet</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    class="btn btn-sm btn-white border shadow-xs d-flex align-items-center gap-1 py-1 px-2.5 rounded-2 font-monospace"
+                    style="font-size: 0.78rem;"
+                    @click="insertNumberedToTopic"
+                    title="Tambah Nomor Urut (1. )"
+                  >
+                    <i class="bi bi-list-ol text-gold"></i>
+                    <span>Nomor (1.)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    class="btn btn-sm btn-white border shadow-xs d-flex align-items-center gap-1 py-1 px-2.5 rounded-2 font-monospace"
+                    style="font-size: 0.78rem;"
+                    @click="insertLetteredToTopic"
+                    title="Tambah Sub-huruf (   a). )"
+                  >
+                    <i class="bi bi-fonts text-secondary"></i>
+                    <span>Sub-huruf (a.)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    class="btn btn-sm btn-white border shadow-xs d-flex align-items-center gap-1 py-1 px-2.5 rounded-2 font-monospace"
+                    style="font-size: 0.78rem;"
+                    @click="insertBoldToTopic"
+                    title="Format Teks Tebal (**teks**)"
+                  >
+                    <i class="bi bi-type-bold text-dark"></i>
+                    <span>Tebal</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    class="btn btn-sm btn-white border shadow-xs d-flex align-items-center gap-1 py-1 px-2.5 rounded-2 font-monospace"
+                    style="font-size: 0.78rem;"
+                    @click="insertCheckToTopic"
+                    title="Tambah Checklist (✔ )"
+                  >
+                    <i class="bi bi-check2-circle text-success"></i>
+                    <span>Centang</span>
+                  </button>
+                </div>
+
+                <!-- Textarea Editor -->
+                <textarea
+                  ref="topicTextareaRef"
+                  v-model="formTopic.content"
+                  class="form-control font-monospace mb-2"
+                  rows="9"
+                  placeholder="Ketik isi ketentuan topik di sini... Gunakan tombol di atas untuk menyisipkan bullet atau nomor otomatis."
+                  required
+                ></textarea>
+              </div>
+
+              <!-- Live Preview Container -->
+              <div v-if="formTopic.content" class="mt-3">
+                <div class="d-flex align-items-center justify-content-between mb-1">
+                  <span class="small fw-bold text-secondary">
+                    <i class="bi bi-eye text-gold me-1"></i>Live Preview Tampilan:
+                  </span>
+                </div>
+                <div class="card border border-light-subtle rounded-3 p-3 bg-light-subtle shadow-xs">
+                  <div class="d-flex align-items-center gap-2 pb-2 mb-2 border-bottom border-light">
+                    <i :class="['bi', formTopic.icon || 'bi-journal-check', 'fs-6', 'text-' + (formTopic.color || 'gold')]"></i>
+                    <span class="fw-bold text-dark small">{{ formTopic.title || 'Judul Topik' }}</span>
+                  </div>
+                  <div class="sop-card-body small text-secondary-emphasis lh-relaxed" v-html="renderTopicContent(formTopic.content)"></div>
+                </div>
+              </div>
+            </div>
+            <div class="modal-footer border-top border-light">
+              <button type="button" class="btn btn-secondary px-3" data-bs-dismiss="modal">Batal</button>
+              <button type="submit" class="btn btn-gold px-4" :disabled="saving">
+                <span v-if="saving" class="spinner-border spinner-border-sm me-1"></span>
+                Simpan Topik
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+
     <!-- MODAL 1: CRUD ONGKOS SERVIS -->
     <div class="modal fade" id="ongkosModal" ref="ongkosModalRef" tabindex="-1" aria-hidden="true">
       <div class="modal-dialog modal-dialog-centered">
@@ -1074,6 +1413,176 @@
       </div>
     </div>
 
+    <!-- MODAL: ATUR URUTAN TOPIK OPERASIONAL -->
+    <div class="modal fade" id="reorderOpsModal" ref="reorderModalRef" tabindex="-1" aria-hidden="true">
+      <div class="modal-dialog modal-dialog-centered modal-lg">
+        <div class="modal-content border-0 shadow rounded-4">
+          <div class="modal-header border-bottom border-light">
+            <h5 class="modal-title fw-extrabold text-dark d-flex align-items-center gap-2">
+              <i class="bi bi-arrow-down-up text-gold"></i>
+              Atur Susunan &amp; Posisi Card Topik
+            </h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+          </div>
+          <div class="modal-body py-3">
+            <div class="alert alert-light border border-light-subtle rounded-3 p-2.5 mb-3 d-flex align-items-center gap-2 small text-muted">
+              <i class="bi bi-info-circle text-gold fs-5 flex-shrink-0"></i>
+              <span>Geser item secara langsung (Drag &amp; Drop) atau gunakan tombol panah <i class="bi bi-arrow-up text-dark fw-bold"></i> / <i class="bi bi-arrow-down text-dark fw-bold"></i> untuk menyesuaikan letak urutan card.</span>
+            </div>
+
+            <div class="reorder-list d-flex flex-column gap-2" style="max-height: 55vh; overflow-y: auto;">
+              <div
+                v-for="(topic, idx) in tempOpsOrder"
+                :key="topic.id"
+                class="reorder-item p-2.5 px-3 bg-white border border-light-subtle rounded-3 d-flex align-items-center justify-content-between gap-2 shadow-xs transition-all"
+                :class="{ 'opacity-50 border-gold': draggedItemIndex === idx }"
+                draggable="true"
+                @dragstart="onTopicDragStart(idx, $event)"
+                @dragover="onTopicDragOver(idx, $event)"
+                @drop="onTopicDrop(idx)"
+              >
+                <div class="d-flex align-items-center gap-2.5 min-w-0 flex-grow-1">
+                  <!-- Drag Handle -->
+                  <div class="drag-handle text-muted cursor-grab d-flex align-items-center px-1" title="Geser">
+                    <i class="bi bi-grip-vertical fs-5"></i>
+                  </div>
+                  <!-- Index Number Badge -->
+                  <span class="badge bg-light text-dark border fw-bold rounded-pill px-2.5 py-1" style="font-size: 0.78rem;">
+                    {{ idx + 1 }}
+                  </span>
+                  <!-- Topic Icon -->
+                  <div class="sop-icon-circle bg-light rounded-circle d-flex align-items-center justify-content-center flex-shrink-0" style="width: 32px; height: 32px;">
+                    <i :class="['bi', topic.icon || 'bi-journal-check', 'small', 'text-' + (topic.color || 'gold')]"></i>
+                  </div>
+                  <!-- Topic Title -->
+                  <span class="fw-bold text-dark text-truncate small">{{ topic.title }}</span>
+                </div>
+
+                <!-- Up / Down Action Buttons -->
+                <div class="d-flex align-items-center gap-1 flex-shrink-0">
+                  <button
+                    type="button"
+                    class="btn btn-sm btn-light border p-1 px-2 rounded-2"
+                    :disabled="idx === 0"
+                    @click="moveTempTopicUp(idx)"
+                    title="Geser Naik"
+                  >
+                    <i class="bi bi-arrow-up"></i>
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-sm btn-light border p-1 px-2 rounded-2"
+                    :disabled="idx === tempOpsOrder.length - 1"
+                    @click="moveTempTopicDown(idx)"
+                    title="Geser Turun"
+                  >
+                    <i class="bi bi-arrow-down"></i>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="modal-footer border-top border-light">
+            <button type="button" class="btn btn-secondary px-3" data-bs-dismiss="modal">Batal</button>
+            <button type="button" class="btn btn-gold px-4" :disabled="saving" @click="saveReorderedOps">
+              <span v-if="saving" class="spinner-border spinner-border-sm me-1"></span>
+              Simpan Urutan
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL: PENGATURAN AKSES EDIT (SUPERVISOR) -->
+    <div class="modal fade" id="accessSettingsModal" ref="accessModalRef" tabindex="-1" aria-hidden="true">
+      <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow rounded-4">
+          <div class="modal-header border-bottom border-light">
+            <h5 class="modal-title fw-extrabold text-dark d-flex align-items-center gap-2">
+              <i class="bi bi-shield-lock-fill text-gold"></i>
+              Kelola Hak Akses Edit
+            </h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+          </div>
+          <div class="modal-body py-3">
+            <div class="alert alert-light border border-light-subtle rounded-3 p-3 mb-3 small">
+              <div class="fw-bold text-dark mb-1 d-flex align-items-center gap-1.5">
+                <i class="bi bi-shield-check text-success"></i> Role Supervisor (Akses Penuh)
+              </div>
+              <p class="text-muted mb-0">
+                User dengan role <strong>Supervisor</strong> otomatis memiliki hak edit data toko &amp; informasi operasional. Anda dapat menambahkan email/username staf lain di bawah ini agar dapat mengedit data.
+              </p>
+            </div>
+
+            <!-- Input Tambah User / Email -->
+            <label class="form-label small fw-bold text-secondary mb-1">Tambah Pengguna yang Diizinkan Edit</label>
+            <div class="input-group mb-3">
+              <input
+                v-model="newEditorInput"
+                type="text"
+                class="form-control"
+                placeholder="Masukkan Email atau Username staf..."
+                @keydown.enter.prevent="addAllowedEditor()"
+              />
+              <button class="btn btn-gold px-3" type="button" @click="addAllowedEditor()">
+                <i class="bi bi-plus-lg"></i> Tambah
+              </button>
+            </div>
+
+            <!-- Quick Add from System Users -->
+            <div v-if="systemUsersList.length" class="mb-3">
+              <label class="form-label text-muted fw-semibold" style="font-size: 0.75rem;">Pilih Cepat dari Staf Terdaftar:</label>
+              <div class="d-flex flex-wrap gap-1.5" style="max-height: 100px; overflow-y: auto;">
+                <button
+                  v-for="u in systemUsersList"
+                  :key="u.email || u.username"
+                  type="button"
+                  class="btn btn-sm btn-white border py-0.5 px-2 rounded-pill font-monospace"
+                  style="font-size: 0.75rem;"
+                  @click="addAllowedEditor(u.email || u.username)"
+                >
+                  + {{ u.name }} ({{ u.email || u.username }})
+                </button>
+              </div>
+            </div>
+
+            <!-- List Allowed Users -->
+            <label class="form-label small fw-bold text-secondary mb-1">Daftar Pengguna Tambahan:</label>
+            <div v-if="!tempAllowedEditors.length" class="p-3 bg-light border border-light-subtle rounded-3 text-center text-muted small">
+              Belum ada pengguna tambahan yang ditambahkan. Hanya Supervisor yang bisa mengedit.
+            </div>
+            <div v-else class="d-flex flex-column gap-2" style="max-height: 200px; overflow-y: auto;">
+              <div
+                v-for="(editor, idx) in tempAllowedEditors"
+                :key="idx"
+                class="p-2 px-3 bg-light border border-light-subtle rounded-3 d-flex align-items-center justify-content-between gap-2"
+              >
+                <div class="d-flex align-items-center gap-2 text-truncate">
+                  <i class="bi bi-person-check-fill text-gold"></i>
+                  <span class="small fw-semibold text-dark font-monospace text-truncate">{{ editor }}</span>
+                </div>
+                <button
+                  type="button"
+                  class="btn btn-link text-danger p-0 border-0"
+                  title="Hapus Hak Akses"
+                  @click="removeAllowedEditor(idx)"
+                >
+                  <i class="bi bi-trash fs-6"></i>
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="modal-footer border-top border-light">
+            <button type="button" class="btn btn-secondary px-3" data-bs-dismiss="modal">Batal</button>
+            <button type="button" class="btn btn-gold px-4" :disabled="saving" @click="saveAllowedEditors">
+              <span v-if="saving" class="spinner-border spinner-border-sm me-1"></span>
+              Simpan Pengaturan
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- IMAGE PREVIEW MODAL -->
     <div class="modal fade" id="imagePreviewModal" tabindex="-1" aria-hidden="true">
       <div class="modal-dialog modal-dialog-centered modal-lg">
@@ -1095,6 +1604,8 @@
 <script setup>
 import { ref, reactive, computed, onMounted, onUnmounted, watch } from "vue";
 import { Modal } from "bootstrap";
+import { collection, getDocs } from "firebase/firestore";
+import { db } from "@/config/firebase";
 import { useAuthStore } from "@/stores/auth";
 import { useAlert } from "@/composables/useAlert";
 import {
@@ -1104,6 +1615,7 @@ import {
   deleteLayananImage
 } from "@/services/layanan-toko-service";
 import { fetchStoreSOP } from "@/services/toko-service";
+import { DEFAULT_LAYANAN_TOKO } from "@/config/toko-defaults";
 
 const auth = useAuthStore();
 const { error: showError, confirm: confirmAlert, success: showSuccess } = useAlert();
@@ -1130,7 +1642,9 @@ const data = ref({
   barangTidakBisaServis: [],
   barangCustomServis: [],
   hargaAksesoris: [],
-  opsSOP: ""
+  opsTopics: [],
+  opsSOP: "",
+  allowedEditors: []
 });
 
 const meta = ref({
@@ -1138,8 +1652,21 @@ const meta = ref({
   updatedBy: ""
 });
 
-// Access controls
-const canEdit = computed(() => ["supervisor", "hrd", "admin", "admin_custom"].includes(auth.userRole));
+// Access controls (Only supervisor by default, plus user list configured in settings)
+const isSupervisor = computed(() => {
+  const role = String(auth.userRole || "").toLowerCase().trim();
+  return role === "supervisor";
+});
+
+const isAllowedEditor = computed(() => {
+  if (isSupervisor.value) return true;
+  const userEmail = (auth.currentUser?.email || auth.user?.email || "").toLowerCase().trim();
+  const username = (auth.user?.username || auth.user?.displayName || "").toLowerCase().trim();
+  const allowedList = (data.value.allowedEditors || []).map(e => String(e).toLowerCase().trim());
+  return (userEmail && allowedList.includes(userEmail)) || (username && allowedList.includes(username));
+});
+
+const canEdit = computed(() => isAllowedEditor.value);
 
 // Filter & Categories Options
 const filterJenisBisa = ref("");
@@ -1156,8 +1683,48 @@ const isOpenCustom = ref(false);
 const isOpenFormBisa = ref(false);
 const isOpenFormTidakBisa = ref(false);
 const isOpenFormCustom = ref(false);
-const editingStateOps = ref(false);
-const formOpsSOP = ref("");
+
+const topicIconOptions = [
+  { icon: "bi-journal-check", label: "Journal Check" },
+  { icon: "bi-door-open-fill", label: "Door Open" },
+  { icon: "bi-cash-coin", label: "Cash & Coin" },
+  { icon: "bi-box-seam-fill", label: "Box Seam" },
+  { icon: "bi-tools", label: "Tools" },
+  { icon: "bi-lock-fill", label: "Lock" },
+  { icon: "bi-journal-bookmark-fill", label: "Journal Bookmark" },
+  { icon: "bi-shield-check", label: "Shield Check" },
+  { icon: "bi-people-fill", label: "People" },
+  { icon: "bi-gem", label: "Gem / Diamond" }
+];
+
+const topicColorOptions = [
+  { value: "gold", label: "Gold" },
+  { value: "success", label: "Hijau" },
+  { value: "warning", label: "Kuning" },
+  { value: "danger", label: "Merah" },
+  { value: "secondary", label: "Abu-abu" },
+  { value: "info", label: "Biru Muda" },
+  { value: "primary", label: "Biru" }
+];
+
+const filteredOpsTopics = computed(() => {
+  const topics = data.value.opsTopics || [];
+  if (!searchQueryOps.value.trim()) return topics;
+  const q = searchQueryOps.value.toLowerCase().trim();
+  return topics.filter(t =>
+    (t.title && t.title.toLowerCase().includes(q)) ||
+    (t.content && t.content.toLowerCase().includes(q))
+  );
+});
+
+// 2-Column Masonry distribution (Desktop)
+const colLeftOpsTopics = computed(() => {
+  return filteredOpsTopics.value.filter((_, idx) => idx % 2 === 0);
+});
+
+const colRightOpsTopics = computed(() => {
+  return filteredOpsTopics.value.filter((_, idx) => idx % 2 === 1);
+});
 
 const jenisOptions = [
   { value: "kalung", label: "Kalung" },
@@ -1352,7 +1919,6 @@ watch(activeTab, () => {
   searchQueryTidakBisa.value = "";
   searchQueryCustom.value = "";
   searchQueryOps.value = "";
-  editingStateOps.value = false;
 });
 
 watch(searchQueryOngkos, () => {
@@ -1373,6 +1939,7 @@ watch(searchQueryCustom, () => {
 
 // Modal refs & editing states
 const editingId = ref(null);
+const editingTopicId = ref(null);
 const fileToUpload = ref(null);
 const imagePreview = ref("");
 const fileInputBisa = ref(null);
@@ -1381,6 +1948,7 @@ const fileInputCustom = ref(null);
 const previewModalImageUrl = ref("");
 
 // Forms
+const formTopic = reactive({ id: "", title: "", icon: "bi-journal-check", color: "gold", content: "" });
 const formOngkos = reactive({ name: "", cost: 0 });
 const formBisa = reactive({ name: "", description: "", cost: "", imageUrl: "", imagePath: "", jenis: "" });
 const formTidakBisa = reactive({ name: "", kadar: "", reason: "", imageUrl: "", imagePath: "", jenis: "" });
@@ -1388,11 +1956,23 @@ const formCustom = reactive({ name: "", description: "", cost: "", imageUrl: "",
 const formAksesoris = reactive({ name: "", pricePerGram: 0, notes: "" });
 
 // DOM refs for Modals
+const topicModalRef = ref(null);
+const topicTextareaRef = ref(null);
 const ongkosModalRef = ref(null);
 const bisaModalRef = ref(null);
 const tidakBisaModalRef = ref(null);
 const customModalRef = ref(null);
 const aksesorisModalRef = ref(null);
+const reorderModalRef = ref(null);
+const accessModalRef = ref(null);
+
+// Reorder & Access states
+const tempOpsOrder = ref([]);
+const draggedItemIndex = ref(null);
+const tempAllowedEditors = ref([]);
+const newEditorInput = ref("");
+const systemUsersList = ref([]);
+const loadingUsers = ref(false);
 
 let modalInstances = {};
 
@@ -1424,21 +2004,10 @@ async function loadData() {
   loading.value = true;
   try {
     const res = await fetchLayananToko();
-    let opsSOPVal = res.opsSOP || "";
 
-    // Dynamic fallback migration: if opsSOP is not in layananToko document, try to fetch storeSOP
-    if (!opsSOPVal) {
-      try {
-        const sopData = await fetchStoreSOP();
-        opsSOPVal = sopData.opsSOP || "";
-        // If opsSOP is also not in storeSOP, but staffSOP contains Bagian 2 (combined legacy format)
-        if (!opsSOPVal && sopData.staffSOP && sopData.staffSOP.includes("### ALUR KERJA HARIAN")) {
-          const parts = sopData.staffSOP.split(/###  ALUR KERJA HARIAN/i);
-          opsSOPVal = "### ALUR KERJA HARIAN\n\n" + (parts[1] || "").trim();
-        }
-      } catch (sopErr) {
-        console.warn("Gagal fetch fallback storeSOP:", sopErr);
-      }
+    let opsTopicsVal = res.opsTopics;
+    if (!opsTopicsVal || !Array.isArray(opsTopicsVal) || opsTopicsVal.length === 0) {
+      opsTopicsVal = DEFAULT_LAYANAN_TOKO.opsTopics || [];
     }
 
     data.value = {
@@ -1447,10 +2016,10 @@ async function loadData() {
       barangTidakBisaServis: res.barangTidakBisaServis || [],
       barangCustomServis: res.barangCustomServis || [],
       hargaAksesoris: res.hargaAksesoris || [],
-      opsSOP: opsSOPVal
+      opsTopics: opsTopicsVal,
+      opsSOP: res.opsSOP || "",
+      allowedEditors: res.allowedEditors || []
     };
-
-    formOpsSOP.value = opsSOPVal;
 
     meta.value.lastUpdated = res.lastUpdated || null;
     meta.value.updatedBy = res.updatedBy || "";
@@ -2025,43 +2594,289 @@ async function deleteAksesorisItem(id) {
   }
 }
 
-// Computed property for parsing Informasi Operasional SOP
-const parsedOpsSOP = computed(() => highlightText(parseOpsSOP(data.value.opsSOP, searchQueryOps.value), searchQueryOps.value));
-
-function toggleEditOps() {
-  editingStateOps.value = !editingStateOps.value;
-  if (editingStateOps.value) {
-    formOpsSOP.value = data.value.opsSOP || "";
-  }
+// ── INFORMASI OPERASIONAL (TOPIC) ACTIONS ──────────────────────────────────
+function openAddTopicModal() {
+  editingTopicId.value = null;
+  formTopic.id = "";
+  formTopic.title = "";
+  formTopic.icon = "bi-journal-check";
+  formTopic.color = "gold";
+  formTopic.content = "";
+  initModal("topic", topicModalRef.value).show();
 }
 
-function cancelEditOps() {
-  editingStateOps.value = false;
-  formOpsSOP.value = data.value.opsSOP || "";
+function openEditTopicModal(topic) {
+  editingTopicId.value = topic.id;
+  formTopic.id = topic.id;
+  formTopic.title = topic.title || "";
+  formTopic.icon = topic.icon || "bi-journal-check";
+  formTopic.color = topic.color || "gold";
+  formTopic.content = topic.content || "";
+  initModal("topic", topicModalRef.value).show();
 }
 
-async function saveOpsSOP() {
+async function saveTopic() {
   if (saving.value) return;
   saving.value = true;
 
-  const payload = {
-    ...data.value,
-    opsSOP: formOpsSOP.value
-  };
-
   try {
+    const list = [...(data.value.opsTopics || [])];
+    const itemData = {
+      title: formTopic.title.trim(),
+      icon: formTopic.icon || "bi-journal-check",
+      color: formTopic.color || "gold",
+      content: formTopic.content || ""
+    };
+
+    if (editingTopicId.value) {
+      const idx = list.findIndex(t => t.id === editingTopicId.value);
+      if (idx !== -1) {
+        list[idx] = { id: editingTopicId.value, ...itemData };
+      }
+    } else {
+      list.push({ id: "ops_" + crypto.randomUUID().slice(0, 8), ...itemData });
+    }
+
+    const payload = { ...data.value, opsTopics: list };
     const updatedBy = auth.currentUser?.displayName || auth.currentUser?.email || "Supervisor";
     await saveLayananToko(payload, updatedBy);
 
-    data.value.opsSOP = formOpsSOP.value;
-    editingStateOps.value = false;
-    showSuccess("Informasi Operasional berhasil disimpan.");
+    data.value.opsTopics = list;
+    initModal("topic", topicModalRef.value).hide();
+    showSuccess("Topik operasional berhasil disimpan.");
     await loadData();
   } catch (err) {
     showError("Gagal Menyimpan", err.message);
   } finally {
     saving.value = false;
   }
+}
+
+async function deleteTopicItem(topic) {
+  const conf = await confirmAlert({
+    title: "Hapus Topik?",
+    text: `Apakah Anda yakin ingin menghapus topik "${topic.title}"?`,
+    icon: "warning"
+  });
+  if (!conf.isConfirmed) return;
+
+  try {
+    const list = (data.value.opsTopics || []).filter(t => t.id !== topic.id);
+    const payload = { ...data.value, opsTopics: list };
+    const updatedBy = auth.currentUser?.displayName || auth.currentUser?.email || "Supervisor";
+    await saveLayananToko(payload, updatedBy);
+
+    data.value.opsTopics = list;
+    showSuccess("Topik operasional berhasil dihapus.");
+    await loadData();
+  } catch (err) {
+    showError("Gagal Menghapus", err.message);
+  }
+}
+
+// ── REORDER & POSITION ACTIONS ─────────────────────────────────────────────
+async function moveTopicInList(topicId, direction) {
+  const list = [...(data.value.opsTopics || [])];
+  const idx = list.findIndex(t => t.id === topicId);
+  if (idx === -1) return;
+  const targetIdx = direction === "up" ? idx - 1 : idx + 1;
+  if (targetIdx < 0 || targetIdx >= list.length) return;
+
+  const [item] = list.splice(idx, 1);
+  list.splice(targetIdx, 0, item);
+
+  data.value.opsTopics = list;
+  try {
+    const payload = { ...data.value, opsTopics: list };
+    const updatedBy = auth.currentUser?.displayName || auth.currentUser?.email || "Supervisor";
+    await saveLayananToko(payload, updatedBy);
+    showSuccess("Urutan topik berhasil diperbarui.");
+  } catch (err) {
+    showError("Gagal Memperbarui Urutan", err.message);
+    await loadData();
+  }
+}
+
+function openReorderOpsModal() {
+  tempOpsOrder.value = JSON.parse(JSON.stringify(data.value.opsTopics || []));
+  initModal("reorderOps", reorderModalRef.value).show();
+}
+
+function moveTempTopicUp(index) {
+  if (index <= 0) return;
+  const list = [...tempOpsOrder.value];
+  const [item] = list.splice(index, 1);
+  list.splice(index - 1, 0, item);
+  tempOpsOrder.value = list;
+}
+
+function moveTempTopicDown(index) {
+  if (index >= tempOpsOrder.value.length - 1) return;
+  const list = [...tempOpsOrder.value];
+  const [item] = list.splice(index, 1);
+  list.splice(index + 1, 0, item);
+  tempOpsOrder.value = list;
+}
+
+function onTopicDragStart(index, event) {
+  draggedItemIndex.value = index;
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", String(index));
+  }
+}
+
+function onTopicDragOver(index, event) {
+  event.preventDefault();
+  if (event.dataTransfer) {
+    event.dataTransfer.dropEffect = "move";
+  }
+}
+
+function onTopicDrop(index) {
+  if (draggedItemIndex.value === null || draggedItemIndex.value === index) {
+    draggedItemIndex.value = null;
+    return;
+  }
+  const list = [...tempOpsOrder.value];
+  const [item] = list.splice(draggedItemIndex.value, 1);
+  list.splice(index, 0, item);
+  tempOpsOrder.value = list;
+  draggedItemIndex.value = null;
+}
+
+async function saveReorderedOps() {
+  if (saving.value) return;
+  saving.value = true;
+  try {
+    const list = [...tempOpsOrder.value];
+    const payload = { ...data.value, opsTopics: list };
+    const updatedBy = auth.currentUser?.displayName || auth.currentUser?.email || "Supervisor";
+    await saveLayananToko(payload, updatedBy);
+
+    data.value.opsTopics = list;
+    initModal("reorderOps", reorderModalRef.value).hide();
+    showSuccess("Urutan susunan topik berhasil disimpan.");
+  } catch (err) {
+    showError("Gagal Menyimpan Urutan", err.message);
+  } finally {
+    saving.value = false;
+  }
+}
+
+// ── ACCESS CONTROL SETTINGS (SUPERVISOR) ───────────────────────────────────
+async function openAccessModal() {
+  tempAllowedEditors.value = [...(data.value.allowedEditors || [])];
+  newEditorInput.value = "";
+  initModal("access", accessModalRef.value).show();
+  fetchSystemUsers();
+}
+
+async function fetchSystemUsers() {
+  loadingUsers.value = true;
+  try {
+    const snap = await getDocs(collection(db, "users"));
+    const users = [];
+    snap.forEach(docSnap => {
+      const u = docSnap.data();
+      const email = u.email || "";
+      const username = u.username || docSnap.id;
+      const role = u.role || "staff";
+      const name = u.displayName || u.nama || username;
+      if (email || username) {
+        users.push({ email, username, role, name });
+      }
+    });
+    systemUsersList.value = users;
+  } catch (e) {
+    console.warn("Tidak dapat memuat daftar pengguna otomatis:", e);
+  } finally {
+    loadingUsers.value = false;
+  }
+}
+
+function addAllowedEditor(val) {
+  const target = (val || newEditorInput.value).trim();
+  if (!target) return;
+  if (!tempAllowedEditors.value.some(e => e.toLowerCase() === target.toLowerCase())) {
+    tempAllowedEditors.value.push(target);
+  }
+  newEditorInput.value = "";
+}
+
+function removeAllowedEditor(index) {
+  tempAllowedEditors.value.splice(index, 1);
+}
+
+async function saveAllowedEditors() {
+  if (saving.value) return;
+  saving.value = true;
+  try {
+    const list = [...tempAllowedEditors.value];
+    const payload = { ...data.value, allowedEditors: list };
+    const updatedBy = auth.currentUser?.displayName || auth.currentUser?.email || "Supervisor";
+    await saveLayananToko(payload, updatedBy);
+
+    data.value.allowedEditors = list;
+    initModal("access", accessModalRef.value).hide();
+    showSuccess("Pengaturan hak akses edit berhasil disimpan.");
+  } catch (err) {
+    showError("Gagal Menyimpan Hak Akses", err.message);
+  } finally {
+    saving.value = false;
+  }
+}
+
+// ── TOOLBAR FORMATTING HELPERS (CURSOR INSERTION) ──────────────────────────
+function insertTextAtCursor(before, after = "") {
+  const el = topicTextareaRef.value;
+  if (!el) {
+    formTopic.content = (formTopic.content || "") + before + after;
+    return;
+  }
+  const start = el.selectionStart || 0;
+  const end = el.selectionEnd || 0;
+  const text = formTopic.content || "";
+  const selection = text.substring(start, end);
+  const replacement = before + selection + after;
+  formTopic.content = text.substring(0, start) + replacement + text.substring(end);
+  
+  setTimeout(() => {
+    el.focus();
+    const newPos = start + before.length + (selection ? selection.length : 0);
+    el.setSelectionRange(newPos, newPos);
+  }, 50);
+}
+
+function insertBulletToTopic() {
+  insertTextAtCursor("* ");
+}
+
+function insertSubpointToTopic() {
+  insertTextAtCursor("   * ");
+}
+
+function insertNumberedToTopic() {
+  insertTextAtCursor("1. ");
+}
+
+function insertLetteredToTopic() {
+  insertTextAtCursor("   a). ");
+}
+
+function insertBoldToTopic() {
+  insertTextAtCursor("**", "**");
+}
+
+function insertCheckToTopic() {
+  insertTextAtCursor("✔ ");
+}
+
+// ── RENDER & PARSING HELPERS ───────────────────────────────────────────────
+function renderTopicContent(content, query = "") {
+  if (!content) return '<p class="text-muted small mb-0">Belum ada konten.</p>';
+  const parsed = parseInnerMarkdown(content);
+  return highlightText(parsed, query);
 }
 
 // Helper to highlight matching search query in HTML content safely
@@ -2191,111 +3006,6 @@ function parseInnerMarkdown(text) {
   }
   
   return processedLines.join("\n");
-}
-
-// Parser for Operational Info Cards Grid
-function parseOpsSOP(text, query = "") {
-  if (!text) return "";
-  
-  const q = String(query).trim().toLowerCase();
-
-  const parsePartToHTML = (rawText) => {
-    const blocks = rawText.split(/[\r\n]+(?=####(?![#]))/);
-    const cards = [];
-    
-    blocks.forEach(block => {
-      const lines = block.trim().split(/\r?\n/);
-      if (lines.length === 0) return;
-      
-      const titleLine = lines[0] ? lines[0].trim() : "";
-      if (!titleLine.startsWith("####")) {
-        return;
-      }
-      
-      const title = titleLine.replace(/^####\s*(?:📌\s*)?/, "").trim();
-      const contentLines = lines.slice(1).join("\n");
-      
-      if (q && !title.toLowerCase().includes(q) && !contentLines.toLowerCase().includes(q)) {
-        return;
-      }
-
-      let icon = "bi-journal-check";
-      let borderClass = "border-left-gold";
-      if (title.toLowerCase().includes("buka") || title.toLowerCase().includes("opening")) {
-        icon = "bi-door-open-fill text-success";
-        borderClass = "border-left-success";
-      } else if (title.toLowerCase().includes("transaksi") || title.toLowerCase().includes("penjualan") || title.toLowerCase().includes("buyback")) {
-        icon = "bi-cash-coin text-success";
-        borderClass = "border-left-success";
-      } else if (title.toLowerCase().includes("stok") || title.toLowerCase().includes("keep")) {
-        icon = "bi-box-seam-fill text-warning";
-        borderClass = "border-left-warning";
-      } else if (title.toLowerCase().includes("rusak") || title.toLowerCase().includes("cacat")) {
-        icon = "bi-tools text-danger";
-        borderClass = "border-left-danger";
-      } else if (title.toLowerCase().includes("tutup") || title.toLowerCase().includes("closing")) {
-        icon = "bi-lock-fill text-secondary";
-        borderClass = "border-left-secondary";
-      }
-      
-      cards.push({
-        title,
-        rawContent: contentLines,
-        html: `
-          <div class="sop-block-card p-2 rounded-4 shadow-sm border border-light bg-white position-relative overflow-hidden interactive-card ${borderClass}">
-            <div class="d-flex align-items-center gap-2 mb-3 border-bottom border-light pb-2">
-              <div class="sop-icon-circle bg-light rounded-circle d-flex align-items-center justify-content-center shadow-sm" style="width: 38px; height: 38px;">
-                <i class="bi ${icon} fs-5"></i>
-              </div>
-              <h5 class="fw-extrabold text-dark mb-0" style="font-size: 0.95rem;">${title}</h5>
-            </div>
-            <div class="sop-card-body small text-secondary-emphasis lh-relaxed">
-              ${parseInnerMarkdown(contentLines)}
-            </div>
-          </div>
-        `
-      });
-    });
-    
-    if (cards.length === 0) {
-      return q ? `<div class="col-12 py-4 text-center text-muted small"><i class="bi bi-search me-1.5"></i>Tidak ada topik yang cocok dengan pencarian "${query}"</div>` : "";
-    }
-
-    const col1Cards = [];
-    const col2Cards = [];
-    let col1Height = 0;
-    let col2Height = 0;
-    
-    cards.forEach((card) => {
-      // Estimate card height by character length of title and raw content
-      const estimatedHeight = card.title.length + card.rawContent.length;
-      
-      if (col1Height <= col2Height) {
-        col1Cards.push(card.html);
-        col1Height += estimatedHeight;
-      } else {
-        col2Cards.push(card.html);
-        col2Height += estimatedHeight;
-      }
-    });
-    
-    return `
-      <div class="row g-4">
-        <div class="col-md-6 d-flex flex-column gap-4">
-          ${col1Cards.join("\n")}
-        </div>
-        <div class="col-md-6 d-flex flex-column gap-4">
-          ${col2Cards.join("\n")}
-        </div>
-      </div>
-    `;
-  };
-  
-  return `
-    <div class="bagian-sop-section mb-5">
-      ${parsePartToHTML(text.trim())}
-    </div>
-  `;
 }
 
 onMounted(() => {
@@ -2701,34 +3411,6 @@ onUnmounted(() => {
   border-color: rgba(170, 124, 17, 0.3) !important;
 }
 
-.border-left-gold,
-:deep(.border-left-gold) {
-  border-left: 4px solid #aa7c11 !important;
-}
-.border-left-success,
-:deep(.border-left-success) {
-  border-left: 4px solid #198754 !important;
-}
-.border-left-warning,
-:deep(.border-left-warning) {
-  border-left: 4px solid #ffc107 !important;
-}
-.border-left-danger,
-:deep(.border-left-danger) {
-  border-left: 4px solid #dc3545 !important;
-}
-.border-left-secondary,
-:deep(.border-left-secondary) {
-  border-left: 4px solid #6c757d !important;
-}
-.border-left-primary,
-:deep(.border-left-primary) {
-  border-left: 4px solid #0d6efd !important;
-}
-.border-left-info,
-:deep(.border-left-info) {
-  border-left: 4px solid #0dcaf0 !important;
-}
 .bg-gold-gradient,
 :deep(.bg-gold-gradient) {
   background: linear-gradient(135deg, #d4af37 0%, #aa7c11 100%) !important;
@@ -2750,5 +3432,43 @@ onUnmounted(() => {
 
 .search-input-container {
   max-width: 250px;
+}
+
+.toolbar-container {
+  background-color: #f8f9fa;
+}
+
+.btn-white {
+  background-color: #ffffff;
+  color: #333333;
+  transition: all 0.15s ease-in-out;
+}
+
+.btn-white:hover {
+  background-color: #f1f3f5;
+  border-color: #aa7c11 !important;
+  color: #aa7c11;
+}
+
+.shadow-xs {
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+
+.cursor-grab {
+  cursor: grab;
+}
+.cursor-grab:active {
+  cursor: grabbing;
+}
+
+.reorder-item {
+  user-select: none;
+}
+.reorder-item:hover {
+  border-color: rgba(170, 124, 17, 0.3) !important;
+  background-color: #fdfdfd !important;
+}
+.border-gold {
+  border-color: #d4af37 !important;
 }
 </style>
