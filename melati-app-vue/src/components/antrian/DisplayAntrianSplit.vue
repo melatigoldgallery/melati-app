@@ -215,6 +215,10 @@ const jualCurrentDisplay = computed(() => {
     const letter = letters[(q.calledLetter ?? 0) % letters.length] || "A";
     return formatQueue(letter, q.calledNumber);
   }
+  if (q.currentNumber && q.currentNumber > 0 && q.lastNumber > 0) {
+    const letter = letters[(q.currentLetter ?? 0) % letters.length] || "A";
+    return formatQueue(letter, q.currentNumber);
+  }
   if (q.lastNumber === 0) {
     return "A01";
   }
@@ -229,27 +233,38 @@ const jualMissedDisplay = computed(() => {
 // Upcoming 3 queues for Jual
 const jualNextThreeQueues = computed(() => {
   const q = jualState.value;
-  if (isJualEmpty.value || q.lastNumber === 0) return [];
+  if (q.lastNumber === 0) return [];
   const letters = ["A"];
-  const list = [];
-  let curNum = q.currentNumber;
-  let curLet = (q.currentLetter ?? 0) % letters.length;
-  const lastIdx = ((q.lastLetter ?? 0) % letters.length) * 99 + q.lastNumber;
+  const MAX = letters.length * 99; // 99
 
-  let checked = 0;
-  while (list.length < 3 && checked < 99) {
-    curNum++;
-    if (curNum > 99) {
-      curNum = 1;
-      curLet = (curLet + 1) % letters.length;
-    }
-    const idx = curLet * 99 + curNum;
-    if (idx > lastIdx && q.lastNumber > 0) break;
-    const qStr = formatQueue(letters[curLet] || "A", curNum);
+  // Tentukan basis nomor yang sedang aktif di display
+  let baseLet = 0;
+  let baseNum = 1;
+  if (q.calledNumber && q.calledNumber > 0) {
+    baseLet = (q.calledLetter ?? 0) % letters.length;
+    baseNum = q.calledNumber;
+  } else if (q.currentNumber && q.currentNumber > 0) {
+    baseLet = (q.currentLetter ?? 0) % letters.length;
+    baseNum = q.currentNumber;
+  }
+
+  const baseIdx = baseLet * 99 + baseNum;
+  const lastIdx = ((q.lastLetter ?? 0) % letters.length) * 99 + q.lastNumber;
+  const totalRemaining = (lastIdx - baseIdx + MAX) % MAX;
+
+  if (totalRemaining === 0) return [];
+
+  const list = [];
+  let step = 1;
+  while (list.length < 3 && step <= totalRemaining && step <= MAX) {
+    const nextIdx = ((baseIdx - 1 + step) % MAX) + 1;
+    const letIdx = Math.floor((nextIdx - 1) / 99);
+    const num = ((nextIdx - 1) % 99) + 1;
+    const qStr = formatQueue(letters[letIdx] || "A", num);
     if (!q.skipList?.includes(qStr)) {
       list.push(qStr);
     }
-    checked++;
+    step++;
   }
   return list;
 });
@@ -265,6 +280,10 @@ const beliCurrentDisplay = computed(() => {
     const letter = letters[(q.calledLetter ?? 0) % letters.length] || "B";
     return formatQueue(letter, q.calledNumber);
   }
+  if (q.currentNumber && q.currentNumber > 0 && q.lastNumber > 0) {
+    const letter = letters[(q.currentLetter ?? 0) % letters.length] || "B";
+    return formatQueue(letter, q.currentNumber);
+  }
   if (q.lastNumber === 0) {
     return "B01";
   }
@@ -279,27 +298,38 @@ const beliMissedDisplay = computed(() => {
 // Upcoming 3 queues for Beli
 const beliNextThreeQueues = computed(() => {
   const q = beliState.value;
-  if (isBeliEmpty.value || q.lastNumber === 0) return [];
+  if (q.lastNumber === 0) return [];
   const letters = ["B", "C"];
-  const list = [];
-  let curNum = q.currentNumber;
-  let curLet = (q.currentLetter ?? 0) % letters.length;
-  const lastIdx = ((q.lastLetter ?? 0) % letters.length) * 99 + q.lastNumber;
+  const MAX = letters.length * 99; // 198
 
-  let checked = 0;
-  while (list.length < 3 && checked < 198) {
-    curNum++;
-    if (curNum > 99) {
-      curNum = 1;
-      curLet = (curLet + 1) % letters.length;
-    }
-    const idx = curLet * 99 + curNum;
-    if (idx > lastIdx && q.lastNumber > 0) break;
-    const qStr = formatQueue(letters[curLet] || "B", curNum);
+  // Tentukan basis nomor yang sedang aktif di display
+  let baseLet = 0;
+  let baseNum = 1;
+  if (q.calledNumber && q.calledNumber > 0) {
+    baseLet = (q.calledLetter ?? 0) % letters.length;
+    baseNum = q.calledNumber;
+  } else if (q.currentNumber && q.currentNumber > 0) {
+    baseLet = (q.currentLetter ?? 0) % letters.length;
+    baseNum = q.currentNumber;
+  }
+
+  const baseIdx = baseLet * 99 + baseNum;
+  const lastIdx = ((q.lastLetter ?? 0) % letters.length) * 99 + q.lastNumber;
+  const totalRemaining = (lastIdx - baseIdx + MAX) % MAX;
+
+  if (totalRemaining === 0) return [];
+
+  const list = [];
+  let step = 1;
+  while (list.length < 3 && step <= totalRemaining && step <= MAX) {
+    const nextIdx = ((baseIdx - 1 + step) % MAX) + 1;
+    const letIdx = Math.floor((nextIdx - 1) / 99);
+    const num = ((nextIdx - 1) % 99) + 1;
+    const qStr = formatQueue(letters[letIdx] || "B", num);
     if (!q.skipList?.includes(qStr)) {
       list.push(qStr);
     }
-    checked++;
+    step++;
   }
   return list;
 });

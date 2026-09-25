@@ -45,10 +45,50 @@ const DEFAULT_HALA_TYPES = [
   { key: "GA", label: "GA" },
 ];
 
+const SETTINGS_CACHE_PREFIX = "melati-inventory-settings-cache-v1";
+
+export function getSettingsCacheKey(floorId = "") {
+  const normFloor = normalizeFloorId(floorId || getActiveFloor());
+  if (!normFloor) return "";
+  return `${SETTINGS_CACHE_PREFIX}:${normFloor.toUpperCase()}`;
+}
+
+export function readSettingsCache(floorId = "") {
+  const cacheKey = getSettingsCacheKey(floorId);
+  if (!cacheKey) return null;
+  try {
+    const raw = localStorage.getItem(cacheKey);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && Array.isArray(parsed.cards)) {
+      return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+export function writeSettingsCache(floorId = "", settings = null) {
+  const cacheKey = getSettingsCacheKey(floorId);
+  if (!cacheKey || !settings) return;
+  try {
+    localStorage.setItem(cacheKey, JSON.stringify(settings));
+  } catch {
+    // ignore
+  }
+}
+
 let currentSettings = null;
 
-export function getCachedSettings() {
-  return currentSettings;
+export function getCachedSettings(floorId = "") {
+  if (currentSettings) return currentSettings;
+  const cached = readSettingsCache(floorId);
+  if (cached) {
+    currentSettings = cached;
+    return cached;
+  }
+  return null;
 }
 
 const CARD_TYPES = new Set(["simple", "color", "hala", "computer"]);
@@ -267,6 +307,9 @@ export function normalizeInventorySettings(raw = {}, floorId = "") {
   };
 
   currentSettings = result;
+  if (floorId) {
+    writeSettingsCache(floorId, result);
+  }
   return result;
 }
 
@@ -290,6 +333,9 @@ export async function fetchInventorySettings(floorId = "") {
 
 export async function saveInventorySettings(payload, updatedBy = "System", floorId = "") {
   const normalized = normalizeInventorySettings(payload, floorId);
+  if (floorId) {
+    writeSettingsCache(floorId, normalized);
+  }
   await setDoc(getSettingsDoc(floorId), {
     ...normalized,
     lastUpdated: new Date().toISOString(),

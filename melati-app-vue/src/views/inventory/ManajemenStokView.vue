@@ -430,15 +430,14 @@ import {
   updateStockItem,
   getCardDetailMode,
   subscribeBarcodeDiscrepancies,
-  verifyAndHealTabStocks,
 } from "@/services/inventory-service";
 import {
   ensureInventorySettings,
   fetchInventorySettings,
   normalizeInventorySettings,
   subscribeInventorySettings,
+  readSettingsCache,
 } from "@/services/inventory-setting-service";
-import { syncActiveMutasiKodeToBarcodes } from "@/services/mutasi-service";
 
 const { toast, error: showError } = useAlert();
 const auth = useAuthStore();
@@ -446,12 +445,61 @@ const auth = useAuthStore();
 // Toggle approval queue for mutation barcodes
 const ENABLE_MUTATION_QUEUE = false;
 
-const loading = ref(false);
+const CACHE_KEY_PREFIX = "melati-stock-cache-v2";
+const CACHE_TTL = 5 * 60 * 1000;
+
+function getCacheFloorId() {
+  return String(auth.activeFloor || "").trim().toUpperCase();
+}
+
+function getCacheKey() {
+  const floorId = getCacheFloorId();
+  if (!floorId) return "";
+  return `${CACHE_KEY_PREFIX}:${floorId}`;
+}
+
+function readCache() {
+  const cacheKey = getCacheKey();
+  if (!cacheKey) return null;
+  try {
+    const raw = localStorage.getItem(cacheKey);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed?.timestamp || !parsed?.data) return null;
+    if (Date.now() - parsed.timestamp > CACHE_TTL) return null;
+    if (parsed.floorId && parsed.floorId !== getCacheFloorId()) return null;
+    return parsed.data;
+  } catch {
+    return null;
+  }
+}
+
+function writeCache(data) {
+  const cacheKey = getCacheKey();
+  if (!cacheKey) return;
+  try {
+    localStorage.setItem(
+      cacheKey,
+      JSON.stringify({
+        floorId: getCacheFloorId(),
+        timestamp: Date.now(),
+        data,
+      }),
+    );
+  } catch {
+    // ignore local storage errors
+  }
+}
+
+const initialCache = readCache();
+const initialSettings = readSettingsCache(auth.activeFloor) || normalizeInventorySettings({}, auth.activeFloor);
+const loading = ref(!initialCache);
 const saving = ref(false);
-const stockData = ref({});
+const stockData = ref(initialCache || {});
 const staffOptions = ref([]);
-const displaySettings = ref(normalizeInventorySettings());
-const activeTab = ref("");
+const displaySettings = ref(initialSettings);
+const initialActiveTab = initialSettings?.cards?.find((c) => c.enabled)?.id || "";
+const activeTab = ref(initialActiveTab);
 
 const COLOR_TYPES = computed(() => {
   if (displaySettings.value?.colorTypes) {
@@ -489,8 +537,6 @@ const HALA_LABELS = computed(() => {
   return { KA: "Kalung", LA: "Liontin", AN: "Anting", CA: "Cincin", SA: "Giwang", GA: "Gelang" };
 });
 
-const CACHE_KEY_PREFIX = "melati-stock-cache-v2";
-const CACHE_TTL = 5 * 60 * 1000;
 const modalMap = new Map();
 
 let unsubRealtime = null;
@@ -658,48 +704,6 @@ function closeModal(id) {
   modal?.hide();
 }
 
-function getCacheFloorId() {
-  return String(auth.activeFloor || "").trim().toUpperCase();
-}
-
-function getCacheKey() {
-  const floorId = getCacheFloorId();
-  if (!floorId) return "";
-  return `${CACHE_KEY_PREFIX}:${floorId}`;
-}
-
-function readCache() {
-  const cacheKey = getCacheKey();
-  if (!cacheKey) return null;
-  try {
-    const raw = localStorage.getItem(cacheKey);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (!parsed?.timestamp || !parsed?.data) return null;
-    if (Date.now() - parsed.timestamp > CACHE_TTL) return null;
-    if (parsed.floorId && parsed.floorId !== getCacheFloorId()) return null;
-    return parsed.data;
-  } catch {
-    return null;
-  }
-}
-
-function writeCache(data) {
-  const cacheKey = getCacheKey();
-  if (!cacheKey) return;
-  try {
-    localStorage.setItem(
-      cacheKey,
-      JSON.stringify({
-        floorId: getCacheFloorId(),
-        timestamp: Date.now(),
-        data,
-      }),
-    );
-  } catch {
-    // ignore local storage errors
-  }
-}
 
 function sumDetails(details = {}) {
   return Object.values(details).reduce((sum, v) => sum + toInt(v), 0);
@@ -740,7 +744,9 @@ function applyLocalUpdate({ subDoc, mainCat, details = null, quantity = null }) 
 }
 
 async function loadData({ force = false, silent = false } = {}) {
-  if (!silent) loading.value = true;
+  if (!silent && (!stockData.value || Object.keys(stockData.value).length === 0)) {
+    loading.value = true;
+  }
   try {
     if (!force) {
       const cacheData = readCache();
@@ -768,10 +774,32 @@ async function loadStaffOptions() {
 }
 
 async function syncFloorScopedState() {
-  await loadDisplaySettings();
-  await syncActiveMutasiKodeToBarcodes(auth.activeFloor);
-  await loadData({ force: true });
-  await loadStaffOptions();
+  const cacheData = readCache();
+  const cachedSettings = readSettingsCache(auth.activeFloor);
+
+  if (cacheData) {
+    stockData.value = cacheData;
+    loading.value = false;
+  } else if (!stockData.value || Object.keys(stockData.value).length === 0) {
+    loading.value = true;
+  }
+
+  if (cachedSettings) {
+    applyDisplaySettings(cachedSettings);
+  }
+
+  try {
+    await Promise.all([
+      loadDisplaySettings(),
+      loadStaffOptions(),
+      !cacheData ? loadData({ force: true, silent: true }) : Promise.resolve(),
+    ]);
+  } catch (err) {
+    console.error("[syncFloorScopedState error]:", err);
+  } finally {
+    loading.value = false;
+  }
+
   setupRealtimeListener();
   setupDisplaySettingsRealtime();
 }
@@ -830,35 +858,10 @@ watch(
   }
 );
 
-// Watch activeTab to trigger background stock verification and healing
-watch(
-  () => activeTab.value,
-  async (newTab) => {
-    if (!newTab || !isBarcodeEnabled.value) return;
-
-    const floorId = auth.activeFloor;
-    if (!floorId) return;
-
-    verifyAndHealTabStocks(floorId, newTab, stockData.value).catch((err) => {
-      console.error(`[Watcher Error] Failed to run background verification for ${newTab}:`, err);
-    });
-  },
-  { immediate: true }
-);
-
 function openFeatureUpdateModal() {
   if (featureUpdateModalRef.value) {
     featureUpdateModalRef.value.show();
   }
-}
-
-async function refreshData() {
-  await syncActiveMutasiKodeToBarcodes(auth.activeFloor);
-  if (activeTab.value && isBarcodeEnabled.value) {
-    await verifyAndHealTabStocks(auth.activeFloor, activeTab.value, stockData.value);
-  }
-  await loadData({ force: true });
-  toast("Data stok diperbarui");
 }
 
 function openUpdateModal(mainCat, sub) {
@@ -1032,9 +1035,6 @@ async function submitKomputerUpdate({ quantity: qty, details: dets }) {
 }
 
 async function handleBarcodeUpdateSuccess() {
-  if (activeTab.value && isBarcodeEnabled.value) {
-    await verifyAndHealTabStocks(auth.activeFloor, activeTab.value, stockData.value);
-  }
   await loadData({ force: true, silent: true });
 }
 
@@ -1075,6 +1075,7 @@ function setupRealtimeListener() {
   unsubRealtime = subscribeStocksRealtime((incoming) => {
     stockData.value = mergeStockByLatest(stockData.value, incoming);
     writeCache(stockData.value);
+    loading.value = false;
   }, auth.activeFloor);
 }
 
