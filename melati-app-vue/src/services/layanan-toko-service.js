@@ -59,6 +59,8 @@ export async function saveLayananToko(payload, updatedBy = "System") {
     hargaAksesoris: payload.hargaAksesoris || [],
     barangCustomServis: payload.barangCustomServis || [],
     opsSOP: payload.opsSOP || "",
+    opsTopics: payload.opsTopics || [],
+    allowedEditors: payload.allowedEditors || [],
     migratedFromL2: true,
     lastUpdated: now,
     updatedBy: updatedBy || auth.currentUser?.email || "System",

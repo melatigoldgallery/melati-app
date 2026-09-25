@@ -345,64 +345,154 @@ export const DEFAULT_LAYANAN_TOKO = {
     { id: "aks_3", name: "Aksesoris Tambahan (Per Gram)", pricePerGram: 15000, notes: "Harga per gram perhiasan" }
   ],
   barangCustomServis: [],
-  opsSOP: `### BAGIAN 2: SOP ALUR KERJA HARIAN
+  opsTopics: [
+    {
+      id: "ops_1",
+      title: "A. Buka Toko (Opening)",
+      icon: "bi-door-open-fill",
+      color: "success",
+      content: `* **Jam Kedatangan**: Staff shift pagi wajib hadir paling lambat pukul 08.45 (sales) dan 07.30 (OB), staff shift sore paling lambat pukul 14.20 (sales) dan 13.45 (OB).
+* **Persiapan Display**: Pukul 08.50, staff mulai memajang baki perhiasan ke etalase pajangan secara teliti.
+* **Jam Operasional**: Pukul 09.00, pintu toko dibuka dan siap melayani customer.`
+    },
+    {
+      id: "ops_2",
+      title: "B. Transaksi Penjualan & Buyback",
+      icon: "bi-cash-coin",
+      color: "gold",
+      content: `1. **Biaya Tambahan Metode Pembayaran Kartu & Transfer**:
+   * **Kartu Kredit**: Tambahan biaya sebesar 3% dari total transaksi (menggunakan EDC BCA).
+   * **Kartu Debit (Non-BCA/BRI/BNI/MANDIRI)**: Tambahan biaya sebesar 1% dari total transaksi (menggunakan EDC BCA).
+   * **Kartu Debit (Khusus Logam Mulia/LM)**: Tambahan biaya sebesar 0.3% dari total transaksi LM. Untuk pembayaran LM menggunakan kartu debit Non-BCA/BRI/BNI/MANDIRI tambahan biaya 1% dari total transaksi (menggunakan EDC BCA).
+   * **Transfer Bank (Khusus Logam Mulia/LM)**: Customer harus menambahkan berita transfer: *"Pembayaran ANTAM/LM"*. Verifikasi mutasi harus divalidasi oleh sales sebelum input penjualan.
+2. **Input Data Customer**: Setiap menginput transaksi penjualan dan pembelian, harus melengkapi data nama dan nomor telepon customer guna memudahkan komunikasi apabila terjadi kesalahan harga atau hal lain.
+3. **Tukar Tambah & Penjualan Kembali (Buyback)**:
+   * **Jual/Tukar di Hari yang sama atau (1x24 Jam)**: 
+     a). Tukar tambah ke perhiasan lain: Bebas potongan dengan catatan kondisi barang mulus/tidak rusak dan ditukar minimal dengan harga yang sama. Jika rusak, tetap dikenakan potongan normal (bukan potongan leburan/barang tidak sempurna).
+     b). Hanya dijual kembali (tidak tukar tambah): Dikenakan potongan normal.
+   * **Jual/Tukar Setelah 1x24 Jam**:
+     a). Tukar tambah dengan berat lebih 1 gr: Dikenakan potongan 10% (kadar muda) dan 5% (kadar tua).
+     b). Hanya dijual kembali: Dikenakan potongan normal (10% kadar tua dan 15% kadar muda).
+     c). **Jika customer jual dan harga per gram lebih tinggi dari harga saat ini maka hitungan mengikuti harga saat ini, jika harga pergram dibawah harga saat ini maka mengikuti harga buyback display. contoh : customer beli harga per gram Rp2.000.000 sedangkan hari ini harga per gram RPp1.900.000 maka harga per gram mengikuti Rp1.900.000, jika customer beli harga per gram Rp1.800.000 atau di bawah harga saat ini maka mengikuti harga buyback di display (tanpa potongan lagi).**
+   * **Buyback Barang dari Melati Hasanudin / Sakura**:
+     a). Jual / Tukar tambah: Pastikan perhiasan mulus model best seller/basic seperti rantai italy, lilit, polos. Potongan tetap berlaku 10% / 15% meskipun transaksi tambah berat telah melebihi 1 gram. Harga beli dihitung di bawah standar harga pasaran Melati 3.
+     b). Hanya jual (Model Lama/Perputaran Lambat): Arahkan customer untuk menjual langsung ke cabang asal (Melati Hasanudin / Sakura).
+   * **Buyback Barang Toko Lain / Tanpa Surat**:
+     a). Penerimaan tergantung penilaian model and kondisi fisik perhiasan berdasarkan persetujuan dan konfirmasi harga beli langsung kepada Owner.
+     b). Jika harga disetujui: Customer wajib menyerahkan identitas diri (KTP) untuk difotokopi, mengisi formulir penjualan barang, dan pembayaran harus dilakukan melalui transfer bank. Nama di identitas diri harus sama dengan nama pemilik rekening tujuan transfer.
+     c). **Proses penjualan tanpa surat bisa diterima hanya di hari Senin - Jumat jam 09:00 - 17:00.**
+4. **Reparasi / Perbaikan Barang**:
+   * **Ketentuan Servis**:
+     a). Jika ada komponen rusak dekat mainan/aksesoris dan akan dipatri, beri tahu customer terlebih dahulu bahwa warna/cat hiasan tersebut akan hilang/pudar.
+     b). Jika batu lepas dalam jangka waktu 1 bulan dari waktu pembelian maka ganti batu free, jika batu tidak tersedia di toko maka tawarkan opsi barang diservis dengan kirim ke pabrik.`
+    },
+    {
+      id: "ops_3",
+      title: "C. Manajemen Stok",
+      icon: "bi-box-seam-fill",
+      color: "warning",
+      content: `1. **Pencatatan & Alur Stok**:
+   * Tim Input : Setelah proses input barang selesai, data dimasukkan ke sistem manajemen stok agar sinkron dengan fisik barang, untuk barang model baru pisahkan per model untuk keperluan posting (menambahkan data klip barcode di sistem inventory).
+2. **Update stok barang**: 
+   * Semua staff : Setiap ambil barang di belakang (stok brankas, DP, sudah posting dll) harus scan barcode di sistem manajemen stok agar data dan fisik barang klop.`
+    },
+    {
+      id: "ops_4",
+      title: "D. Penanganan Barang Rusak atau Cacat",
+      icon: "bi-tools",
+      color: "danger",
+      content: `1. **Pemisahan Barang**: Barang rusak (penyok, putus, pengait rusak) segera dipisahkan dan diletakkan di wadah khusus yang tersedia di masing-masing divisi barang.
+2. **Proses Perbaikan**:
+   * Barang dengan kerusakan minor (seperti batu lepas) segera dibawa ke tukang servis secara bertahap.
+   * Jika label/bandrol terlepas, bawa perhiasan ke bagian input untuk dicetak ulang bandrol`
+    },
+    {
+      id: "ops_5",
+      title: "E. Tutup Toko (Closing)",
+      icon: "bi-lock-fill",
+      color: "secondary",
+      content: `* **Penghitungan Stok Fisik**: Staff bertanggung jawab menghitung fisik perhiasan di devisinya masing-masing dan mencocokkan dengan data di sistem inventory.
+* **Saling Membantu (Teamwork)**: Staff yang telah selesai merapikan dan menghitung barang di divisinya boleh membantu divisi lain yang belum selesai ( membantu perhitungan di lantai bawah begitu sebaliknya).
+* **Pengecekan Area & Pembagian Uang Harian**: Setelah seluruh stok klop, seluruh staff bersama-sama memeriksa area depan toko, meja kasir, meja admin, dan ruang input untuk memastikan tidak ada barang yang tertinggal. Staff yang meninggalkan toko sebelum proses pengecekan closing selesai tanpa izin/konfirmasi ke kasir tidak berhak menerima uang harian pada hari itu.`
+    },
+    {
+      id: "ops_6",
+      title: "F. Rekap Informasi",
+      icon: "bi-journal-bookmark-fill",
+      color: "info",
+      content: `1. **Jika customer jual dan harga per gram lebih tinggi dari harga saat ini maka hitungan mengikuti harga saat ini, jika harga pergram dibawah harga saat ini maka mengikuti harga buyback display.**
+2. **Proses penjualan tanpa surat (semua barang termasuk LM) bisa diterima hanya di hari Senin - Jumat jam 09:00 - 17:00.**
+3. **Barang dihitung leburan (tidak sempurna) : Custom kalung nama, gelang nama, liontin nama, liontin zodiak & couple ada grafir.**
+4. **Barang custom dihitung harga normal : Custom cincin couple tidak ada grafir, custom kepala LM (kepala LM dihitung leburan sesuai kadar & LM dihitung normal).**
+5. **Barang dihitung harga normal : Lock / Butterfly / Extension (barang tidak rusak).**
+6. **Silver beli di melati potongan 10% dari harga pasaran**
+7. **Tidak diperbolehkan untuk memberikan invoice penjualan double / fotocopy kepada customer, hanya struk kasir yang diperbolehkan diserahkan ke customer jika diminta untuk kepentingan perusahaan**
+8. **Hindari penerimaan pembayaran transfer dari bank luar karena proses dana masuk lebih dari 1 hari**
+9. **Pembayaran menggunakan kartu debit via tap bisa diterima setelah konfirmasi ke kasir**
+10. **Pembayaran menggunakan mata uang asing diterima setelah ada persetujuan dari owner**`
+    }
+  ],
+  opsSOP: `### INFORMASI OPERASIONAL HARIAN
 
 #### 📌 A. Buka Toko (Opening)
-*   **Jam Kedatangan**: Staff shift pagi wajib hadir paling lambat pukul 08.45, staff shift sore paling lambat pukul 14.20 (detail sanksi keterlambatan lihat Bagian 1 Point 1).
+*   **Jam Kedatangan**: Staff shift pagi wajib hadir paling lambat pukul 08.45 (sales) dan 07.30 (OB), staff shift sore paling lambat pukul 14.20 (sales) dan 13.45 (OB).
 *   **Persiapan Display**: Pukul 08.50, staff mulai memajang baki perhiasan ke etalase pajangan secara teliti.
 *   **Jam Operasional**: Pukul 09.00, pintu toko dibuka dan siap melayani customer.
 
-#### 📌 B. Transaksi Penjualan & Buyback (Pembelian Kembali)
-1.  **Aturan Biaya Tambahan (Surcharge) Kartu & Transfer**:
-    *   **Kartu Kredit**: Tambahan biaya sebesar 3% dari total transaksi (wajib menggunakan EDC BCA).
-    *   **Kartu Debit (Non-BCA)**: Tambahan biaya sebesar 1% dari total transaksi (wajib menggunakan EDC BCA).
-    *   **Kartu Debit (Khusus Logam Mulia/LM)**: Tambahan biaya sebesar 0.3% dari total transaksi LM.
-    *   **Transfer Bank (Khusus Logam Mulia/LM)**: Customer wajib menulis berita transfer: *"Pembayaran ANTAM/LM"*. Verifikasi mutasi wajib divalidasi oleh kasir sebelum menerbitkan surat jaminan Logam Mulia.
-    *   **Transfer Bank (Perhiasan Emas)**: Pengiriman transfer tidak diperbolehkan memberikan keterangan transfer (kosongkan berita transfer).
-2.  **Input Data Customer**: Setiap menginput transaksi penjualan and pembelian, wajib melengkapi data nama dan nomor telepon customer guna memudahkan komunikasi apabila terjadi kesalahan pencatatan di kemudian hari.
-3.  **SOP Tukar Tambah & Penjualan Kembali (Buyback)**:
-    *   **Buyback/Tukar di Hari yang Sama (1x24 Jam)**: 
-        *   Tukar tambah ke perhiasan lain: Bebas potongan dengan catatan kondisi barang mulus/tidak rusak. Jika rusak, tetap dikenakan potongan normal (bukan potongan leburan).
-        *   Hanya dijual kembali (tidak tukar tambah): Dikenakan potongan normal.
-    *   **Buyback/Tukar Setelah 24 Jam**:
-        *   Tukar tambah dengan berat yang sama atau lebih besar: Bebas potongan.
-        *   Tukar tambah dengan berat lebih ringan: Dikenakan potongan 10% (kadar muda) dan 5% (kadar tua).
-        *   Hanya dijual kembali: Dikenakan potongan normal (10% kadar tua dan 15% kadar muda).
+#### 📌 B. Transaksi Penjualan & Buyback
+1.  **Biaya Tambahan Metode Pembayaran Kartu & Transfer**:
+    *   **Kartu Kredit**: Tambahan biaya sebesar 3% dari total transaksi (menggunakan EDC BCA).
+    *   **Kartu Debit (Non-BCA/BRI/BNI/MANDIRI)**: Tambahan biaya sebesar 1% dari total transaksi (menggunakan EDC BCA).
+    *   **Kartu Debit (Khusus Logam Mulia/LM)**: Tambahan biaya sebesar 0.3% dari total transaksi LM. Untuk pembayaran LM menggunakan kartu debit Non-BCA/BRI/BNI/MANDIRI tambahan biaya 1% dari total transaksi (menggunakan EDC BCA).
+    *   **Transfer Bank (Khusus Logam Mulia/LM)**: Customer harus menambahkan berita transfer: *"Pembayaran ANTAM/LM"*. Verifikasi mutasi harus divalidasi oleh sales sebelum input penjualan.
+2.  **Input Data Customer**: Setiap menginput transaksi penjualan dan pembelian, harus melengkapi data nama dan nomor telepon customer guna memudahkan komunikasi apabila terjadi kesalahan harga atau hal lain.
+3.  **Tukar Tambah & Penjualan Kembali (Buyback)**:
+    *   **Jual/Tukar di Hari yang sama atau (1x24 Jam)**: 
+        a).  Tukar tambah ke perhiasan lain: Bebas potongan dengan catatan kondisi barang mulus/tidak rusak dan ditukar minimal dengan harga yang sama. Jika rusak, tetap dikenakan potongan normal (bukan potongan leburan/barang tidak sempurna).
+        b).   Hanya dijual kembali (tidak tukar tambah): Dikenakan potongan normal.
+    *   **Jual/Tukar Setelah 1x24 Jam**:
+        a).   Tukar tambah dengan berat lebih 1 gr: Dikenakan potongan 10% (kadar muda) dan 5% (kadar tua).
+        b).   Hanya dijual kembali: Dikenakan potongan normal (10% kadar tua dan 15% kadar muda).
+        c).   **Jika customer jual dan harga per gram lebih tinggi dari harga saat ini maka hitungan mengikuti harga saat ini, jika harga pergram dibawah harga saat ini maka mengikuti harga buyback display. contoh : customer beli harga per gram Rp2.000.000 sedangkan hari ini harga per gram RPp1.900.000 maka harga per gram mengikuti Rp1.900.000, jika customer beli harga per gram Rp1.800.000 atau di bawah harga saat ini maka mengikuti harga buyback di display (tanpa potongan lagi).**
     *   **Buyback Barang dari Melati Hasanudin / Sakura**:
-        *   Tukar tambah: Pastikan perhiasan mulus. Potongan tetap berlaku 10% / 15% meskipun transaksi tambah berat telah melebihi 1 gram. Harga beli dihitung di bawah standar harga pasaran Melati 3.
-        *   Hanya jual (Model Best Seller/Basic seperti rantai italy, lilit, polos): Bisa diterima jika barang mulus dengan harga beli di bawah pasaran Melati 3.
-        *   Hanya jual (Model Lama/Perputaran Lambat): Arahkan customer untuk menjual langsung ke cabang asal (Melati Hasanudin / Sakura).
+        a).   Jual / Tukar tambah: Pastikan perhiasan mulus model best seller/basic seperti rantai italy, lilit, polos. Potongan tetap berlaku 10% / 15% meskipun transaksi tambah berat telah melebihi 1 gram. Harga beli dihitung di bawah standar harga pasaran Melati 3.
+        b).   Hanya jual (Model Lama/Perputaran Lambat): Arahkan customer untuk menjual langsung ke cabang asal (Melati Hasanudin / Sakura).
     *   **Buyback Barang Toko Lain / Tanpa Surat**:
-        *   Penerimaan tergantung penilaian model and kondisi fisik perhiasan berdasarkan persetujuan dan konfirmasi harga beli langsung kepada Owner.
-        *   Jika harga disetujui: Customer wajib menyerahkan identitas diri (KTP) untuk difotokopi, mengisi formulir penjualan barang, dan pembayaran wajib dilakukan melalui transfer bank. Nama di identitas diri wajib sama dengan nama pemilik rekening tujuan transfer.
-4.  **Aturan Reparasi / Perbaikan Barang**:
-    *   **Biaya Sepuh (Chrome)**: Gold/Seleb Rp50.000, Rose Rp60.000, Putih Rp80.000.
-    *   Jika perhiasan baru dibeli di hari yang sama: Chrome gold/seleb gratis. Chrome putih untuk perhiasan non-putih tetap dikenakan biaya normal. Jika sudah lewat hari, biaya chrome berlaku normal.
+        a).   Penerimaan tergantung penilaian model and kondisi fisik perhiasan berdasarkan persetujuan dan konfirmasi harga beli langsung kepada Owner.
+        b).   Jika harga disetujui: Customer wajib menyerahkan identitas diri (KTP) untuk difotokopi, mengisi formulir penjualan barang, dan pembayaran harus dilakukan melalui transfer bank. Nama di identitas diri harus sama dengan nama pemilik rekening tujuan transfer.
+        c).   **Proses penjualan tanpa surat bisa diterima hanya di hari Senin - Jumat jam 09:00 - 17:00.**
+4.  **Reparasi / Perbaikan Barang**:
     *   **Ketentuan Servis**:
-        *   Jika ada komponen rusak dekat mainan/aksesoris dan akan dipatri, beri tahu customer terlebih dahulu bahwa warna/cat hiasan tersebut akan hilang/pudar.
-        *   Perhiasan rantai lilit 1 gram, rantai italy santa kadar muda, dan patri dekat batu Van Cleef tidak bisa diservis.
-        *   Jika batu lepas dalam jangka waktu 1 bulan dari waktu pembelian maka ganti batu free, jika batu tidak tersedia di toko maka tawarkan opsi barang diservis dengan kirim ke pabrik.
-        *   Jika batu lepas lebih 1 bulan maka free ganti hanya untuk batu kecil maksimal 3 pcs dan selebihnya berbayar.
+        a).   Jika ada komponen rusak dekat mainan/aksesoris dan akan dipatri, beri tahu customer terlebih dahulu bahwa warna/cat hiasan tersebut akan hilang/pudar.
+        b).   Jika batu lepas dalam jangka waktu 1 bulan dari waktu pembelian maka ganti batu free, jika batu tidak tersedia di toko maka tawarkan opsi barang diservis dengan kirim ke pabrik.
 
-#### 📌 C. Manajemen Stok & Keep Barang
+#### 📌 C. Manajemen Stok
 1.  **Pencatatan & Alur Stok**:
-    *   Setelah proses input barang selesai, data wajib segera dimasukkan ke sistem manajemen stok agar sinkron dengan fisik barang.
-    *   Untuk barang model baru, pisahkan beberapa pcs per model untuk keperluan promosi/posting, sedangkan sisanya langsung dipajang atau dimasukkan ke dalam brankas stok (kalung, gelang, dll.).
-2.  **Konfirmasi Pemajangan**: Sebelum memajang perhiasan baru ke etalase, wajib melakukan konfirmasi ke penanggung jawab divisi barang terkait (misal bagian kalung/gelang) dan melakukan scan barcode di sistem untuk pencatatan pengurangan stok brankas.
-3.  **Aturan Keep Barang**:
-    *   **Keep Hari yang Sama**: Berlaku maksimal hingga pukul 20.30. Jika tidak ada konfirmasi pelunasan/transaksi dari customer, barang harus dipajang kembali ke etalase.
-    *   **Keep Lebih dari 1 Hari**: Customer wajib membayar Down Payment (DP) minimal 30%. Batas waktu simpan maksimal adalah 3 hari. Jika lewat 3 hari dan belum dilunasi, admin wajib menghubungi customer untuk konfirmasi: melanjutkan transaksi, menukar barang lain, atau me-refund DP jika batal (aturan umum keep lihat Bagian 1 Point 16).
+    *   Tim Input : Setelah proses input barang selesai, data dimasukkan ke sistem manajemen stok agar sinkron dengan fisik barang, untuk barang model baru pisahkan per model untuk keperluan posting (menambahkan data klip barcode di sistem inventory).
+2.  **Update stok barang**: 
+    *   Semua staff : Setiap ambil barang di belakang (stok brankas, DP, sudah posting dll) harus scan barcode di sistem manajemen stok agar data dan fisik barang klop.
 
 #### 📌 D. Penanganan Barang Rusak atau Cacat
-1.  **Pemisahan Barang**: Barang rusak (penyok, putus, pengait rusak) harus segera dipisahkan dan diletakkan di wadah khusus yang tersedia di masing-masing divisi barang.
+1.  **Pemisahan Barang**: Barang rusak (penyok, putus, pengait rusak) segera dipisahkan dan diletakkan di wadah khusus yang tersedia di masing-masing divisi barang.
 2.  **Proses Perbaikan**:
-    *   Barang dengan kerusakan minor (seperti batu lepas) harus segera dibawa ke tukang servis secara bertahap.
-    *   Jika label/bandrol terlepas, bawa perhiasan ke bagian input untuk dicetak ulang bandrol barunya (aturan bandrol lihat Bagian 1 Point 12).
-3.  **Pelaporan**: Laporkan dan serahkan daftar barang rusak kepada divisi input untuk dilakukan mutasi status barang di sistem.
+    *   Barang dengan kerusakan minor (seperti batu lepas) segera dibawa ke tukang servis secara bertahap.
+    *   Jika label/bandrol terlepas, bawa perhiasan ke bagian input untuk dicetak ulang bandrol
 
 #### 📌 E. Tutup Toko (Closing)
-*   **Penghitungan Stok Fisik**: Setiap staff bertanggung jawab menghitung fisik perhiasan di divisinya masing-masing dan mencocokkannya dengan data sistem inventory (laporan selisih lihat Bagian 1 Point 13).
-*   **Saling Membantu (Teamwork)**: Staff yang telah selesai merapikan dan menghitung barang di divisinya diwajibkan membantu divisi lain yang belum selesai (misalnya, membantu perhitungan di lantai bawah atau mengecek keamanan brankas).
-*   **Pengecekan Area & Uang Harian**: Setelah seluruh stok klop, seluruh staff bersama-sama memeriksa area depan toko, meja kasir, meja admin, dan ruang input untuk memastikan tidak ada barang berharga atau dokumen yang tertinggal. Staff yang meninggalkan toko sebelum proses pengecekan closing selesai tanpa izin/konfirmasi ke kasir tidak berhak menerima uang harian pada hari itu (aturan lengkap lihat Bagian 1 Point 1).`
+*   **Penghitungan Stok Fisik**: Staff bertanggung jawab menghitung fisik perhiasan di devisinya masing-masing dan mencocokkan dengan data di sistem inventory.
+*   **Saling Membantu (Teamwork)**: Staff yang telah selesai merapikan dan menghitung barang di divisinya boleh membantu divisi lain yang belum selesai ( membantu perhitungan di lantai bawah begitu sebaliknya).
+*   **Pengecekan Area & Pembagian Uang Harian**: Setelah seluruh stok klop, seluruh staff bersama-sama memeriksa area depan toko, meja kasir, meja admin, dan ruang input untuk memastikan tidak ada barang yang tertinggal. Staff yang meninggalkan toko sebelum proses pengecekan closing selesai tanpa izin/konfirmasi ke kasir tidak berhak menerima uang harian pada hari itu.
+
+#### 📌 F. Rekap Informasi
+1. **Jika customer jual dan harga per gram lebih tinggi dari harga saat ini maka hitungan mengikuti harga saat ini, jika harga pergram dibawah harga saat ini maka mengikuti harga buyback display.**
+2.  **Proses penjualan tanpa surat (semua barang termasuk LM) bisa diterima hanya di hari Senin - Jumat jam 09:00 - 17:00.**
+3.  **Barang dihitung leburan (tidak sempurna) : Custom kalung nama, gelang nama, liontin nama, liontin zodiak & couple ada grafir.**
+4.  **Barang custom dihitung harga normal : Custom cincin couple tidak ada grafir, custom kepala LM (kepala LM dihitung leburan sesuai kadar & LM dihitung normal).**
+5.  **Barang dihitung harga normal : Lock / Butterfly / Extension (barang tidak rusak).**
+6.  **Silver beli di melati potongan 10% dari harga pasaran**
+7.  **Tidak diperbolehkan untuk memberikan invoice penjualan double / fotocopy kepada customer, hanya struk kasir yang diperbolehkan diserahkan ke customer jika diminta untuk kepentingan perusahaan**
+8.  **Hindari penerimaan pembayaran transfer dari bank luar karena proses dana masuk lebih dari 1 hari**
+9.  **Pembayaran menggunakan kartu debit via tap bisa diterima setelah konfirmasi ke kasir**
+10.  **Pembayaran menggunakan mata uang asing diterima setelah ada persetujuan dari owner**`
 };
 
