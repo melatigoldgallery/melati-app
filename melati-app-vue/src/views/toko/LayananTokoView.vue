@@ -75,7 +75,7 @@
                   <h5 class="fw-extrabold text-dark mb-1 text-nowrap">
                     <i class="bi bi-journal-check text-gold me-2"></i>Alur Kerja Harian & Informasi Operasional
                   </h5>
-                  <p class="text-muted small mb-0">Ketentuan harian yang menjadi patokan staf untuk melakukan pekerjaan setiap hari.</p>
+                  <p class="text-muted small mb-0 text-nowrap">Ketentuan harian yang menjadi acuan staf untuk melakukan pekerjaan setiap hari.</p>
                 </div>
                 <div class="d-flex align-items-center gap-2 w-100 w-md-auto justify-content-between justify-content-md-end ms-0 ms-md-auto">
                   <!-- Search Input -->
@@ -289,10 +289,10 @@
             <div v-else-if="activeTab === 'ongkos'" key="ongkos" class="tab-pane-content">
               <div class="d-flex flex-column flex-md-row justify-content-md-between align-items-md-center mb-4 gap-3">
                 <div>
-                  <h5 class="fw-extrabold text-dark mb-1">
+                  <h5 class="fw-extrabold text-dark mb-1 text-nowrap">
                     <i class="bi bi-tag-fill text-gold me-2"></i>Ongkos Servis
                   </h5>
-                  <p class="text-muted small mb-0">Daftar tarif pengerjaan servis barang perhiasan di toko, jika ragu langsung konfirmasi ke tukang.</p>
+                  <p class="text-muted small mb-0 text-nowrap">Daftar tarif pengerjaan servis barang perhiasan di toko, jika ragu langsung konfirmasi ke tukang.</p>
                 </div>
                 <div class="d-flex align-items-center gap-2 w-100 w-md-auto justify-content-between justify-content-md-end">
                   <!-- Search Input -->
@@ -379,10 +379,10 @@
             <div v-else-if="activeTab === 'bisa'" key="bisa" class="tab-pane-content">
               <div class="d-flex flex-column flex-md-row justify-content-md-between align-items-md-center mb-4 gap-3"> 
                 <div>
-                  <h5 class="fw-extrabold text-dark mb-1">
+                  <h5 class="fw-extrabold text-dark mb-1 text-nowrap">
                     <i class="bi bi-check-circle-fill text-success me-2"></i>Barang Bisa Diservis
                   </h5>
-                  <p class="text-muted small mb-0">Contoh jenis kerusakan barang perhiasan yang dapat diterima beserta perkiraan biayanya.</p>
+                  <p class="text-muted small mb-0 text-nowrap">Contoh jenis kerusakan barang perhiasan yang dapat diterima beserta perkiraan biayanya.</p>
                 </div>
                 <div class="d-flex flex-column flex-md-row align-items-stretch align-items-md-center gap-2 w-100 w-md-auto justify-content-md-end">
                   <div class="d-flex gap-2 flex-grow-1 flex-md-grow-0">
@@ -544,10 +544,10 @@
             <div v-else-if="activeTab === 'tidak_bisa'" key="tidak_bisa" class="tab-pane-content">
               <div class="d-flex flex-column flex-md-row justify-content-md-between align-items-md-center mb-4 gap-3">
                 <div>
-                  <h5 class="fw-extrabold text-dark mb-1">
+                  <h5 class="fw-extrabold text-dark mb-1 text-nowrap">
                     <i class="bi bi-x-circle-fill text-danger me-2"></i>Barang Tidak Bisa Diservis
                   </h5>
-                  <p class="text-muted small mb-0">Daftar material atau jenis perhiasan yang tidak bisa diterima untuk servis demi menghindari kerusakan permanen.</p>
+                  <p class="text-muted small mb-0 text-nowrap">Daftar material atau jenis perhiasan yang tidak bisa diterima untuk servis demi menghindari kerusakan permanen.</p>
                 </div>
                 <div class="d-flex flex-column flex-md-row align-items-stretch align-items-md-center gap-2 w-100 w-md-auto justify-content-md-end">
                   <div class="d-flex gap-2 flex-grow-1 flex-md-grow-0">
@@ -702,10 +702,10 @@
             <div v-else-if="activeTab === 'custom'" key="custom" class="tab-pane-content">
               <div class="d-flex flex-column flex-md-row justify-content-md-between align-items-md-center mb-4 gap-3">
                 <div>
-                  <h5 class="fw-extrabold text-dark mb-1">
+                  <h5 class="fw-extrabold text-dark mb-1 text-nowrap">
                     <i class="bi bi-hammer text-gold me-2"></i>Ongkos Custom
                   </h5>
-                  <p class="text-muted small mb-0">Contoh estimasi biaya pembuatan / custom perhiasan berdasarkan model dan tingkat kerumitan.</p>
+                  <p class="text-muted small mb-0 text-nowrap">Contoh estimasi biaya pembuatan / custom perhiasan berdasarkan model dan tingkat kerumitan.</p>
                 </div>
                 <div class="d-flex flex-column flex-md-row align-items-stretch align-items-md-center gap-2 w-100 w-md-auto justify-content-md-end">
                   <div class="d-flex gap-2 flex-grow-1 flex-md-grow-0">
@@ -867,10 +867,10 @@
             <div v-else-if="activeTab === 'aksesoris'" key="aksesoris" class="tab-pane-content">
               <div class="d-flex flex-column flex-md-row justify-content-md-between align-items-md-center mb-4 gap-3">
                 <div>
-                  <h5 class="fw-extrabold text-dark mb-1">
+                  <h5 class="fw-extrabold text-dark mb-1 text-nowrap">
                     <i class="bi bi-gem text-gold me-2"></i>Harga Aksesoris per Gram / Pcs
                   </h5>
-                  <p class="text-muted small mb-0">Daftar harga jual kelengkapan aksesoris perhiasan pendukung.</p>
+                  <p class="text-muted small mb-0 text-nowrap">Daftar harga jual kelengkapan aksesoris perhiasan pendukung.</p>
                 </div>
                 <button v-if="canEdit" class="btn btn-gold btn-add-responsive px-3 d-flex align-items-center gap-2" @click="openAddAksesorisModal">
                   <i class="bi bi-plus-circle"></i> Tambah Aksesoris
