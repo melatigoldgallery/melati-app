@@ -155,7 +155,7 @@ export function subscribeClips(floorId, onUpdate, onError) {
 /**
  * Creates a new clip code document in Firestore
  */
-export async function createClip(floorId, { code, type, category, barcodes = [] }) {
+export async function createClip(floorId, { code, type, category, subType, barcodes = [] }) {
   const colRef = floorCollection(db, "clipCodes", floorId);
   
   // Enforce uniqueness (case-insensitive check)
@@ -169,6 +169,7 @@ export async function createClip(floorId, { code, type, category, barcodes = [] 
     code,
     type,
     category,
+    subType: subType || null,
     barcodes,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -179,7 +180,7 @@ export async function createClip(floorId, { code, type, category, barcodes = [] 
 /**
  * Updates an existing clip code document in Firestore
  */
-export async function updateClip(floorId, clipId, { code, type, category, barcodes }) {
+export async function updateClip(floorId, clipId, { code, type, category, subType, barcodes }) {
   const colRef = floorCollection(db, "clipCodes", floorId);
   const docRef = floorDoc(db, "clipCodes", clipId, floorId);
 
@@ -197,6 +198,7 @@ export async function updateClip(floorId, clipId, { code, type, category, barcod
   if (code !== undefined) updateData.code = code;
   if (type !== undefined) updateData.type = type;
   if (category !== undefined) updateData.category = category;
+  if (subType !== undefined) updateData.subType = subType;
   if (barcodes !== undefined) updateData.barcodes = barcodes;
   updateData.updatedAt = serverTimestamp();
 

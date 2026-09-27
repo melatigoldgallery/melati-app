@@ -310,6 +310,15 @@ const copiedIndex = ref(null);
 const barcodeSearchQuery = ref("");
 const revertingBarcode = ref("");
 
+const DEFAULT_HALA_LABELS = {
+  KA: "Kalung",
+  LA: "Liontin",
+  AN: "Anting",
+  CA: "Cincin",
+  SA: "Giwang",
+  GA: "Gelang",
+};
+
 const modalTabs = computed(() => {
   const cat = props.mainCat;
   if (!cat) return [];
@@ -319,7 +328,8 @@ const modalTabs = computed(() => {
   if (detailMode === "color") {
     baseTabs = props.colorTypes.map(k => ({ key: k, label: props.colorLabels[k] || k }));
   } else if (detailMode === "hala") {
-    baseTabs = props.halaTypes.map(k => ({ key: k, label: props.halaLabels[k] || k }));
+    const halaKeys = props.halaTypes?.length ? props.halaTypes : ["KA", "LA", "AN", "CA", "SA", "GA"];
+    baseTabs = halaKeys.map(k => ({ key: k, label: props.halaLabels[k] || DEFAULT_HALA_LABELS[k] || k }));
   } else {
     return [];
   }
@@ -333,7 +343,7 @@ const modalTabs = computed(() => {
       if (qty > 0 && !activeKeys.has(k)) {
         baseTabs.push({
           key: k,
-          label: `${k} (Lainnya)`,
+          label: `${props.halaLabels[k] || DEFAULT_HALA_LABELS[k] || k} (Lainnya)`,
           isFallback: true
         });
       }

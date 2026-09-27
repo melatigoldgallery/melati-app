@@ -128,9 +128,20 @@
             </div>
             <div class="d-flex gap-2">
               <button 
+                v-if="getClipSubType(selectedClip)"
+                class="btn btn-outline-primary btn-sm rounded-pill px-3 py-1.5 d-flex align-items-center gap-1.5 transition-all"
+                @click="syncCurrentClipBarcodes"
+                :disabled="saving || syncingClip"
+                title="Sinkronkan jenis perhiasan barcode di klip ini ke database"
+              >
+                <span v-if="syncingClip" class="spinner-border spinner-border-sm" role="status"></span>
+                <i v-else class="bi bi-arrow-repeat"></i>
+                <span>Sinkronkan Jenis</span>
+              </button>
+              <button 
                 class="btn btn-outline-secondary btn-sm rounded-pill px-3 py-1.5 d-flex align-items-center gap-2 transition-all"
                 @click="renameSelectedClip"
-                :disabled="saving"
+                :disabled="saving || syncingClip"
               >
                 <i class="bi bi-pencil"></i>
                 <span>Ganti Nama</span>
@@ -138,7 +149,7 @@
               <button 
                 class="btn btn-outline-danger btn-sm rounded-pill px-3 py-1.5 d-flex align-items-center gap-2 transition-all"
                 @click="deleteSelectedClip"
-                :disabled="saving"
+                :disabled="saving || syncingClip"
               >
                 <i class="bi bi-trash"></i>
                 <span>Hapus Klip</span>
@@ -526,17 +537,69 @@ const newClipPrefix = computed(() => {
   return catPrefix;
 });
 
+const DEFAULT_HALA_LABELS = {
+  KA: "Kalung",
+  LA: "Liontin",
+  AN: "Anting",
+  CA: "Cincin",
+  SA: "Giwang",
+  GA: "Gelang",
+};
+
+function getClipSubType(clip) {
+  if (!clip) return "";
+  if (clip.subType) return clip.subType;
+  
+  // Ekstraksi fallback untuk klip lama dari type atau code (misal HL-GA -> GA, ZN-GA-01 -> GA)
+  const fullText = `${clip.type || ""} ${clip.code || ""}`.toUpperCase();
+  const parts = fullText.split(/[^A-Z0-9]+/);
+  
+  const allHala = props.halaTypes?.length ? props.halaTypes : ["KA", "LA", "AN", "CA", "SA", "GA"];
+  for (const part of parts) {
+    if (allHala.includes(part)) return part;
+  }
+  
+  const allColors = props.colorTypes?.length ? props.colorTypes : ["HIJAU", "BIRU", "PUTIH", "PINK", "KUNING"];
+  for (const part of parts) {
+    if (allColors.includes(part)) return part;
+  }
+
+  return "";
+}
+
+function getClipBadgeLabel(clip) {
+  if (!clip) return "";
+  const sub = getClipSubType(clip);
+  if (!sub) return "";
+  const cat = clip.category;
+  const card = props.cards?.find(c => c.id === cat);
+  const mode = card?.detailMode || "default";
+  if (mode === "hala") {
+    const lbl = props.halaLabels[sub] || DEFAULT_HALA_LABELS[sub] || sub;
+    return lbl !== sub ? `${lbl}` : sub;
+  }
+  if (mode === "color") {
+    return props.colorLabels[sub] || sub;
+  }
+  return sub;
+}
+
 function getDetailLabel(opt) {
+  if (!opt) return "";
   const mode = selectedClipDetailMode.value;
   if (mode === "color") return props.colorLabels[opt] || opt;
-  if (mode === "hala") return props.halaLabels[opt] || opt;
+  if (mode === "hala") return props.halaLabels[opt] || DEFAULT_HALA_LABELS[opt] || opt;
   return opt;
 }
 
 function getNewClipDetailLabel(opt) {
+  if (!opt) return "";
   const mode = newClipCategoryDetailMode.value;
   if (mode === "color") return props.colorLabels[opt] || opt;
-  if (mode === "hala") return props.halaLabels[opt] || opt;
+  if (mode === "hala") {
+    const label = props.halaLabels[opt] || DEFAULT_HALA_LABELS[opt] || opt;
+    return label !== opt ? `${label} (${opt})` : opt;
+  }
   return opt;
 }
 
@@ -623,14 +686,7 @@ watch(selectedClip, (newClip) => {
     // Only reset/update inputDetailType if a different clip is selected
     if (newClip.id !== lastClipId) {
       lastClipId = newClip.id;
-      const options = selectedClipDetailOptions.value;
-      if (newClip.subType && options.includes(newClip.subType)) {
-        inputDetailType.value = newClip.subType;
-      } else if (newClip.type && options.includes(newClip.type)) {
-        inputDetailType.value = newClip.type;
-      } else {
-        inputDetailType.value = "";
-      }
+      inputDetailType.value = getClipSubType(newClip);
     }
   } else {
     lastClipId = null;
@@ -766,6 +822,48 @@ function triggerBarcodeVerification(barcodesArray) {
         barcodeStatuses.value = statuses;
       }
 
+      // Auto-sync: If the selected clip has a bound subType (e.g. 'GA' for Gelang or 'HIJAU'),
+      // check if any registered barcodes currently in 'belum-posting' have mismatched detailType (e.g. 'KA')
+      const targetSubType = getClipSubType(selectedClip.value);
+      const targetCategory = selectedClip.value.category;
+      if (targetSubType && selectedClip.value && selectedClip.value.id === currentClipId) {
+        const mismatchedBarcodes = barcodesArray.filter(bc => {
+          const status = statuses[bc];
+          return status && status.exists && 
+                 status.location === belumPostingKey.value && 
+                 status.detailType !== targetSubType;
+        });
+
+        if (mismatchedBarcodes.length > 0) {
+          try {
+            await executeBarcodeMutation({
+              barcodes: mismatchedBarcodes,
+              origin: belumPostingKey.value,
+              destination: belumPostingKey.value,
+              pemindah: auth.currentUser?.displayName || auth.currentUser?.email || "System (Auto-Sync)",
+              notes: `Auto-Sync jenis klip ${selectedClip.value.code}: ${targetSubType}`,
+              floorId: auth.activeFloor,
+              category: targetCategory,
+              defaultDetailType: targetSubType,
+              allowCategoryOverride: true,
+            });
+
+            mismatchedBarcodes.forEach(bc => {
+              if (statuses[bc]) {
+                statuses[bc].detailType = targetSubType;
+                statuses[bc].category = targetCategory || statuses[bc].category;
+              }
+            });
+            barcodeStatuses.value = { ...statuses };
+
+            toast(`${mismatchedBarcodes.length} barcode otomatis disinkronkan ke jenis ${getClipBadgeLabel(selectedClip.value)}.`);
+            triggerParentReload();
+          } catch (syncErr) {
+            console.warn("Gagal auto-sync detailType barcode klip:", syncErr);
+          }
+        }
+      }
+
       // Auto cleanup: if a barcode exists in the database but its location is not 'belum-posting',
       // remove it from the clip document.
       const movedBarcodes = barcodesArray.filter(bc => {
@@ -786,6 +884,40 @@ function triggerBarcodeVerification(barcodesArray) {
       }
     }
   }, 300);
+}
+
+const syncingClip = ref(false);
+async function syncCurrentClipBarcodes() {
+  if (!selectedClip.value || !selectedClip.value.barcodes || selectedClip.value.barcodes.length === 0) {
+    return toast("Tidak ada barcode di dalam klip ini.", "warning");
+  }
+  const targetSubType = getClipSubType(selectedClip.value);
+  if (!targetSubType) return;
+  const targetCategory = selectedClip.value.category;
+
+  syncingClip.value = true;
+  try {
+    const list = selectedClip.value.barcodes;
+    await executeBarcodeMutation({
+      barcodes: list,
+      origin: belumPostingKey.value,
+      destination: belumPostingKey.value,
+      pemindah: auth.currentUser?.displayName || auth.currentUser?.email || "System (Manual-Sync)",
+      notes: `Sinkronisasi manual klip ${selectedClip.value.code}: ${targetSubType}`,
+      floorId: auth.activeFloor,
+      category: targetCategory,
+      defaultDetailType: targetSubType,
+      allowCategoryOverride: true,
+    });
+
+    toast(`Berhasil menyinkronkan ${list.length} barcode ke jenis ${getClipBadgeLabel(selectedClip.value)}.`);
+    triggerParentReload();
+    triggerBarcodeVerification(list);
+  } catch (e) {
+    showError("Gagal menyinkronkan barcode", e.message);
+  } finally {
+    syncingClip.value = false;
+  }
 }
 
 // Location label translation helper
@@ -871,13 +1003,21 @@ async function addBarcodesToClip() {
 
     const nextList = [...currentList, ...addedList];
     
-    // Check barcode status to filter out those already in the target location
+    const targetDetailType = inputDetailType.value || getClipSubType(selectedClip.value) || "";
+
+    // Check barcode status to filter out those already in the target location AND matching category/detailType
     let barcodesToRegister = [...addedList];
     try {
       const statusRes = await checkBarcodesStatus(addedList, auth.activeFloor);
       if (statusRes && Array.isArray(statusRes.results)) {
         barcodesToRegister = statusRes.results
-          .filter(item => !item.exists || item.location !== belumPostingKey.value)
+          .filter(item => {
+            if (!item.exists) return true;
+            if (item.location !== belumPostingKey.value) return true;
+            if (targetDetailType && item.detailType !== targetDetailType) return true;
+            if (category && item.category !== category) return true;
+            return false;
+          })
           .map(item => item.barcode);
       }
     } catch (err) {
@@ -885,8 +1025,8 @@ async function addBarcodesToClip() {
     }
 
     if (barcodesToRegister.length > 0) {
-      if (inputDetailType.value) {
-        // If a specific type is selected, use it for all barcodes in this addition
+      if (targetDetailType) {
+        // If a specific type is selected/bound to this clip, use it for all barcodes in this addition
         await executeBarcodeMutation({
           barcodes: barcodesToRegister,
           origin: "",
@@ -894,7 +1034,7 @@ async function addBarcodesToClip() {
           pemindah: inputPetugasName.value,
           notes: `Registrasi Klip: ${selectedClip.value.code}`,
           floorId: auth.activeFloor,
-          defaultDetailType: inputDetailType.value,
+          defaultDetailType: targetDetailType,
           category: category,
           allowCategoryOverride: true,
         });
@@ -951,6 +1091,9 @@ async function addBarcodesToClip() {
 
 // Helper to determine detail mode / fallback type for typed cards
 function getFallbackDetailType(mainCat, code) {
+  const boundSubType = getClipSubType(selectedClip.value);
+  if (boundSubType) return boundSubType;
+
   const cleanCode = String(code || "").trim().toUpperCase();
   const matchedCard = props.cards.find(c => c.id === mainCat);
   const detailMode = matchedCard?.detailMode || "default";
@@ -964,7 +1107,7 @@ function getFallbackDetailType(mainCat, code) {
   }
 
   if (detailMode === "hala") {
-    const types = props.halaTypes || [];
+    const types = props.halaTypes?.length ? props.halaTypes : ["KA", "LA", "AN", "CA", "SA", "GA"];
     for (const key of types) {
       const parts = [`-${key}-`, key];
       if (parts.some(p => cleanCode.includes(p))) return key;
@@ -1146,6 +1289,8 @@ async function executeMoveData() {
       chunks.push(barcodesToMutate.slice(i, i + chunkSize));
     }
 
+    const targetDetailType = getClipSubType(selectedClip.value) || inputDetailType.value || "";
+
     for (let i = 0; i < chunks.length; i++) {
       if (shouldProcessDirectly) {
         await executeBarcodeMutation({
@@ -1156,6 +1301,7 @@ async function executeMoveData() {
           notes: notesInput.value?.trim() || `Mutasi klip ${selectedClip.value.code}`,
           floorId: auth.activeFloor,
           category: category,
+          defaultDetailType: targetDetailType,
           allowCategoryOverride: true,
         });
       } else {
@@ -1168,6 +1314,7 @@ async function executeMoveData() {
           notes: notesInput.value?.trim() || `Request klip ${selectedClip.value.code}`,
           floorId: auth.activeFloor,
           category: category,
+          defaultDetailType: targetDetailType,
           allowCategoryOverride: true,
         });
       }

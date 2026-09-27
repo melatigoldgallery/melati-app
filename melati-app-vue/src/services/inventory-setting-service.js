@@ -37,12 +37,12 @@ const DEFAULT_COLOR_TYPES = [
 ];
 
 const DEFAULT_HALA_TYPES = [
-  { key: "KA", label: "KA" },
-  { key: "LA", label: "LA" },
-  { key: "AN", label: "AN" },
-  { key: "CA", label: "CA" },
-  { key: "SA", label: "SA" },
-  { key: "GA", label: "GA" },
+  { key: "KA", label: "Kalung" },
+  { key: "LA", label: "Liontin" },
+  { key: "AN", label: "Anting" },
+  { key: "CA", label: "Cincin" },
+  { key: "SA", label: "Giwang" },
+  { key: "GA", label: "Gelang" },
 ];
 
 const SETTINGS_CACHE_PREFIX = "melati-inventory-settings-cache-v1";

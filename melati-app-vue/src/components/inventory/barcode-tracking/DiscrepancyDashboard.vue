@@ -11,7 +11,7 @@
           </div>
           <div>
             <h6 class="mb-0 fw-bold text-dark">Laporan Selisih Stok</h6>
-            <small class="text-muted">Aplikasi Desktop vs Web</small>
+            <small class="text-muted">Sinkronisasi Aplikasi Desktop dan Web</small>
           </div>
         </div>
 
@@ -94,58 +94,134 @@
 
         <template v-else>
           <!-- Sales Evaluation Tab -->
-          <div v-if="currentTab === 'salesEvaluation'">
-            <div v-if="salesEvaluation.length === 0" class="text-center py-5 px-3">
-              <div class="empty-state-icon bg-light-success text-success rounded-circle mx-auto mb-3 d-flex align-items-center justify-content-center" style="width: 60px; height: 60px;">
-                <i class="bi bi-check-lg fs-3"></i>
+          <div v-if="currentTab === 'salesEvaluation'" class="p-3">
+            <div class="row g-3">
+              <!-- Left Col: Data Evaluasi Sales (col-lg-7 col-md-12) -->
+              <div class="col-lg-7 col-md-12">
+                <div class="card border rounded-3 h-100 shadow-sm overflow-hidden bg-white">
+                  <div class="card-header bg-light py-2 px-3 fw-semibold text-dark d-flex align-items-center justify-content-between border-bottom">
+                    <div class="d-flex align-items-center gap-2">
+                      <i class="bi bi-person-lines-fill text-primary"></i>
+                      <span>Data Evaluasi Sales</span>
+                    </div>
+                    <span class="badge bg-primary-subtle text-primary">{{ salesEvaluation.length }} Sales</span>
+                  </div>
+
+                  <div v-if="salesEvaluation.length === 0" class="text-center py-5 px-3">
+                    <div class="empty-state-icon bg-light-success text-success rounded-circle mx-auto mb-3 d-flex align-items-center justify-content-center" style="width: 50px; height: 50px;">
+                      <i class="bi bi-check-lg fs-4"></i>
+                    </div>
+                    <h6 class="fw-semibold text-dark mb-1">Tidak Ada Data Sales!</h6>
+                    <p class="text-muted small mb-0">Belum ada riwayat selisih yang tercatat.</p>
+                  </div>
+
+                  <div v-else class="table-responsive">
+                    <table class="table table-hover align-middle mb-0">
+                      <thead class="table-light">
+                        <tr>
+                          <th class="ps-3" style="width: 32%">Nama Sales</th>
+                          <th class="text-center" style="width: 20%">Selisih Aktif</th>
+                          <th class="text-center" style="width: 20%">Terselesaikan</th>
+                          <th class="text-center" style="width: 18%">Total Selisih</th>
+                          <th class="text-center pe-3" style="width: 10%">Aksi</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr v-for="sales in salesEvaluation" :key="sales.name" class="data-row">
+                          <td class="ps-3 fw-semibold text-dark">
+                            {{ sales.name }}
+                          </td>
+                          <td class="text-center">
+                            <span class="badge bg-danger rounded-pill px-2 py-1" style="min-width: 36px;">
+                              {{ sales.unresolvedCount }}
+                            </span>
+                          </td>
+                          <td class="text-center">
+                            <span class="badge bg-success rounded-pill px-2 py-1" style="min-width: 36px;">
+                              {{ sales.resolvedCount }}
+                            </span>
+                          </td>
+                          <td class="text-center">
+                            <span class="badge bg-secondary rounded-pill px-2 py-1" style="min-width: 36px;">
+                              {{ sales.totalCount }}
+                            </span>
+                          </td>
+                          <td class="text-end pe-3">
+                            <button 
+                              class="btn btn-sm btn-outline-primary rounded-pill px-2 py-1 hover-lift d-inline-flex align-items-center gap-1"
+                              @click="showSalesDetails(sales)"
+                              title="Lihat Rincian Selisih"
+                            >
+                              <i class="bi bi-clock-history"></i>
+                              <span class="d-none d-sm-inline">Riwayat</span>
+                            </button>
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
               </div>
-              <h6 class="fw-semibold text-dark mb-1">Tidak Ada Data Sales!</h6>
-              <p class="text-muted small mb-0">Belum ada riwayat selisih yang tercatat.</p>
-            </div>
-            
-            <div v-else class="table-responsive">
-              <table class="table table-hover align-middle mb-0">
-                <thead class="table-light">
-                  <tr>
-                    <th class="ps-3" style="width: 30%">Nama Sales</th>
-                    <th class="text-center" style="width: 20%">Selisih Aktif (Unresolved)</th>
-                    <th class="text-center" style="width: 20%">Terselesaikan (Resolved)</th>
-                    <th class="text-center" style="width: 20%">Total Selisih</th>
-                    <th class="text-center pe-3" style="width: 10%">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-for="sales in salesEvaluation" :key="sales.name" class="data-row">
-                    <td class="ps-3 fw-semibold text-dark">
-                      {{ sales.name }}
-                    </td>
-                    <td class="text-center">
-                      <span class="badge bg-danger rounded-pill px-3 py-1" style="min-width: 40px;">
-                        {{ sales.unresolvedCount }}
-                      </span>
-                    </td>
-                    <td class="text-center">
-                      <span class="badge bg-success rounded-pill px-3 py-1" style="min-width: 40px;">
-                        {{ sales.resolvedCount }}
-                      </span>
-                    </td>
-                    <td class="text-center">
-                      <span class="badge bg-secondary rounded-pill px-3 py-1" style="min-width: 40px;">
-                        {{ sales.totalCount }}
-                      </span>
-                    </td>
-                    <td class="text-end pe-3">
-                      <button 
-                        class="btn btn-sm btn-outline-primary rounded-pill px-3 py-1 hover-lift d-inline-flex align-items-center gap-1"
-                        @click="showSalesDetails(sales)"
-                      >
-                        <i class="bi bi-clock-history"></i>
-                        <span>Riwayat</span>
-                      </button>
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
+
+              <!-- Right Col: Export Data Evaluasi (col-lg-5 col-md-12) -->
+              <div class="col-lg-5 col-md-12">
+                <div class="card border rounded-3 h-100 shadow-sm bg-white">
+                  <div class="card-header bg-success-subtle text-success py-2 px-3 fw-semibold border-bottom d-flex align-items-center gap-2">
+                    <i class="bi bi-file-earmark-excel-fill fs-5"></i>
+                    <span>Export Data Evaluasi</span>
+                  </div>
+                  <div class="card-body p-3">
+                    <p class="text-muted small mb-3">
+                      Export laporan evaluasi performa sales dan detail riwayat selisih stok ke format spreadsheet Excel per bulan.
+                    </p>
+
+                    <div class="mb-3">
+                      <label class="form-label small fw-bold text-secondary mb-1">
+                        <i class="bi bi-calendar-month me-1"></i>Pilih Bulan Data
+                      </label>
+                      <div class="d-flex align-items-center gap-2">
+                        <input 
+                          type="month" 
+                          v-model="exportMonth" 
+                          class="form-control form-control-sm border shadow-sm px-3" 
+                        />
+                        <button 
+                          class="btn btn-success btn-sm px-3 py-1 text-nowrap rounded-2 shadow-sm d-inline-flex align-items-center gap-2 hover-lift"
+                          @click="handleExportEvaluationExcel"
+                          :disabled="exporting || monthlyExportDiscrepancies.length === 0"
+                          style="height: 31px;"
+                        >
+                          <span v-if="exporting" class="spinner-border spinner-border-sm" role="status"></span>
+                          <i v-else class="bi bi-download"></i>
+                          <span>{{ exporting ? "Mengeksport..." : "Export Excel" }}</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <!-- Monthly Discrepancy Preview Stats -->
+                    <div class="p-3 bg-light rounded-3 small border">
+                      <div class="fw-semibold text-dark mb-2 d-flex align-items-center justify-content-between">
+                        <span>Ringkasan {{ formatMonthLabel(exportMonth) }}</span>
+                        <span class="badge bg-secondary rounded-pill">{{ monthlyExportDiscrepancies.length }} Item</span>
+                      </div>
+                      <div class="row g-2 text-center">
+                        <div class="col-6">
+                          <div class="bg-white p-2 rounded border">
+                            <span class="text-muted d-block text-muted-xs text-uppercase">Aktif</span>
+                            <span class="fw-bold text-danger fs-6">{{ monthlyExportStats.unresolved }}</span>
+                          </div>
+                        </div>
+                        <div class="col-6">
+                          <div class="bg-white p-2 rounded border">
+                            <span class="text-muted d-block text-muted-xs text-uppercase">Selesai</span>
+                            <span class="fw-bold text-success fs-6">{{ monthlyExportStats.resolved }}</span>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -601,6 +677,224 @@ function showSalesDetails(sales) {
   if (el) {
     const modal = Modal.getOrCreateInstance(el);
     modal.show();
+  }
+}
+
+// ── Export Evaluasi Sales Section ──
+const exportMonth = ref(
+  new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Makassar" }).substring(0, 7)
+);
+const exporting = ref(false);
+
+function getItemYearMonth(dateVal) {
+  if (!dateVal) return "";
+  let d;
+  if (dateVal.toDate) {
+    d = dateVal.toDate();
+  } else if (typeof dateVal === "string") {
+    if (!dateVal.endsWith("Z") && !dateVal.includes("+") && !dateVal.includes("-", 10)) {
+      d = new Date(dateVal.replace(" ", "T") + "Z");
+    } else {
+      d = new Date(dateVal);
+    }
+  } else {
+    d = new Date(dateVal);
+  }
+  if (Number.isNaN(d.getTime())) return "";
+  const utcMs = d.getTime() + d.getTimezoneOffset() * 60_000;
+  const witaDate = new Date(utcMs + (8 * 60 * 60 * 1000));
+  const yyyy = witaDate.getFullYear();
+  const mm = `${witaDate.getMonth() + 1}`.padStart(2, "0");
+  return `${yyyy}-${mm}`;
+}
+
+function formatMonthLabel(monthStr) {
+  if (!monthStr) return "-";
+  const [yyyy, mm] = monthStr.split("-");
+  const monthNames = [
+    "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+    "Juli", "Agustus", "September", "Oktober", "November", "Desember"
+  ];
+  const mIndex = parseInt(mm, 10) - 1;
+  return `${monthNames[mIndex] || mm} ${yyyy}`;
+}
+
+const monthlyExportDiscrepancies = computed(() => {
+  if (!exportMonth.value) return [];
+  const target = exportMonth.value;
+  const allDiscrepancies = [...unresolvedList.value, ...resolvedList.value];
+  return allDiscrepancies.filter(item => {
+    const ym = getItemYearMonth(item.detectedAt || item.tanggalPenjualan);
+    return ym === target;
+  });
+});
+
+const monthlyExportStats = computed(() => {
+  let unresolved = 0;
+  let resolved = 0;
+  monthlyExportDiscrepancies.value.forEach(item => {
+    if (item.resolved) resolved++;
+    else unresolved++;
+  });
+  return { unresolved, resolved, total: unresolved + resolved };
+});
+
+async function handleExportEvaluationExcel() {
+  if (monthlyExportDiscrepancies.value.length === 0) {
+    toast("Tidak ada data selisih pada bulan yang dipilih.");
+    return;
+  }
+  exporting.value = true;
+  try {
+    const XLSX = (await import("xlsx")).default || (await import("xlsx"));
+    const wb = XLSX.utils.book_new();
+
+    const monthLabel = formatMonthLabel(exportMonth.value);
+    const floorLabel = auth.activeFloor || "Semua Lantai";
+    const nowWita = formatDate(new Date());
+
+    // ── SHEET 1: REKAPITULASI EVALUASI SALES ──
+    const salesMap = {};
+    monthlyExportDiscrepancies.value.forEach(item => {
+      const salesName = item.namaSales || "Tanpa Nama";
+      if (!salesMap[salesName]) {
+        salesMap[salesName] = {
+          name: salesName,
+          unresolvedCount: 0,
+          resolvedCount: 0,
+          totalCount: 0
+        };
+      }
+      salesMap[salesName].totalCount++;
+      if (item.resolved) {
+        salesMap[salesName].resolvedCount++;
+      } else {
+        salesMap[salesName].unresolvedCount++;
+      }
+    });
+
+    const sortedSales = Object.values(salesMap).sort(
+      (a, b) => b.unresolvedCount - a.unresolvedCount || b.totalCount - a.totalCount
+    );
+
+    let totalUnresolved = 0;
+    let totalResolved = 0;
+    let grandTotal = 0;
+
+    const sheet1Rows = [
+      ["DATA SELISIH SCAN BARCODE"],
+      [`Periode: ${monthLabel}`],
+      [`Lantai: ${floorLabel}`],
+      [`Waktu Export: ${nowWita} WITA`],
+      [],
+      ["No", "Nama Sales", "Selisih Aktif", "Terselesaikan", "Total Selisih"]
+    ];
+
+    sortedSales.forEach((s, idx) => {
+      totalUnresolved += s.unresolvedCount;
+      totalResolved += s.resolvedCount;
+      grandTotal += s.totalCount;
+      sheet1Rows.push([
+        idx + 1,
+        s.name,
+        s.unresolvedCount,
+        s.resolvedCount,
+        s.totalCount
+      ]);
+    });
+
+    // Baris Total
+    sheet1Rows.push([
+      "TOTAL",
+      "",
+      totalUnresolved,
+      totalResolved,
+      grandTotal
+    ]);
+
+    const ws1 = XLSX.utils.aoa_to_sheet(sheet1Rows);
+    ws1["!cols"] = [
+      { wch: 8 },   // No
+      { wch: 28 },  // Nama Sales
+      { wch: 18 },  // Selisih Aktif
+      { wch: 18 },  // Terselesaikan
+      { wch: 18 }   // Total Selisih
+    ];
+    XLSX.utils.book_append_sheet(wb, ws1, "Rekap Evaluasi Sales");
+
+    // ── SHEET 2: RINCIAN DETAIL SELISIH ──
+    const sheet2Rows = [
+      ["RINCIAN DETAIL SELISIH STOK"],
+      [`Periode: ${monthLabel}`],
+      [`Lantai: ${floorLabel}`],
+      [`Waktu Export: ${nowWita} WITA`],
+      [],
+      [
+        "No",
+        "Waktu Terdeteksi",
+        "Barcode",
+        "Jenis Barang",
+        "No. Faktur",
+        "Tanggal Jual",
+        "Lokasi di Web",
+        "Nama Sales",
+        "Status",
+        "Diselesaikan Oleh",
+        "Waktu Selesai",
+        "Keterangan / Alasan"
+      ]
+    ];
+
+    const sortedDiscrepancies = [...monthlyExportDiscrepancies.value].sort((a, b) => {
+      const timeA = a.detectedAt?.toDate ? a.detectedAt.toDate().getTime() : new Date(a.detectedAt || 0).getTime();
+      const timeB = b.detectedAt?.toDate ? b.detectedAt.toDate().getTime() : new Date(b.detectedAt || 0).getTime();
+      return timeB - timeA;
+    });
+
+    sortedDiscrepancies.forEach((item, idx) => {
+      sheet2Rows.push([
+        idx + 1,
+        formatDate(item.detectedAt),
+        item.barcode || "-",
+        item.category || "-",
+        item.invoice_no || "-",
+        formatDate(item.tanggalPenjualan),
+        getSubDocLabel(item.webLocation),
+        item.namaSales || "Tanpa Nama",
+        item.resolved ? "Selesai" : "Belum Selesai",
+        item.resolved ? (item.resolvedBy || "-") : "-",
+        item.resolved ? formatDate(item.resolvedAt) : "-",
+        item.resolved ? (item.resolutionNote || "-") : "-"
+      ]);
+    });
+
+    const ws2 = XLSX.utils.aoa_to_sheet(sheet2Rows);
+    ws2["!cols"] = [
+      { wch: 6 },   // No
+      { wch: 20 },  // Waktu Terdeteksi
+      { wch: 14 },  // Barcode
+      { wch: 18 },  // Jenis Barang
+      { wch: 18 },  // No. Faktur
+      { wch: 18 },  // Tanggal Jual
+      { wch: 16 },  // Lokasi di Web
+      { wch: 20 },  // Nama Sales
+      { wch: 16 },  // Status
+      { wch: 20 },  // Diselesaikan Oleh
+      { wch: 20 },  // Waktu Selesai
+      { wch: 35 }   // Keterangan / Alasan
+    ];
+    XLSX.utils.book_append_sheet(wb, ws2, "Rincian Detail Selisih");
+
+    // Write file
+    const safeFloor = (auth.activeFloor || "stok").replace(/[^a-zA-Z0-9_-]/g, "_");
+    const fileName = `Evaluasi_Selisih_Stok_${safeFloor}_${exportMonth.value}.xlsx`;
+    XLSX.writeFile(wb, fileName);
+    toast("Laporan evaluasi berhasil diexport.");
+  } catch (err) {
+    console.error("Gagal export Excel:", err);
+    showError("Gagal mengexport file Excel", err.message);
+  } finally {
+    exporting.value = false;
   }
 }
 
