@@ -430,6 +430,33 @@ export const DEFAULT_LAYANAN_TOKO = {
 8. **Hindari penerimaan pembayaran transfer dari bank luar karena proses dana masuk lebih dari 1 hari**
 9. **Pembayaran menggunakan kartu debit via tap bisa diterima setelah konfirmasi ke kasir**
 10. **Pembayaran menggunakan mata uang asing diterima setelah ada persetujuan dari owner**`
+    },
+    {
+      id: "ops_7",
+      title: "G. Klasifikasi Barang Tidak Sempurna",
+      icon: "bi-exclamation-diamond-fill",
+      color: "danger",
+      content: `Ketentuan klasifikasi barang perhiasan yang masuk kategori tidak sempurna atau dihitung leburan:`,
+      points: [
+        {
+          id: "p_1",
+          number: "1",
+          text: "Custom kalung nama, gelang nama, liontin nama, liontin zodiak & couple ada grafir (Dihitung potongan leburan).",
+          images: []
+        },
+        {
+          id: "p_2",
+          number: "2",
+          text: "Barang rusak berat / patah / penyok parah / komponen utama hilang yang tidak dapat diservis standar di toko.",
+          images: []
+        },
+        {
+          id: "p_3",
+          number: "3",
+          text: "Custom kepala LM (Kepala LM dihitung leburan sesuai kadar & LM dihitung harga normal).",
+          images: []
+        }
+      ]
     }
   ],
   opsSOP: `### INFORMASI OPERASIONAL HARIAN

@@ -44,7 +44,7 @@
           <button
             v-for="tab in tabs"
             :key="tab.id"
-            class="btn tab-btn px-4 py-2.5 fw-bold d-flex align-items-center gap-2 transition-all text-nowrap"
+            class="btn tab-btn px-4 py-2 fw-bold d-flex align-items-center gap-2 transition-all text-nowrap"
             :class="[
               activeTab === tab.id ? 'active-tab shadow-sm' : 'text-secondary hover-bg',
               { 'd-none': tab.id === 'bisa' || tab.id === 'tidak_bisa' }
@@ -138,7 +138,7 @@
                       <div class="card border border-light-subtle p-3 p-md-4 shadow-sm rounded-4 interactive-card position-relative bg-white">
                         <!-- Card Header -->
                         <div class="d-flex align-items-center justify-content-between pb-3 mb-3 border-bottom border-light">
-                          <div class="d-flex align-items-center gap-2.5">
+                          <div class="d-flex align-items-center gap-2">
                             <div class="sop-icon-circle bg-light rounded-circle d-flex align-items-center justify-content-center shadow-xs flex-shrink-0" style="width: 40px; height: 40px;">
                               <i :class="['bi', topic.icon || 'bi-journal-check', 'fs-5', 'text-' + (topic.color || 'gold')]"></i>
                             </div>
@@ -177,7 +177,46 @@
                         </div>
 
                         <!-- Card Body -->
-                        <div class="sop-card-body small text-secondary-emphasis lh-relaxed" v-html="renderTopicContent(topic.content, searchQueryOps)"></div>
+                        <div class="sop-card-body small text-secondary-emphasis lh-relaxed">
+                          <!-- Konten Deskripsi Umum Topik -->
+                          <div v-if="topic.content" v-html="renderTopicContent(topic.content, searchQueryOps)" :class="{ 'mb-3 pb-2 border-bottom border-light-subtle': topic.points && topic.points.length }"></div>
+
+                          <!-- Daftar Poin Interaktif Berfoto -->
+                          <div v-if="topic.points && topic.points.length" class="d-flex flex-column gap-2 mt-2">
+                            <div
+                              v-for="(pt, pIdx) in topic.points"
+                              :key="pt.id || pIdx"
+                              class="point-item-card p-2 rounded-3 bg-light-subtle border border-light transition-all"
+                            >
+                              <div class="d-flex align-items-start gap-2">
+                                <span class="badge bg-gold-gradient rounded-pill mt-1 shadow-xs flex-shrink-0" style="font-size: 0.72rem; min-width: 1.6rem; text-shadow: 0 1px 1px rgba(0,0,0,0.1);">
+                                  {{ pt.number || (pIdx + 1) }}
+                                </span>
+                                <div class="flex-grow-1 min-w-0">
+                                  <div class="text-dark-emphasis fw-medium" style="line-height: 1.5;" v-html="highlightText(formatBold(pt.text), searchQueryOps)"></div>
+                                  
+                                  <!-- Tombol Lihat Contoh Barang jika ada foto -->
+                                  <div v-if="pt.images && pt.images.length" class="mt-2 pt-2 border-top border-light-subtle d-flex align-items-center justify-content-between flex-wrap gap-2">
+                                    <button
+                                      type="button"
+                                      class="btn btn-contoh-barang d-inline-flex align-items-center gap-2 px-3 py-2 rounded-pill shadow-xs"
+                                      @click="openGallery(topic, pt)"
+                                    >
+                                      <i class="bi bi-images text-gold"></i>
+                                      <span class="small fw-bold text-dark">Lihat Contoh Barang</span>
+                                      <span class="badge bg-gold-gradient text-white rounded-pill px-2 py-1 ms-1" style="font-size: 0.7rem;">
+                                        {{ pt.images.length }} Foto
+                                      </span>
+                                    </button>
+                                    <span class="text-muted small d-none d-sm-inline" style="font-size: 0.72rem;">
+                                      <i class="bi bi-eye text-gold me-1"></i>Klik untuk lihat
+                                    </span>
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -188,7 +227,7 @@
                       <div class="card border border-light-subtle p-3 p-md-4 shadow-sm rounded-4 interactive-card position-relative bg-white">
                         <!-- Card Header -->
                         <div class="d-flex align-items-center justify-content-between pb-3 mb-3 border-bottom border-light">
-                          <div class="d-flex align-items-center gap-2.5">
+                          <div class="d-flex align-items-center gap-2">
                             <div class="sop-icon-circle bg-light rounded-circle d-flex align-items-center justify-content-center shadow-xs flex-shrink-0" style="width: 40px; height: 40px;">
                               <i :class="['bi', topic.icon || 'bi-journal-check', 'fs-5', 'text-' + (topic.color || 'gold')]"></i>
                             </div>
@@ -227,7 +266,43 @@
                         </div>
 
                         <!-- Card Body -->
-                        <div class="sop-card-body small text-secondary-emphasis lh-relaxed" v-html="renderTopicContent(topic.content, searchQueryOps)"></div>
+                        <div class="sop-card-body small text-secondary-emphasis lh-relaxed">
+                          <!-- Konten Deskripsi Umum Topik -->
+                          <div v-if="topic.content" v-html="renderTopicContent(topic.content, searchQueryOps)" :class="{ 'mb-3 pb-2 border-bottom border-light-subtle': topic.points && topic.points.length }"></div>
+
+                          <!-- Daftar Poin Interaktif Berfoto -->
+                          <div v-if="topic.points && topic.points.length" class="d-flex flex-column gap-2 mt-2">
+                            <div
+                              v-for="(pt, pIdx) in topic.points"
+                              :key="pt.id || pIdx"
+                              class="point-item-card p-2 rounded-3 bg-light-subtle border border-light transition-all"
+                            >
+                              <div class="d-flex align-items-start gap-2">
+                                <span class="badge bg-gold-gradient rounded-pill mt-1 shadow-xs flex-shrink-0" style="font-size: 0.72rem; min-width: 1.6rem; text-shadow: 0 1px 1px rgba(0,0,0,0.1);">
+                                  {{ pt.number || (pIdx + 1) }}
+                                </span>
+                                <div class="flex-grow-1 min-w-0">
+                                  <div class="text-dark-emphasis fw-medium" style="line-height: 1.5;" v-html="highlightText(formatBold(pt.text), searchQueryOps)"></div>
+                                  
+                                  <!-- Tombol Lihat Contoh Barang jika ada foto -->
+                                  <div v-if="pt.images && pt.images.length" class="mt-2 p-2 border-top border-light-subtle d-flex align-items-center justify-content-between flex-wrap gap-2">
+                                    <button
+                                      type="button"
+                                      class="btn btn-contoh-barang d-inline-flex align-items-center gap-2 px-3 py-1 rounded-pill shadow-xs"
+                                      @click="openGallery(topic, pt)"
+                                    >
+                                      <i class="bi bi-images text-gold"></i>
+                                      <span class="small fw-bold text-dark">Lihat Contoh Barang</span>
+                                    </button>
+                                    <span class="text-muted small d-none d-sm-inline" style="font-size: 0.72rem;">
+                                      <i class="bi bi-eye text-gold me-1"></i>Klik untuk lihat
+                                    </span>
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -239,7 +314,7 @@
                     <div class="card border border-light-subtle p-3 shadow-sm rounded-4 interactive-card position-relative bg-white">
                       <!-- Card Header -->
                       <div class="d-flex align-items-center justify-content-between pb-3 mb-3 border-bottom border-light">
-                        <div class="d-flex align-items-center gap-2.5">
+                        <div class="d-flex align-items-center gap-2">
                           <div class="sop-icon-circle bg-light rounded-circle d-flex align-items-center justify-content-center shadow-xs flex-shrink-0" style="width: 38px; height: 38px;">
                             <i :class="['bi', topic.icon || 'bi-journal-check', 'fs-5', 'text-' + (topic.color || 'gold')]"></i>
                           </div>
@@ -278,7 +353,46 @@
                       </div>
 
                       <!-- Card Body -->
-                      <div class="sop-card-body small text-secondary-emphasis lh-relaxed" v-html="renderTopicContent(topic.content, searchQueryOps)"></div>
+                      <div class="sop-card-body small text-secondary-emphasis lh-relaxed">
+                        <!-- Konten Deskripsi Umum Topik -->
+                        <div v-if="topic.content" v-html="renderTopicContent(topic.content, searchQueryOps)" :class="{ 'mb-3 pb-2 border-bottom border-light-subtle': topic.points && topic.points.length }"></div>
+
+                        <!-- Daftar Poin Interaktif Berfoto -->
+                        <div v-if="topic.points && topic.points.length" class="d-flex flex-column gap-2 mt-2">
+                          <div
+                            v-for="(pt, pIdx) in topic.points"
+                            :key="pt.id || pIdx"
+                            class="point-item-card p-2 rounded-3 bg-light-subtle border border-light transition-all"
+                          >
+                            <div class="d-flex align-items-start gap-2">
+                              <span class="badge bg-gold-gradient rounded-pill mt-1 shadow-xs flex-shrink-0" style="font-size: 0.72rem; min-width: 1.6rem; text-shadow: 0 1px 1px rgba(0,0,0,0.1);">
+                                {{ pt.number || (pIdx + 1) }}
+                              </span>
+                              <div class="flex-grow-1 min-w-0">
+                                <div class="text-dark-emphasis fw-medium" style="line-height: 1.5;" v-html="highlightText(formatBold(pt.text), searchQueryOps)"></div>
+                                
+                                <!-- Tombol Lihat Contoh Barang jika ada foto -->
+                                <div v-if="pt.images && pt.images.length" class="mt-2 pt-2 border-top border-light-subtle d-flex align-items-center justify-content-between flex-wrap gap-2">
+                                  <button
+                                    type="button"
+                                    class="btn btn-contoh-barang d-inline-flex align-items-center gap-2 px-3 py-2 rounded-pill shadow-xs"
+                                    @click="openGallery(topic, pt)"
+                                  >
+                                    <i class="bi bi-images text-gold"></i>
+                                    <span class="small fw-bold text-dark">Lihat Contoh Barang</span>
+                                    <span class="badge bg-gold-gradient text-white rounded-pill px-2 py-1 ms-1" style="font-size: 0.7rem;">
+                                      {{ pt.images.length }} Foto
+                                    </span>
+                                  </button>
+                                  <span class="text-muted small d-none d-sm-inline" style="font-size: 0.72rem;">
+                                    <i class="bi bi-eye text-gold me-1"></i>Klik untuk lihat
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -396,7 +510,7 @@
                         style="height: 38px; font-size: 0.9rem;"
                         placeholder="Cari barang..."
                       />
-                      <button v-if="searchQueryBisa" class="btn btn-link text-muted border-0 p-1 px-2.5 position-absolute end-0 top-50 translate-middle-y z-3" @click="searchQueryBisa = ''">
+                      <button v-if="searchQueryBisa" class="btn btn-link text-muted border-0 p-1 px-2 position-absolute end-0 top-50 translate-middle-y z-3" @click="searchQueryBisa = ''">
                         <i class="bi bi-x fs-5"></i>
                       </button>
                     </div>
@@ -448,7 +562,7 @@
                           <i class="bi bi-image fs-1 text-gold-subtle d-block mb-2"></i>
                           <span class="small text-secondary">Belum ada foto</span>
                         </div>
-                        <span class="badge bg-success position-absolute top-3 start-3 px-3 py-1.5 rounded-pill shadow-sm"><i class="bi bi-check2"></i> Bisa Diservis</span>
+                        <span class="badge bg-success position-absolute top-3 start-3 px-3 py-2 rounded-pill shadow-sm"><i class="bi bi-check2"></i> Bisa Diservis</span>
                         <span v-if="item.jenis" class="badge bg-dark-glass position-absolute bottom-0 start-0 m-2 px-2 py-1 rounded text-capitalize image-overlay-badge">Jenis: {{ item.jenis }}</span>
                       </div>
                       <div class="card-body p-4 d-flex flex-column justify-content-between flex-grow-1">
@@ -561,7 +675,7 @@
                         style="height: 38px; font-size: 0.9rem;"
                         placeholder="Cari barang..."
                       />
-                      <button v-if="searchQueryTidakBisa" class="btn btn-link text-muted border-0 p-1 px-2.5 position-absolute end-0 top-50 translate-middle-y z-3" @click="searchQueryTidakBisa = ''">
+                      <button v-if="searchQueryTidakBisa" class="btn btn-link text-muted border-0 p-1 px-2 position-absolute end-0 top-50 translate-middle-y z-3" @click="searchQueryTidakBisa = ''">
                         <i class="bi bi-x fs-5"></i>
                       </button>
                     </div>
@@ -719,7 +833,7 @@
                         style="height: 38px; font-size: 0.9rem;"
                         placeholder="Cari barang..."
                       />
-                      <button v-if="searchQueryCustom" class="btn btn-link text-muted border-0 p-1 px-2.5 position-absolute end-0 top-50 translate-middle-y z-3" @click="searchQueryCustom = ''">
+                      <button v-if="searchQueryCustom" class="btn btn-link text-muted border-0 p-1 px-2 position-absolute end-0 top-50 translate-middle-y z-3" @click="searchQueryCustom = ''">
                         <i class="bi bi-x fs-5"></i>
                       </button>
                     </div>
@@ -771,7 +885,7 @@
                           <i class="bi bi-image fs-1 text-gold-subtle d-block mb-2"></i>
                           <span class="small text-secondary">Belum ada foto</span>
                         </div>
-                        <span class="badge bg-success position-absolute top-3 start-3 px-3 py-1.5 rounded-pill shadow-sm"><i class="bi bi-check2"></i> Custom Servis</span>
+                        <span class="badge bg-success position-absolute top-3 start-3 px-3 py-2 rounded-pill shadow-sm"><i class="bi bi-check2"></i> Custom Servis</span>
                         <span v-if="item.jenis" class="badge bg-dark-glass position-absolute bottom-0 start-0 m-2 px-2 py-1 rounded text-capitalize image-overlay-badge">Jenis: {{ item.jenis }}</span>
                       </div>
                       <div class="card-body p-4 d-flex flex-column justify-content-between flex-grow-1">
@@ -891,7 +1005,7 @@
                     </thead>
                     <tbody>
                       <tr v-for="item in data.hargaAksesoris" :key="item.id">
-                        <td class="px-4 py-3.5 fw-bold text-dark">
+                        <td class="px-4 py-3 fw-bold text-dark">
                           <div class="d-flex align-items-center gap-2">
                             <span class="aks-icon-circle bg-gold-light d-flex align-items-center justify-content-center rounded-circle">
                               <i class="bi bi-gift text-gold"></i>
@@ -899,13 +1013,13 @@
                             {{ item.name }}
                           </div>
                         </td>
-                        <td class="px-4 py-3.5 fw-extrabold text-gold text-end fs-6">
+                        <td class="px-4 py-3 fw-extrabold text-gold text-end fs-6">
                           Rp {{ formatNumber(item.pricePerGram) }}
                         </td>
-                        <td class="px-4 py-3.5 text-muted small ps-5">
+                        <td class="px-4 py-3 text-muted small ps-5">
                           {{ item.notes || '-' }}
                         </td>
-                        <td v-if="canEdit" class="px-4 py-3.5 text-center">
+                        <td v-if="canEdit" class="px-4 py-3 text-center">
                           <div class="d-flex gap-2 justify-content-center">
                             <button class="btn btn-sm btn-outline-primary rounded-circle p-2 d-flex align-items-center justify-content-center" style="width: 32px; height: 32px" @click="openEditAksesorisModal(item)">
                               <i class="bi bi-pencil-fill small"></i>
@@ -935,10 +1049,10 @@
                       <span class="fw-bold text-dark" style="font-size: 0.95rem;">{{ item.name }}</span>
                     </div>
                     <div v-if="canEdit" class="d-flex gap-2">
-                      <button class="btn btn-sm btn-outline-primary rounded-circle p-1.5 d-flex align-items-center justify-content-center" style="width: 28px; height: 28px" @click="openEditAksesorisModal(item)">
+                      <button class="btn btn-sm btn-outline-primary rounded-circle p-2 d-flex align-items-center justify-content-center" style="width: 28px; height: 28px" @click="openEditAksesorisModal(item)">
                         <i class="bi bi-pencil-fill" style="font-size: 0.75rem;"></i>
                       </button>
-                      <button class="btn btn-sm btn-outline-danger rounded-circle p-1.5 d-flex align-items-center justify-content-center" style="width: 28px; height: 28px" @click="deleteAksesorisItem(item.id)">
+                      <button class="btn btn-sm btn-outline-danger rounded-circle p-2 d-flex align-items-center justify-content-center" style="width: 28px; height: 28px" @click="deleteAksesorisItem(item.id)">
                         <i class="bi bi-trash-fill" style="font-size: 0.75rem;"></i>
                       </button>
                     </div>
@@ -1024,10 +1138,10 @@
                   <span class="text-muted" style="font-size: 0.75rem;">Gunakan tombol bantu di bawah untuk format cepat</span>
                 </div>
                 
-                <div class="toolbar-container p-2 bg-light border rounded-3 d-flex flex-wrap align-items-center gap-1.5 mb-2">
+                <div class="toolbar-container p-2 bg-light border rounded-3 d-flex flex-wrap align-items-center gap-2 mb-2">
                   <button
                     type="button"
-                    class="btn btn-sm btn-white border shadow-xs d-flex align-items-center gap-1 py-1 px-2.5 rounded-2 font-monospace"
+                    class="btn btn-sm btn-white border shadow-xs d-flex align-items-center gap-1 py-1 px-2 rounded-2 font-monospace"
                     style="font-size: 0.78rem;"
                     @click="insertBulletToTopic"
                     title="Tambah Poin Bullet (*)"
@@ -1038,7 +1152,7 @@
 
                   <button
                     type="button"
-                    class="btn btn-sm btn-white border shadow-xs d-flex align-items-center gap-1 py-1 px-2.5 rounded-2 font-monospace"
+                    class="btn btn-sm btn-white border shadow-xs d-flex align-items-center gap-1 py-1 px-2 rounded-2 font-monospace"
                     style="font-size: 0.78rem;"
                     @click="insertSubpointToTopic"
                     title="Tambah Sub-poin Bullet (   *)"
@@ -1049,7 +1163,7 @@
 
                   <button
                     type="button"
-                    class="btn btn-sm btn-white border shadow-xs d-flex align-items-center gap-1 py-1 px-2.5 rounded-2 font-monospace"
+                    class="btn btn-sm btn-white border shadow-xs d-flex align-items-center gap-1 py-1 px-2 rounded-2 font-monospace"
                     style="font-size: 0.78rem;"
                     @click="insertNumberedToTopic"
                     title="Tambah Nomor Urut (1. )"
@@ -1060,7 +1174,7 @@
 
                   <button
                     type="button"
-                    class="btn btn-sm btn-white border shadow-xs d-flex align-items-center gap-1 py-1 px-2.5 rounded-2 font-monospace"
+                    class="btn btn-sm btn-white border shadow-xs d-flex align-items-center gap-1 py-1 px-2 rounded-2 font-monospace"
                     style="font-size: 0.78rem;"
                     @click="insertLetteredToTopic"
                     title="Tambah Sub-huruf (   a). )"
@@ -1071,7 +1185,7 @@
 
                   <button
                     type="button"
-                    class="btn btn-sm btn-white border shadow-xs d-flex align-items-center gap-1 py-1 px-2.5 rounded-2 font-monospace"
+                    class="btn btn-sm btn-white border shadow-xs d-flex align-items-center gap-1 py-1 px-2 rounded-2 font-monospace"
                     style="font-size: 0.78rem;"
                     @click="insertBoldToTopic"
                     title="Format Teks Tebal (**teks**)"
@@ -1082,7 +1196,7 @@
 
                   <button
                     type="button"
-                    class="btn btn-sm btn-white border shadow-xs d-flex align-items-center gap-1 py-1 px-2.5 rounded-2 font-monospace"
+                    class="btn btn-sm btn-white border shadow-xs d-flex align-items-center gap-1 py-1 px-2 rounded-2 font-monospace"
                     style="font-size: 0.78rem;"
                     @click="insertCheckToTopic"
                     title="Tambah Checklist (✔ )"
@@ -1097,14 +1211,156 @@
                   ref="topicTextareaRef"
                   v-model="formTopic.content"
                   class="form-control font-monospace mb-2"
-                  rows="9"
-                  placeholder="Ketik isi ketentuan topik di sini... Gunakan tombol di atas untuk menyisipkan bullet atau nomor otomatis."
-                  required
+                  rows="6"
+                  placeholder="Ketik isi ketentuan umum topik di sini... (Opsional jika menggunakan daftar poin di bawah)"
                 ></textarea>
               </div>
 
+              <!-- Kelola Poin & Foto Contoh Barang -->
+              <div class="mt-4 pt-3 border-top border-light">
+                <div class="d-flex align-items-center justify-content-between mb-3">
+                  <div>
+                    <label class="form-label small fw-bold text-dark mb-0 d-flex align-items-center gap-2">
+                      <i class="bi bi-images text-gold fs-6"></i>
+                      <span>Poin &amp; Foto Contoh Barang</span>
+                    </label>
+                    <p class="text-muted mb-0" style="font-size: 0.76rem;">
+                      Tambahkan poin untuk melampirkan foto contoh barang yang dapat dilihat oleh staf.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    class="btn btn-sm btn-outline-gold d-flex align-items-center gap-2 px-3 py-2 rounded-pill fw-semibold shadow-xs"
+                    @click="addNewPointToTopic"
+                  >
+                    <i class="bi bi-plus-circle-fill"></i>
+                    <span>Tambah Poin</span>
+                  </button>
+                </div>
+
+                <!-- Empty state jika belum ada poin -->
+                <div v-if="!formTopic.points?.length" class="p-3 bg-light rounded-3 text-center border border-dashed border-light-subtle mb-3">
+                  <i class="bi bi-images fs-3 text-gold-subtle d-block mb-1"></i>
+                  <span class="small text-muted">Belum ada poin khusus berfoto. Klik "Tambah Poin" untuk membuat Poin 1, 2, dst.</span>
+                </div>
+
+                <!-- List Item Poin -->
+                <div v-else class="d-flex flex-column gap-3 mb-3">
+                  <div
+                    v-for="(point, pIdx) in formTopic.points"
+                    :key="point.id || pIdx"
+                    class="card border border-light-subtle rounded-3 p-3 bg-light-subtle shadow-xs position-relative"
+                  >
+                    <!-- Header Poin -->
+                    <div class="d-flex align-items-center justify-content-between mb-2">
+                      <div class="d-flex align-items-center gap-2">
+                        <span class="badge bg-gold-gradient rounded-pill px-2 py-1 fw-bold" style="font-size: 0.75rem;">
+                          Poin {{ point.number || (pIdx + 1) }}
+                        </span>
+                        <div class="input-group input-group-sm" style="width: 110px;">
+                          <span class="input-group-text bg-white text-muted py-0 px-2" style="font-size: 0.72rem;">No.</span>
+                          <input
+                            v-model="point.number"
+                            type="text"
+                            class="form-control form-control-sm py-1 px-2 font-monospace text-center"
+                            placeholder="1"
+                          />
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        class="btn btn-link text-danger p-0 border-0 text-decoration-none small d-flex align-items-center gap-1"
+                        @click="removePointFromTopic(pIdx)"
+                        title="Hapus Poin Ini"
+                      >
+                        <i class="bi bi-trash"></i>
+                        <span style="font-size: 0.75rem;">Hapus Poin</span>
+                      </button>
+                    </div>
+
+                    <!-- Teks Poin -->
+                    <div class="mb-2">
+                      <textarea
+                        v-model="point.text"
+                        class="form-control form-control-sm"
+                        rows="2"
+                        placeholder="Ketik keterangan atau rincian untuk poin ini..."
+                        required
+                      ></textarea>
+                    </div>
+
+                    <!-- Galeri Foto Contoh Barang Section -->
+                    <div class="p-2 bg-white border border-light-subtle rounded-3">
+                      <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
+                        <span class="small fw-bold text-secondary d-flex align-items-center gap-1">
+                          <i class="bi bi-camera text-gold"></i>
+                          <span>Foto Contoh Barang ({{ point.images?.length || 0 }})</span>
+                        </span>
+                        
+                        <!-- Upload Button -->
+                        <label class="btn btn-sm btn-gold d-inline-flex align-items-center gap-2 px-2 py-1 rounded-2 cursor-pointer mb-0">
+                          <i class="bi bi-cloud-arrow-up"></i>
+                          <span style="font-size: 0.78rem;">Unggah Foto</span>
+                          <input
+                            type="file"
+                            multiple
+                            accept="image/*"
+                            class="d-none"
+                            @change="handlePointImageUpload(pIdx, $event)"
+                            :disabled="pointUploadProgress[point.id || ('point_' + pIdx)] > 0"
+                          />
+                        </label>
+                      </div>
+
+                      <!-- Upload Progress Bar -->
+                      <div
+                        v-if="pointUploadProgress[point.id || ('point_' + pIdx)] > 0"
+                        class="progress mb-2"
+                        style="height: 6px;"
+                      >
+                        <div
+                          class="progress-bar bg-gold progress-bar-striped progress-bar-animated"
+                          role="progressbar"
+                          :style="{ width: pointUploadProgress[point.id || ('point_' + pIdx)] + '%' }"
+                        ></div>
+                      </div>
+
+                      <!-- Thumbnail List -->
+                      <div v-if="point.images && point.images.length" class="row row-cols-2 row-cols-sm-3 row-cols-md-4 g-2">
+                        <div v-for="(img, imgIdx) in point.images" :key="img.url || imgIdx" class="col">
+                          <div class="point-img-card position-relative border rounded-2 overflow-hidden bg-light p-1">
+                            <div class="position-relative" style="height: 75px;">
+                              <img :src="img.url" class="w-100 h-100 object-fit-cover rounded-1" :alt="img.caption || 'contoh'" />
+                              <button
+                                type="button"
+                                class="btn btn-dark position-absolute top-0 end-0 m-1 rounded-circle p-0 d-flex align-items-center justify-content-center shadow-sm"
+                                style="width: 20px; height: 20px; font-size: 0.65rem;"
+                                @click="removePointImage(pIdx, imgIdx)"
+                                title="Hapus Foto"
+                              >
+                                <i class="bi bi-x text-white"></i>
+                              </button>
+                            </div>
+                            <input
+                              v-model="img.caption"
+                              type="text"
+                              class="form-control form-control-sm mt-1 px-1 py-1 border-0 bg-white"
+                              style="font-size: 0.7rem;"
+                              placeholder="Ket. foto..."
+                            />
+                          </div>
+                        </div>
+                      </div>
+                      <div v-else class="text-center py-2 text-muted" style="font-size: 0.75rem;">
+                        Belum ada foto contoh barang pada poin ini.
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
               <!-- Live Preview Container -->
-              <div v-if="formTopic.content" class="mt-3">
+              <div v-if="formTopic.content || formTopic.points?.length" class="mt-3">
                 <div class="d-flex align-items-center justify-content-between mb-1">
                   <span class="small fw-bold text-secondary">
                     <i class="bi bi-eye text-gold me-1"></i>Live Preview Tampilan:
@@ -1115,7 +1371,24 @@
                     <i :class="['bi', formTopic.icon || 'bi-journal-check', 'fs-6', 'text-' + (formTopic.color || 'gold')]"></i>
                     <span class="fw-bold text-dark small">{{ formTopic.title || 'Judul Topik' }}</span>
                   </div>
-                  <div class="sop-card-body small text-secondary-emphasis lh-relaxed" v-html="renderTopicContent(formTopic.content)"></div>
+                  <div class="sop-card-body small text-secondary-emphasis lh-relaxed">
+                    <div v-if="formTopic.content" v-html="renderTopicContent(formTopic.content)" :class="{ 'mb-3 pb-2 border-bottom border-light-subtle': formTopic.points?.length }"></div>
+                    <div v-if="formTopic.points?.length" class="d-flex flex-column gap-2 mt-2">
+                      <div v-for="(pt, pIdx) in formTopic.points" :key="pIdx" class="p-2 rounded-2 bg-white border border-light">
+                        <div class="d-flex align-items-start gap-2">
+                          <span class="badge bg-gold-gradient rounded-pill mt-1" style="font-size: 0.68rem; min-width: 1.4rem;">{{ pt.number || (pIdx + 1) }}</span>
+                          <div class="flex-grow-1">
+                            <span class="text-dark fw-medium" v-html="formatBold(pt.text) || 'Teks poin...'"></span>
+                            <div v-if="pt.images?.length" class="mt-2">
+                              <span class="badge bg-gold-subtle text-gold border border-gold-subtle rounded-pill px-2 py-1" style="font-size: 0.68rem;">
+                                <i class="bi bi-images me-1"></i>{{ pt.images.length }} Foto Contoh Barang
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1212,7 +1485,7 @@
                   <div class="flex-grow-1">
                     <input type="file" ref="fileInputBisa" class="form-control form-control-sm" accept="image/*" @change="handleFileChange" />
                     <span class="small text-muted d-block" style="font-size: 0.72rem">Format: JPG, PNG. Maks: 3MB.</span>
-                    <button v-if="imagePreview || formBisa.imageUrl" type="button" class="btn btn-sm btn-outline-danger mt-1.5 px-2 py-0.5 rounded" style="font-size: 0.75rem;" @click="clearPhotoBisa">
+                    <button v-if="imagePreview || formBisa.imageUrl" type="button" class="btn btn-sm btn-outline-danger mt-2 px-2 py-1 rounded" style="font-size: 0.75rem;" @click="clearPhotoBisa">
                       <i class="bi bi-trash me-1"></i> Hapus Foto
                     </button>
                   </div>
@@ -1284,7 +1557,7 @@
                   <div class="flex-grow-1">
                     <input type="file" ref="fileInputTidakBisa" class="form-control form-control-sm" accept="image/*" @change="handleFileChange" />
                     <span class="small text-muted d-block" style="font-size: 0.72rem">Format: JPG, PNG. Maks: 3MB.</span>
-                    <button v-if="imagePreview || formTidakBisa.imageUrl" type="button" class="btn btn-sm btn-outline-danger mt-1.5 px-2 py-0.5 rounded" style="font-size: 0.75rem;" @click="clearPhotoTidakBisa">
+                    <button v-if="imagePreview || formTidakBisa.imageUrl" type="button" class="btn btn-sm btn-outline-danger mt-2 px-2 py-1 rounded" style="font-size: 0.75rem;" @click="clearPhotoTidakBisa">
                       <i class="bi bi-trash me-1"></i> Hapus Foto
                     </button>
                   </div>
@@ -1356,7 +1629,7 @@
                   <div class="flex-grow-1">
                     <input type="file" ref="fileInputCustom" class="form-control form-control-sm" accept="image/*" @change="handleFileChange" />
                     <span class="small text-muted d-block" style="font-size: 0.72rem">Format: JPG, PNG. Maks: 3MB.</span>
-                    <button v-if="imagePreview || formCustom.imageUrl" type="button" class="btn btn-sm btn-outline-danger mt-1.5 px-2 py-0.5 rounded" style="font-size: 0.75rem;" @click="clearPhotoCustom">
+                    <button v-if="imagePreview || formCustom.imageUrl" type="button" class="btn btn-sm btn-outline-danger mt-2 px-2 py-1 rounded" style="font-size: 0.75rem;" @click="clearPhotoCustom">
                       <i class="bi bi-trash me-1"></i> Hapus Foto
                     </button>
                   </div>
@@ -1425,7 +1698,7 @@
             <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
           </div>
           <div class="modal-body py-3">
-            <div class="alert alert-light border border-light-subtle rounded-3 p-2.5 mb-3 d-flex align-items-center gap-2 small text-muted">
+            <div class="alert alert-light border border-light-subtle rounded-3 p-2 mb-3 d-flex align-items-center gap-2 small text-muted">
               <i class="bi bi-info-circle text-gold fs-5 flex-shrink-0"></i>
               <span>Geser item secara langsung (Drag &amp; Drop) atau gunakan tombol panah <i class="bi bi-arrow-up text-dark fw-bold"></i> / <i class="bi bi-arrow-down text-dark fw-bold"></i> untuk menyesuaikan letak urutan card.</span>
             </div>
@@ -1434,20 +1707,20 @@
               <div
                 v-for="(topic, idx) in tempOpsOrder"
                 :key="topic.id"
-                class="reorder-item p-2.5 px-3 bg-white border border-light-subtle rounded-3 d-flex align-items-center justify-content-between gap-2 shadow-xs transition-all"
+                class="reorder-item p-2 px-3 bg-white border border-light-subtle rounded-3 d-flex align-items-center justify-content-between gap-2 shadow-xs transition-all"
                 :class="{ 'opacity-50 border-gold': draggedItemIndex === idx }"
                 draggable="true"
                 @dragstart="onTopicDragStart(idx, $event)"
                 @dragover="onTopicDragOver(idx, $event)"
                 @drop="onTopicDrop(idx)"
               >
-                <div class="d-flex align-items-center gap-2.5 min-w-0 flex-grow-1">
+                <div class="d-flex align-items-center gap-2 min-w-0 flex-grow-1">
                   <!-- Drag Handle -->
                   <div class="drag-handle text-muted cursor-grab d-flex align-items-center px-1" title="Geser">
                     <i class="bi bi-grip-vertical fs-5"></i>
                   </div>
                   <!-- Index Number Badge -->
-                  <span class="badge bg-light text-dark border fw-bold rounded-pill px-2.5 py-1" style="font-size: 0.78rem;">
+                  <span class="badge bg-light text-dark border fw-bold rounded-pill px-2 py-1" style="font-size: 0.78rem;">
                     {{ idx + 1 }}
                   </span>
                   <!-- Topic Icon -->
@@ -1506,7 +1779,7 @@
           </div>
           <div class="modal-body py-3">
             <div class="alert alert-light border border-light-subtle rounded-3 p-3 mb-3 small">
-              <div class="fw-bold text-dark mb-1 d-flex align-items-center gap-1.5">
+              <div class="fw-bold text-dark mb-1 d-flex align-items-center gap-2">
                 <i class="bi bi-shield-check text-success"></i> Role Supervisor (Akses Penuh)
               </div>
               <p class="text-muted mb-0">
@@ -1532,12 +1805,12 @@
             <!-- Quick Add from System Users -->
             <div v-if="systemUsersList.length" class="mb-3">
               <label class="form-label text-muted fw-semibold" style="font-size: 0.75rem;">Pilih Cepat dari Staf Terdaftar:</label>
-              <div class="d-flex flex-wrap gap-1.5" style="max-height: 100px; overflow-y: auto;">
+              <div class="d-flex flex-wrap gap-2" style="max-height: 100px; overflow-y: auto;">
                 <button
                   v-for="u in systemUsersList"
                   :key="u.email || u.username"
                   type="button"
-                  class="btn btn-sm btn-white border py-0.5 px-2 rounded-pill font-monospace"
+                  class="btn btn-sm btn-white border py-1 px-2 rounded-pill font-monospace"
                   style="font-size: 0.75rem;"
                   @click="addAllowedEditor(u.email || u.username)"
                 >
@@ -1598,6 +1871,104 @@
         </div>
       </div>
     </div>
+
+    <!-- CUSTOM STYLISH LIGHTBOX MODAL (NON-BOOTSTRAP LUXURY DESIGN) -->
+    <teleport to="body">
+      <transition name="stylish-lightbox-fade">
+        <div
+          v-if="galleryState.isOpen"
+          class="stylish-lightbox-overlay"
+          @click.self="closeGallery"
+        >
+          <div class="stylish-lightbox-container">
+            <!-- Header -->
+            <div class="stylish-lightbox-header">
+              <div class="d-flex align-items-center gap-2 min-w-0">
+                <div class="stylish-header-title text-truncate">                  
+                  <i class="bi bi-gem text-gold"></i>
+                  {{ galleryState.activeTopic?.title || 'Contoh Barang' }}
+                </div>
+              </div>
+
+              <div class="d-flex align-items-center gap-2 flex-shrink-0">
+                <span class="stylish-counter">
+                  <span class="text-gold fw-bold">{{ galleryState.activeImageIndex + 1 }}</span>
+                  <span class="text-white-50">/</span>
+                  <span>{{ currentGalleryImages.length }}</span>
+                </span>
+
+                <button
+                  type="button"
+                  class="stylish-btn-close"
+                  @click="closeGallery"
+                  title="Tutup Galeri (Esc)"
+                >
+                  <i class="bi bi-x-lg"></i>
+                </button>
+              </div>
+            </div>
+
+            <!-- Description -->
+             
+            <div v-if="galleryState.activePoint?.text" class="stylish-lightbox-desc">
+              <i class="bi bi-info-circle text-gold me-2 mt-1 flex-shrink-0"></i>
+              <span class="lh-sm">{{ galleryState.activePoint.text }}</span>
+            </div>
+
+            <!-- Stage / Main Image Display -->
+            <div class="stylish-lightbox-stage position-relative">
+              <!-- Left Arrow Button -->
+              <button
+                v-if="currentGalleryImages.length > 1"
+                type="button"
+                class="stylish-nav-btn stylish-nav-prev"
+                @click.stop="prevGalleryImage"
+                title="Foto Sebelumnya (←)"
+              >
+                <i class="bi bi-chevron-left"></i>
+              </button>
+
+              <!-- Image Frame -->
+              <div class="stylish-image-frame">
+                <transition name="image-slide-fade" mode="out-in">
+                  <img
+                    :key="currentGalleryImages[galleryState.activeImageIndex]?.url"
+                    :src="currentGalleryImages[galleryState.activeImageIndex]?.url"
+                    :alt="currentGalleryImages[galleryState.activeImageIndex]?.caption || 'Contoh Barang'"
+                    class="stylish-main-img"
+                  />
+                </transition>
+              </div>
+
+              <!-- Right Arrow Button -->
+              <button
+                v-if="currentGalleryImages.length > 1"
+                type="button"
+                class="stylish-nav-btn stylish-nav-next"
+                @click.stop="nextGalleryImage"
+                title="Foto Berikutnya (→)"
+              >
+                <i class="bi bi-chevron-right"></i>
+              </button>
+            </div>
+
+            <!-- Thumbnails Strip -->
+            <div v-if="currentGalleryImages.length > 1" class="stylish-thumbs-strip">
+              <div
+                v-for="(img, idx) in currentGalleryImages"
+                :key="idx"
+                class="stylish-thumb-item"
+                :class="{ active: galleryState.activeImageIndex === idx }"
+                @click="galleryState.activeImageIndex = idx"
+              >
+                <img :src="img.url" :alt="img.caption || 'thumb'" />
+                <div class="thumb-glow"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </transition>
+    </teleport>
   </div>
 </template>
 
@@ -1948,7 +2319,21 @@ const fileInputCustom = ref(null);
 const previewModalImageUrl = ref("");
 
 // Forms
-const formTopic = reactive({ id: "", title: "", icon: "bi-journal-check", color: "gold", content: "" });
+const formTopic = reactive({ id: "", title: "", icon: "bi-journal-check", color: "gold", content: "", points: [] });
+const pointUploadProgress = reactive({});
+
+// Stylish Gallery Lightbox State
+const galleryState = reactive({
+  isOpen: false,
+  activeTopic: null,
+  activePoint: null,
+  activeImageIndex: 0
+});
+
+const currentGalleryImages = computed(() => {
+  return galleryState.activePoint?.images || [];
+});
+
 const formOngkos = reactive({ name: "", cost: 0 });
 const formBisa = reactive({ name: "", description: "", cost: "", imageUrl: "", imagePath: "", jenis: "" });
 const formTidakBisa = reactive({ name: "", kadar: "", reason: "", imageUrl: "", imagePath: "", jenis: "" });
@@ -2602,6 +2987,7 @@ function openAddTopicModal() {
   formTopic.icon = "bi-journal-check";
   formTopic.color = "gold";
   formTopic.content = "";
+  formTopic.points = [];
   initModal("topic", topicModalRef.value).show();
 }
 
@@ -2612,7 +2998,122 @@ function openEditTopicModal(topic) {
   formTopic.icon = topic.icon || "bi-journal-check";
   formTopic.color = topic.color || "gold";
   formTopic.content = topic.content || "";
+  formTopic.points = JSON.parse(JSON.stringify(topic.points || []));
   initModal("topic", topicModalRef.value).show();
+}
+
+function addNewPointToTopic() {
+  if (!formTopic.points) formTopic.points = [];
+  const nextNum = formTopic.points.length + 1;
+  formTopic.points.push({
+    id: "p_" + Date.now() + "_" + Math.random().toString(36).substring(2, 6),
+    number: String(nextNum),
+    text: "",
+    images: []
+  });
+}
+
+function removePointFromTopic(pointIndex) {
+  formTopic.points.splice(pointIndex, 1);
+}
+
+async function handlePointImageUpload(pointIndex, event) {
+  const files = Array.from(event.target.files || []);
+  if (!files.length) return;
+
+  const point = formTopic.points[pointIndex];
+  if (!point) return;
+  if (!point.images) point.images = [];
+
+  const pointKey = point.id || `point_${pointIndex}`;
+  pointUploadProgress[pointKey] = 1;
+
+  try {
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      if (file.size > 10 * 1024 * 1024) {
+        showError("File Terlalu Besar", `Foto "${file.name}" melebihi batas 10MB.`);
+        continue;
+      }
+
+      const uploadRes = await uploadLayananImage(file, "ops_contoh", (pct) => {
+        pointUploadProgress[pointKey] = Math.round(((i + pct / 100) / files.length) * 100);
+      });
+
+      const cleanFileName = file.name.replace(/\.[^/.]+$/, "").replace(/[_-]/g, " ");
+      point.images.push({
+        url: uploadRes.url,
+        path: uploadRes.path,
+        caption: cleanFileName
+      });
+    }
+    showSuccess("Foto contoh berhasil diunggah.");
+  } catch (err) {
+    console.error("Gagal upload foto contoh poin:", err);
+    showError("Upload Gagal", err.message || "Gagal mengunggah foto contoh.");
+  } finally {
+    pointUploadProgress[pointKey] = 0;
+    event.target.value = "";
+  }
+}
+
+function removePointImage(pointIndex, imageIndex) {
+  const point = formTopic.points[pointIndex];
+  if (point && point.images) {
+    point.images.splice(imageIndex, 1);
+  }
+}
+
+// Gallery Lightbox Controls
+function openGallery(topic, point, startIndex = 0) {
+  if (!point || !point.images || point.images.length === 0) return;
+  galleryState.activeTopic = topic;
+  galleryState.activePoint = point;
+  galleryState.activeImageIndex = Math.min(startIndex, point.images.length - 1);
+  galleryState.isOpen = true;
+  document.body.style.overflow = "hidden";
+}
+
+function closeGallery() {
+  galleryState.isOpen = false;
+  galleryState.activeTopic = null;
+  galleryState.activePoint = null;
+  galleryState.activeImageIndex = 0;
+  document.body.style.overflow = "";
+}
+
+function prevGalleryImage() {
+  if (!currentGalleryImages.value.length) return;
+  if (galleryState.activeImageIndex > 0) {
+    galleryState.activeImageIndex--;
+  } else {
+    galleryState.activeImageIndex = currentGalleryImages.value.length - 1;
+  }
+}
+
+function nextGalleryImage() {
+  if (!currentGalleryImages.value.length) return;
+  if (galleryState.activeImageIndex < currentGalleryImages.value.length - 1) {
+    galleryState.activeImageIndex++;
+  } else {
+    galleryState.activeImageIndex = 0;
+  }
+}
+
+function handleGalleryKeydown(e) {
+  if (!galleryState.isOpen) return;
+  if (e.key === "Escape") {
+    closeGallery();
+  } else if (e.key === "ArrowLeft") {
+    prevGalleryImage();
+  } else if (e.key === "ArrowRight") {
+    nextGalleryImage();
+  }
+}
+
+function formatBold(text) {
+  if (!text) return "";
+  return text.replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>");
 }
 
 async function saveTopic() {
@@ -2621,11 +3122,23 @@ async function saveTopic() {
 
   try {
     const list = [...(data.value.opsTopics || [])];
+    const cleanedPoints = (formTopic.points || []).map((pt, idx) => ({
+      id: pt.id || "p_" + Date.now() + "_" + idx,
+      number: pt.number ? String(pt.number).trim() : String(idx + 1),
+      text: pt.text ? pt.text.trim() : "",
+      images: (pt.images || []).map(img => ({
+        url: img.url || "",
+        path: img.path || "",
+        caption: img.caption ? img.caption.trim() : ""
+      }))
+    })).filter(pt => pt.text || (pt.images && pt.images.length > 0));
+
     const itemData = {
       title: formTopic.title.trim(),
       icon: formTopic.icon || "bi-journal-check",
       color: formTopic.color || "gold",
-      content: formTopic.content || ""
+      content: formTopic.content ? formTopic.content.trim() : "",
+      points: cleanedPoints
     };
 
     if (editingTopicId.value) {
@@ -3011,10 +3524,13 @@ function parseInnerMarkdown(text) {
 onMounted(() => {
   loadData();
   document.addEventListener("click", handleDocumentClick);
+  window.addEventListener("keydown", handleGalleryKeydown);
 });
 
 onUnmounted(() => {
   document.removeEventListener("click", handleDocumentClick);
+  window.removeEventListener("keydown", handleGalleryKeydown);
+  document.body.style.overflow = "";
 });
 </script>
 
@@ -3470,5 +3986,362 @@ onUnmounted(() => {
 }
 .border-gold {
   border-color: #d4af37 !important;
+}
+
+/* ── STYLISH POINT ITEM & BUTTON ─────────────────────────────────────────── */
+.point-item-card {
+  background-color: #ffffff;
+  border: 1px solid rgba(0, 0, 0, 0.06);
+  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.point-item-card:hover {
+  border-color: rgba(212, 175, 55, 0.45) !important;
+  box-shadow: 0 4px 16px rgba(170, 124, 17, 0.08);
+  transform: translateY(-1px);
+}
+
+.btn-contoh-barang {
+  background: linear-gradient(135deg, rgba(212, 175, 55, 0.08) 0%, rgba(170, 124, 17, 0.16) 100%);
+  border: 1px solid rgba(212, 175, 55, 0.4);
+  color: #2d3748;
+  font-weight: 600;
+  transition: all 0.25s ease;
+  backdrop-filter: blur(4px);
+}
+.btn-contoh-barang:hover {
+  background: linear-gradient(135deg, #ffeba8 0%, #fcd270 100%);
+  border-color: #aa7c11;
+  color: #0f0f0f !important;
+  transform: translateY(-1.5px);
+  box-shadow: 0 4px 14px rgba(170, 124, 17, 0.35);
+}
+.btn-contoh-barang:hover .text-gold {
+  color: #151515 !important;
+}
+.btn-contoh-barang:hover .badge {
+  background: rgba(255, 255, 255, 0.25) !important;
+  color: #1a1a1a !important;
+}
+
+.point-img-card {
+  background: #ffffff;
+  transition: all 0.2s ease;
+}
+.point-img-card:hover {
+  border-color: #d4af37 !important;
+  box-shadow: 0 2px 8px rgba(170, 124, 17, 0.15);
+}
+
+/* ── STYLISH GALLERY LIGHTBOX MODAL (NON-BOOTSTRAP LUXURY) ─────────────────── */
+.stylish-lightbox-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2050;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(8, 12, 20, 0.9);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  padding: 1.5rem;
+}
+
+.stylish-lightbox-container {
+  background: linear-gradient(180deg, #182030 0%, #0d121c 100%);
+  border: 1px solid rgba(212, 175, 55, 0.38);
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.9), 0 0 50px rgba(212, 175, 55, 0.18);
+  border-radius: 22px;
+  width: 95vw;
+  max-width: 1200px;
+  height: 92vh;
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  position: relative;
+  animation: lightboxPop 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes lightboxPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.95) translateY(12px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.stylish-lightbox-header {
+  padding: 1rem 1.5rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: rgba(255, 255, 255, 0.02);
+  flex-shrink: 0;
+}
+
+.stylish-badge-glow {
+  background: rgba(212, 175, 55, 0.15);
+  border: 1px solid rgba(212, 175, 55, 0.45);
+  color: #fce38a;
+  padding: 0.3rem 0.85rem;
+  border-radius: 9999px;
+  font-weight: 700;
+  font-size: 0.82rem;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  box-shadow: 0 0 14px rgba(212, 175, 55, 0.25);
+}
+
+.stylish-header-title {
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 1.05rem;
+  letter-spacing: 0.01em;
+}
+
+.stylish-counter {
+  background: rgba(255, 255, 255, 0.08);
+  padding: 0.25rem 0.8rem;
+  border-radius: 9999px;
+  font-size: 0.85rem;
+  font-family: monospace;
+  color: #e2e8f0;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.stylish-btn-close {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  color: #e2e8f0;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  font-size: 0.95rem;
+}
+.stylish-btn-close:hover {
+  background: rgba(239, 68, 68, 0.85);
+  border-color: rgba(239, 68, 68, 1);
+  color: #ffffff;
+  transform: rotate(90deg) scale(1.08);
+}
+
+.stylish-lightbox-desc {
+  padding: 0.75rem 1.5rem;
+  background: rgba(0, 0, 0, 0.28);
+  color: #cbd5e1;
+  font-size: 0.88rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  display: flex;
+  align-items: flex-start;
+  flex-shrink: 0;
+}
+
+.stylish-lightbox-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.25rem 4.5rem;
+  position: relative;
+  background: radial-gradient(circle at center, rgba(30, 41, 59, 0.55) 0%, rgba(10, 14, 23, 0.95) 100%);
+  overflow: hidden;
+}
+
+.stylish-image-frame {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+
+.stylish-main-img {
+  max-width: 100%;
+  max-height: 64vh;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border-radius: 14px;
+  box-shadow: 0 15px 45px rgba(0, 0, 0, 0.75), 0 0 30px rgba(212, 175, 55, 0.1);
+}
+
+.stylish-nav-btn {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  background: rgba(15, 23, 42, 0.75);
+  border: 1px solid rgba(212, 175, 55, 0.4);
+  color: #ffffff;
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  backdrop-filter: blur(10px);
+  transition: all 0.25s ease;
+  z-index: 10;
+  font-size: 1.3rem;
+}
+.stylish-nav-btn:hover {
+  background: linear-gradient(135deg, #d4af37 0%, #aa7c11 100%);
+  color: #ffffff;
+  border-color: #d4af37;
+  transform: translateY(-50%) scale(1.1);
+  box-shadow: 0 0 24px rgba(212, 175, 55, 0.55);
+}
+.stylish-nav-prev {
+  left: 1.5rem;
+}
+.stylish-nav-next {
+  right: 1.5rem;
+}
+
+.stylish-thumbs-strip {
+  padding: 0.5rem 0.5rem;
+  background: rgba(0, 0, 0, 0.5);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  flex-shrink: 0;
+}
+.stylish-thumbs-strip::-webkit-scrollbar {
+  height: 6px;
+}
+.stylish-thumbs-strip::-webkit-scrollbar-thumb {
+  background: rgba(212, 175, 55, 0.45);
+  border-radius: 4px;
+}
+
+.stylish-thumb-item {
+  width: 34px;
+  height: 34px;
+  border-radius: 12px;
+  overflow: hidden;
+  cursor: pointer;
+  flex-shrink: 0;
+  border: 2px solid transparent;
+  opacity: 0.5;
+  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  position: relative;
+}
+.stylish-thumb-item img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.stylish-thumb-item:hover {
+  opacity: 0.95;
+  transform: translateY(-2px);
+}
+.stylish-thumb-item.active {
+  opacity: 1;
+  border-color: #d4af37;
+  box-shadow: 0 0 18px rgba(212, 175, 55, 0.75);
+  transform: translateY(-2px) scale(1.08);
+}
+
+/* Lightbox Fade Transition */
+.stylish-lightbox-fade-enter-active,
+.stylish-lightbox-fade-leave-active {
+  transition: opacity 0.25s ease;
+}
+.stylish-lightbox-fade-enter-from,
+.stylish-lightbox-fade-leave-to {
+  opacity: 0;
+}
+
+.image-slide-fade-enter-active {
+  transition: all 0.22s ease-out;
+}
+.image-slide-fade-leave-active {
+  transition: all 0.15s ease-in;
+}
+.image-slide-fade-enter-from {
+  opacity: 0;
+  transform: scale(0.96);
+}
+.image-slide-fade-leave-to {
+  opacity: 0;
+  transform: scale(1.04);
+}
+
+@media (min-width: 1400px) {
+  .stylish-lightbox-container {
+    max-width: 1350px;
+  }
+  .stylish-main-img {
+    max-height: 67vh;
+  }
+  .stylish-thumb-item {
+    width: 72px;
+    height: 72px;
+  }
+}
+
+@media (max-width: 991.98px) {
+  .stylish-lightbox-stage {
+    padding: 1rem 3.5rem;
+  }
+  .stylish-main-img {
+    max-height: 55vh;
+  }
+}
+
+@media (max-width: 575.98px) {
+  .stylish-lightbox-overlay {
+    padding: 0.5rem;
+  }
+  .stylish-lightbox-container {
+    border-radius: 16px;
+    height: 94vh;
+    max-height: 94vh;
+    width: 100%;
+  }
+  .stylish-lightbox-header {
+    padding: 0.75rem 1rem;
+  }
+  .stylish-lightbox-desc {
+    padding: 0.5rem 1rem;
+    font-size: 0.8rem;
+  }
+  .stylish-lightbox-stage {
+    padding: 0.75rem 2.5rem;
+  }
+  .stylish-main-img {
+    max-height: 48vh;
+  }
+  .stylish-nav-btn {
+    width: 36px;
+    height: 36px;
+    font-size: 0.95rem;
+  }
+  .stylish-nav-prev {
+    left: 0.4rem;
+  }
+  .stylish-nav-next {
+    right: 0.4rem;
+  }
+  .stylish-thumb-item {
+    width: 48px;
+    height: 48px;
+  }
 }
 </style>
