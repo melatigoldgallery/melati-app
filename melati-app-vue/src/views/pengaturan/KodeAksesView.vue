@@ -1,4 +1,4 @@
-﻿<template>
+<template>
   <div class="container-fluid py-3">
     <h4 class="fw-bold mb-4">
       <i class="bi bi-key me-2 text-warning"></i>
@@ -187,6 +187,13 @@ const DEFINITIONS = [
     icon: "boxes",
     color: "danger",
   },
+  {
+    key: "inputBaruDisplay",
+    label: "Input Barang Baru ke Display",
+    description: "Otorisasi pendaftaran barcode baru langsung ke display oleh tim input",
+    icon: "box-arrow-in-down",
+    color: "success",
+  },
 ];
 
 const loading = ref(true);
@@ -237,6 +244,7 @@ async function getDefaultCodes() {
     deleteMutasiKode: "smlt116",
     deleteRiwayatReturn: "smlt116",
     deleteRiwayatTambahBarang: "smlt116",
+    inputBaruDisplay: "admin123",
   };
   const hashedDefaults = {};
   await Promise.all(

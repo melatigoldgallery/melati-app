@@ -22,6 +22,7 @@ import { db } from "@/config/firebase";
 import { useWITA } from "@/composables/useWITA";
 import { floorCollection, floorDoc } from "./floor-scope";
 import { getCachedSettings, fetchInventorySettings } from "./inventory-setting-service";
+import { verifyStoredSecret } from "@/utils/security";
 
 // ── Constants ─────────────────────────────────────────────────────────────
 
@@ -1134,5 +1135,17 @@ export async function verifyAndHealTabStocks(floorId, mainCat, currentStockData)
   }
 }
 
-
-
+/**
+ * Verifikasi kode akses input barang baru ke display (settings/passwords.inputBaruDisplay)
+ */
+export async function verifyInputBaruPassword(inputPassword, floorId = "") {
+  try {
+    const snap = await getDoc(floorDoc(db, "settings", "passwords", floorId));
+    if (!snap.exists()) return verifyStoredSecret(inputPassword, "admin123");
+    const stored = snap.data().inputBaruDisplay ?? "admin123";
+    return verifyStoredSecret(inputPassword, stored, { allowLegacyBase64: true });
+  } catch (err) {
+    console.error("Gagal verifikasi kode akses input baru:", err);
+    return false;
+  }
+}

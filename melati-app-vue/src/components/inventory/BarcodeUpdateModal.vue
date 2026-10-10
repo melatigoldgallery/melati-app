@@ -12,6 +12,77 @@
             <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
           </div>
           <div class="modal-body p-4">
+            <!-- Mode Operasional Toggle: Pindah Barang (Sales) vs Input Barang Baru (Tim Input) -->
+            <div class="mb-3">
+              <label class="form-label small fw-bold text-secondary mb-1">Mode Update Barang</label>
+              <div class="btn-group w-100 p-1 bg-light rounded-3 border" role="group">
+                <button
+                  type="button"
+                  class="btn btn-sm rounded-2 transition-all fw-semibold"
+                  :class="!isInputBaruMode ? 'btn-primary text-white shadow-sm' : 'btn-light text-secondary'"
+                  @click="switchMode(false)"
+                >
+                  <i class="bi bi-arrow-left-right me-1"></i>
+                  Pindah Barang (Sales)
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-sm rounded-2 transition-all fw-semibold"
+                  :class="isInputBaruMode ? 'btn-success text-white shadow-sm' : 'btn-light text-secondary'"
+                  @click="switchMode(true)"
+                >
+                  <i class="bi bi-box-seam me-1"></i>
+                  Input Barang Baru (Tim Input)
+                </button>
+              </div>
+              <div class="form-text small mt-1" :class="isInputBaruMode ? 'text-muted' : 'text-muted'">
+                <span v-if="!isInputBaruMode">
+                  <i class="bi bi-shield-check me-1"></i>
+                  <strong>Mode Sales:</strong> Barcode wajib terdaftar di sistem. Mencegah salah scan.
+                </span>
+                <span v-else>
+                  <i class="bi bi-key-fill me-1"></i>
+                  <strong>Mode Tim Input:</strong> Menambahkan data barcode baru ke sistem.
+                </span>
+              </div>
+            </div>
+
+            <!-- Input PIN / Kode Akses untuk Tim Input -->
+            <div v-if="isInputBaruMode" class="mb-3 p-2 bg-light-subtle rounded-3 border">
+              <label class="form-label small fw-bold text-dark d-flex align-items-center justify-content-between mb-2">
+                <span><i class="bi bi-key-fill text-dark me-1"></i> Kode Akses</span>
+              </label>
+              <div class="input-group input-group-sm mb-2">
+                <input
+                  v-model="inputBaruPin"
+                  :type="showPin ? 'text' : 'password'"
+                  class="form-control border-2 rounded-start-2"
+                  placeholder="Masukkan kode akses..."
+                  autocomplete="off"
+                />
+                <button
+                  type="button"
+                  class="btn btn-outline-secondary"
+                  @click="showPin = !showPin"
+                >
+                  <i :class="showPin ? 'bi bi-eye-slash' : 'bi bi-eye'"></i>
+                </button>
+              </div>
+            </div>
+
+            <!-- Banner Peringatan jika ada Barcode Tidak Terdaftar pada Mode Sales -->
+            <div v-if="!isInputBaruMode && unregisteredBarcodes.length > 0" class="alert alert-danger py-2 px-3 small border-0 rounded-3 mb-3 shadow-xs">
+              <div class="fw-bold d-flex align-items-center gap-1 mb-1 text-danger">
+                <i class="bi bi-exclamation-triangle-fill fs-6"></i>
+                <span>Barcode Tidak Dikenal di Sistem!</span>
+              </div>
+              <div>Barcode berikut belum terdaftar di database: <strong>{{ unregisteredBarcodes.join(", ") }}</strong></div>
+              <div class="mt-1 small text-dark">
+                <i class="bi bi-info-circle me-1"></i>
+                Pastikan barcode sudah sesuai atau konfirmasi ke devisi input.
+              </div>
+            </div>
+
             <div class="mb-3">
               <label class="form-label small fw-bold text-secondary">Scan / Paste Barcode</label>
               <textarea
@@ -63,7 +134,7 @@
             </div>
 
             <div class="mb-3">
-              <label class="form-label small fw-bold text-secondary">Petugas</label>
+              <label class="form-label small fw-bold text-secondary">Staff</label>
               <select v-model="petugas" class="form-select form-select-sm border-2 rounded-2" required>
                 <option value="">-- Pilih Nama Staff --</option>
                 <option v-for="staff in staffOptions" :key="`barcode-staff-${staff}`" :value="staff">
@@ -73,7 +144,7 @@
             </div>
 
             <div class="mb-2">
-              <label class="form-label small fw-bold text-secondary">Catatan / Keterangan</label>
+              <label class="form-label small fw-bold text-secondary">Keterangan</label>
               <select v-model="keterangan" class="form-select form-select-sm border-2 rounded-2">
                 <option value="">-- Pilih Keterangan --</option>
                 <option v-for="opt in keteranganOpts" :key="`ket-opt-${opt}`" :value="opt">
@@ -91,7 +162,7 @@
             <button type="button" class="btn btn-secondary btn-sm rounded-pill px-3" data-bs-dismiss="modal" :disabled="saving">
               Batal
             </button>
-            <button class="btn btn-primary btn-sm rounded-pill px-4" :disabled="saving || checkingBarcodes">
+            <button class="btn btn-primary btn-sm rounded-pill px-4" :disabled="saving || checkingBarcodes || (!isInputBaruMode && unregisteredBarcodes.length > 0)">
               <span class="spinner-border spinner-border-sm me-1" role="status" v-if="saving"></span>
               Simpan
             </button>
@@ -109,11 +180,10 @@ import { useAlert } from "@/composables/useAlert";
 import {
   parseBarcodes,
   executeBarcodeMutation,
-  submitBarcodeMoveRequest,
   checkBarcodesStatus,
   parseBarcodeDetails
 } from "@/services/barcode-service";
-import { getCardDetailMode } from "@/services/inventory-service";
+import { getCardDetailMode, verifyInputBaruPassword } from "@/services/inventory-service";
 import { resolveCategoryFromPrefix } from "@/services/mutasi-service";
 import { playScanFeedback } from "@/services/audio-service";
 
@@ -131,7 +201,6 @@ const props = defineProps({
   halaLabels: { type: Object, default: () => ({}) },
   activeFloor: { type: String, default: "" },
   userRole: { type: String, default: "" },
-  enableMutationQueue: { type: Boolean, default: false },
   cards: { type: Array, default: () => [] },
 });
 
@@ -213,6 +282,23 @@ const checkingBarcodes = ref(false);
 const hasNewBarcode = ref(false);
 const checkedBarcodesList = ref([]);
 
+const isInputBaruMode = ref(false);
+const inputBaruPin = ref("");
+const showPin = ref(false);
+
+function switchMode(isNew) {
+  isInputBaruMode.value = isNew;
+  if (!isNew) {
+    inputBaruPin.value = "";
+    showPin.value = false;
+  }
+}
+
+const unregisteredBarcodes = computed(() => {
+  if (!checkedBarcodesList.value || !checkedBarcodesList.value.length) return [];
+  return checkedBarcodesList.value.filter(item => !item.exists).map(item => item.barcode);
+});
+
 // Reset modal state when triggered with a new location/category
 watch(
   () => [props.subDoc, props.mainCat, props.isQuickScan],
@@ -226,6 +312,9 @@ watch(
     hasNewBarcode.value = false;
     checkedBarcodesList.value = [];
     detectedMainCat.value = "";
+    isInputBaruMode.value = false;
+    inputBaruPin.value = "";
+    showPin.value = false;
   }
 );
 
@@ -332,7 +421,11 @@ watch(
               detailType.value = detected;
             }
           }
-          barcodeStatus.value = `Valid: Ready to update ${parsed.length} barcode.`;
+          if (!isInputBaruMode.value && unregisteredBarcodes.value.length > 0) {
+            barcodeStatus.value = `Gagal: Ada ${unregisteredBarcodes.value.length} barcode belum terdaftar di sistem.`;
+          } else {
+            barcodeStatus.value = `Valid: Ready to update ${parsed.length} barcode.`;
+          }
         }
       } catch (err) {
         hasNewBarcode.value = true;
@@ -343,6 +436,17 @@ watch(
     }, 600);
   }
 );
+
+watch(isInputBaruMode, () => {
+  const parsed = parseBarcodes(barcodes.value);
+  if (parsed.length > 0 && checkedBarcodesList.value.length > 0) {
+    if (!isInputBaruMode.value && unregisteredBarcodes.value.length > 0) {
+      barcodeStatus.value = `Gagal: Ada ${unregisteredBarcodes.value.length} barcode belum terdaftar di sistem. Mode Pindah Barang hanya untuk barang yang sudah ada di stok.`;
+    } else {
+      barcodeStatus.value = `Valid: Ready to update ${parsed.length} barcode.`;
+    }
+  }
+});
 
 function handleBarcodeFormEnter(event) {
   if (document.querySelector(".swal2-container")) return;
@@ -402,13 +506,31 @@ async function submitBarcodeUpdate() {
     return swal(`Gagal: Barcode ${mismatchedItem.barcode} tidak sesuai dengan jenis (${activeCategory})`, "warning");
   }
 
+  if (!isInputBaruMode.value && unregisteredBarcodes.value.length > 0) {
+    playScanFeedback({ success: false, errorMessage: "Pindah barang gagal, barcode tidak terdaftar di sistem" });
+    return swal(`Gagal: Barcode ${unregisteredBarcodes.value.join(", ")} belum terdaftar di sistem. Periksa kembali fisik barcode atau ganti ke mode Tim Input jika ini barang baru dari pengrajin/pabrik.`, "warning");
+  }
+
+  if (isInputBaruMode.value) {
+    if (!inputBaruPin.value.trim()) {
+      playScanFeedback({ success: false, errorMessage: "Pindah barang gagal, kode akses belum diisi" });
+      return toast("Kode akses Tim Input wajib diisi untuk mendaftarkan barcode baru", "warning");
+    }
+
+    saving.value = true;
+    barcodeStatus.value = "Memverifikasi kode akses Tim Input...";
+    const isPinValid = await verifyInputBaruPassword(inputBaruPin.value.trim(), props.activeFloor);
+    if (!isPinValid) {
+      saving.value = false;
+      playScanFeedback({ success: false, errorMessage: "Kode akses Tim Input salah" });
+      barcodeStatus.value = "Gagal: Kode akses Tim Input salah.";
+      return swal("Kode akses Tim Input salah!", "error");
+    }
+  }
+
   saving.value = true;
   barcodeStatus.value = `Memproses ${barcodesArray.length} barcode...`;
   try {
-    const userRoleLower = props.userRole?.toLowerCase();
-    const isSupervisor = ["supervisor", "admin", "input"].includes(userRoleLower);
-    const shouldProcessDirectly = isSupervisor || !props.enableMutationQueue;
-
     // Chunking logic (max 200 barcodes per transaction)
     const chunks = [];
     const chunkSize = 200;
@@ -416,39 +538,22 @@ async function submitBarcodeUpdate() {
       chunks.push(barcodesArray.slice(i, i + chunkSize));
     }
 
-    if (shouldProcessDirectly) {
-      for (let i = 0; i < chunks.length; i++) {
-        barcodeStatus.value = `Memproses ${barcodesArray.length} barcode (Bagian ${i + 1}/${chunks.length})...`;
-        await executeBarcodeMutation({
-          barcodes: chunks[i],
-          origin: props.subDoc,
-          destination: destination.value,
-          pemindah: petugas.value.trim(),
-          notes: keterangan.value?.trim() || "",
-          floorId: props.activeFloor,
-          defaultDetailType: detailType.value,
-          category: activeCategory,
-          allowCategoryOverride: true
-        });
-      }
-      toast("Mutasi barcode berhasil diproses langsung.");
-    } else {
-      for (let i = 0; i < chunks.length; i++) {
-        barcodeStatus.value = `Mengajukan ${barcodesArray.length} barcode (Bagian ${i + 1}/${chunks.length})...`;
-        await submitBarcodeMoveRequest({
-          barcodes: chunks[i],
-          origin: props.subDoc,
-          destination: destination.value,
-          pemindah: petugas.value.trim(),
-          notes: keterangan.value?.trim() || "",
-          floorId: props.activeFloor,
-          defaultDetailType: detailType.value,
-          category: activeCategory,
-          allowCategoryOverride: true
-        });
-      }
-      toast("Pengajuan mutasi barcode berhasil dikirim ke antrian.");
+    for (let i = 0; i < chunks.length; i++) {
+      barcodeStatus.value = `Memproses ${barcodesArray.length} barcode (Bagian ${i + 1}/${chunks.length})...`;
+      await executeBarcodeMutation({
+        barcodes: chunks[i],
+        origin: props.subDoc,
+        destination: destination.value,
+        pemindah: petugas.value.trim(),
+        notes: keterangan.value?.trim() || "",
+        floorId: props.activeFloor,
+        defaultDetailType: detailType.value,
+        category: activeCategory,
+        allowCategoryOverride: true,
+        allowNewBarcode: isInputBaruMode.value
+      });
     }
+    toast("Mutasi barcode berhasil diproses.");
 
     // Mainkan audio & suara sukses menggunakan nama jenis / label tampilan
     const categoryName = getCategoryLabel(activeCategory);
@@ -486,6 +591,9 @@ const handleModalHidden = () => {
   hasNewBarcode.value = false;
   checkedBarcodesList.value = [];
   detectedMainCat.value = "";
+  isInputBaruMode.value = false;
+  inputBaruPin.value = "";
+  showPin.value = false;
 };
 
 onMounted(() => {
