@@ -652,7 +652,7 @@
     </div>
 
     <!-- Modal: Pembagian Pelayanan Staff -->
-    <div class="modal fade" id="rosterModal" tabindex="-1">
+    <div class="modal fade" id="rosterModal" data-bs-focus="false">
       <div class="modal-dialog modal-dialog-centered modal-lg">
         <div class="modal-content border-0 shadow-lg" style="border-radius: 16px; background-color: #ffffff;">
           <div class="modal-header border-0 pb-2 pt-4 px-4 d-flex justify-content-between align-items-start">
@@ -888,13 +888,13 @@
             </button>
             <div class="d-flex gap-2">
               <button
-                class="btn btn-outline-secondary fw-semibold px-3 py-2 rounded-pill d-flex align-items-center gap-2"
-                @click="resetRosterChecklist"
+                class="btn btn-outline-danger fw-semibold px-3 py-2 rounded-pill d-flex align-items-center gap-2"
+                @click="promptResetShiftRoster"
                 :disabled="busy || loadingRosterModal"
                 style="font-size: 0.88rem;"
               >
-                <i class="fas fa-eraser"></i>
-                Kosongkan
+                <i class="fas fa-undo-alt"></i>
+                Reset Shift {{ getCurrentShift() === 'morning' ? 'Pagi' : 'Sore' }}
               </button>
               <button
                 type="button"
@@ -1852,7 +1852,7 @@ const previewRotation = computed(() => {
       name => !savedJualNorm.includes(String(name).trim().toLowerCase())
     );
     return {
-      jual: savedJual,
+      jual: savedJual.filter(n => selectedSalesNames.value.includes(n)),
       beli: beliStaff
     };
   }
@@ -1871,9 +1871,90 @@ const previewRotation = computed(() => {
   );
 });
 
-function resetRosterChecklist() {
-  selectedSalesNames.value = [];
+async function promptResetShiftRoster() {
+  const currentShift = getCurrentShift();
+  const shiftText = currentShift === "morning" ? "Pagi" : "Sore";
+  const floorId = activeFloor.value;
+  const today = todayStringWITA();
+
+  const { value: inputPassword, isDismissed } = await Swal.fire({
+    title: `Reset Shift ${shiftText}?`,
+    html: `
+      <div class="text-start small text-muted">
+        <div class="alert alert-warning py-2 px-3 mb-2 small text-dark border-0" style="background-color: #fff3cd;">
+          <i class="fas fa-exclamation-triangle text-warning me-1"></i> Data shift lain dan nomor antrean toko tidak akan terhapus.
+        </div>
+        <label class="form-label fw-bold text-dark mb-1">Masukkan Kode Akses:</label>
+      </div>
+    `,
+    input: "password",
+    inputPlaceholder: "Kode Akses",
+    inputAttributes: {
+      autocapitalize: "off",
+      autocorrect: "off"
+    },
+    showCancelButton: true,
+    confirmButtonText: "Ya, Reset Shift",
+    cancelButtonText: "Batal",
+    confirmButtonColor: "#dc3545",
+    cancelButtonColor: "#6c757d",
+    didOpen: () => {
+      const input = Swal.getInput();
+      if (input) input.focus();
+    },
+  });
+
+  if (isDismissed || inputPassword === undefined) return;
+
+  busy.value = true;
+  try {
+    const settings = await fetchQueueGeneralSettings(floorId);
+    const dbPassword = settings.resetPassword || "melatigo";
+
+    if (inputPassword !== dbPassword) {
+      await Swal.fire({
+        icon: "error",
+        title: "Kode Akses Salah",
+        text: "Kode akses yang Anda masukkan tidak sesuai.",
+        confirmButtonColor: "#dc3545",
+      });
+      return;
+    }
+
+    // 1. Reset RTDB for this shift and floor only
+    await saveActiveRosterToRTB(today, currentShift, floorId, [], [], []);
+
+    // 2. Reset Firestore rosterHistory for this shift only
+    const history = await fetchRosterHistory(floorId);
+    if (history[today] && typeof history[today] === "object") {
+      delete history[today][currentShift];
+      history[today].lastUpdated = new Date().toISOString();
+      await saveRosterHistory(floorId, history);
+      rosterHistory.value = history;
+    }
+
+    // 3. Clear local states
+    selectedSalesNames.value = [];
+
+    await Swal.fire({
+      icon: "success",
+      title: "Shift Berhasil Direset",
+      text: `Pembagian pelayanan Shift ${shiftText} telah dibersihkan.`,
+      timer: 1500,
+      showConfirmButton: false,
+    });
+  } catch (err) {
+    console.error("Gagal mereset shift", err);
+    Swal.fire({
+      icon: "error",
+      title: "Gagal",
+      text: "Terjadi kesalahan saat mereset shift.",
+    });
+  } finally {
+    busy.value = false;
+  }
 }
+
 
 async function saveRosterSelection() {
   busy.value = true;

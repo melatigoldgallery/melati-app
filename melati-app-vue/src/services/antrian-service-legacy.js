@@ -3,7 +3,8 @@ import { ref as dbRef, onValue, set, get, push, remove, update } from "firebase/
 import { floorDataRef, floorDataRefWithFloorId } from "./floor-scope";
 import { getTodayStringWITA } from "./antrian-service";
 
-const LETTERS = ["A", "B", "C", "D"];
+export const LETTERS = ["A", "B", "C", "D"];
+export const MAX_QUEUE_NUMBER = 50;
 
 // ΓöÇΓöÇ Helpers ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
 export function padNumber(n) {
@@ -12,6 +13,19 @@ export function padNumber(n) {
 
 export function formatQueue(letterIndex, number) {
   return LETTERS[letterIndex] + padNumber(number);
+}
+
+export function getPreviousQueue(letterIndex, number) {
+  const safeNumber = Math.max(1, Number(number) || 1);
+  const safeLetter = (Number(letterIndex) || 0) % LETTERS.length;
+
+  if (safeNumber > 1) {
+    return formatQueue(safeLetter, safeNumber - 1);
+  }
+
+  // Jika safeNumber === 1, mundur ke huruf sebelumnya dengan nomor maksimal 50
+  const prevLetter = (safeLetter - 1 + LETTERS.length) % LETTERS.length;
+  return formatQueue(prevLetter, MAX_QUEUE_NUMBER);
 }
 
 export const LETTERS_MAP = {
@@ -330,6 +344,7 @@ export async function resetQueue(floorId = "") {
     delayedQueue: [],
     skipList: [],
     missedQueue: [],
+    counters: { A: 0, B: 0, C: 0, D: 0 },
   });
 }
 

@@ -71,24 +71,69 @@
           <img src="/img/Melati.jfif" alt="Logo" class="logo gold-shimmer" />
           <h1 class="brand-name">{{ brandName }}</h1>
         </div>
-        <p class="subtitle text-muted mt-2" v-html="t('subtitle')"></p>
+        <p class="subtitle text-muted mt-4" v-html="t('subtitle')"></p>
       </header>
 
-      <!-- Main Options Grid (Single Card) -->
-      <main class="container my-auto animate-slide-up">
-        <div class="row justify-content-center g-3 g-md-4">
-          <!-- Option A: Layanan Umum -->
-          <div class="col-12 col-md-8 col-lg-5 d-flex align-items-stretch">
-            <div class="kiosk-card w-100 text-center">
-              <div class="card-icon-wrapper">
-                <i class="fas fa-users"></i>
+      <!-- Main Options Grid (Hero Single Card) -->
+      <main class="container my-auto animate-slide-up d-flex justify-content-center align-items-center">
+        <div class="hero-card-wrapper w-100 d-flex justify-content-center">
+          <div
+            class="kiosk-card hero-kiosk-card text-center"
+            :class="{ 'is-loading': loading }"
+            @click="takeQueue(0)"
+            role="button"
+            :tabindex="loading ? -1 : 0"
+            :aria-disabled="loading"
+          >
+            <!-- Glowing ambient badge -->
+            <div class="card-ambient-glow"></div>
+
+            <!-- Top Crown / Icon Badge -->
+            <div class="hero-icon-container">
+              <div class="card-icon-wrapper hero-icon-wrapper">
+                <i v-if="!loading" class="fas fa-ticket-alt"></i>
+                <span v-else class="spinner-border spinner-border-lg text-white" role="status"></span>
               </div>
-              <h2 class="card-title">{{ t('titleA') }}</h2>
-              <p class="card-desc text-muted mt-2 d-none d-md-block">{{ t('descA') }}</p>
-              <button class="btn-action w-100" @click="takeQueue(0)" :disabled="loading">
-                <span>{{ t('takeQueue') }}</span>
-                <i class="fas fa-arrow-right ms-2"></i>
+            </div>
+
+            <!-- Title & Subtitle -->
+            <h2 class="card-title hero-title">{{ t('titleA') }}</h2>
+            <p class="card-desc hero-desc text-muted mb-3">{{ t('descA') }}</p>
+
+            <!-- Next Ticket Preview Box -->
+            <div class="next-ticket-preview-box my-3">
+              <div class="preview-header">
+                <i class="fas fa-clock text-gold me-2"></i>
+                <span class="preview-label">{{ t('nextTicketLabel') }}</span>
+              </div>
+              <div class="preview-number-display">
+                <span class="preview-number">{{ nextTicketNumber }}</span>
+              </div>
+            </div>
+
+            <!-- Large Hero Action Button -->
+            <div class="hero-button-wrapper mt-3 w-100">
+              <button
+                type="button"
+                class="btn-action hero-btn-action"
+                :disabled="loading"
+                @click.stop="takeQueue(0)"
+              >
+                <template v-if="loading">
+                  <span class="spinner-border spinner-border-sm me-2" role="status"></span>
+                  <span>{{ t('processingTicket') }}</span>
+                </template>
+                <template v-else>
+                  <i class="fas fa-hand-pointer me-2 touch-hand-icon"></i>
+                  <span>{{ t('takeQueue') }}</span>
+                </template>
               </button>
+            </div>
+
+            <!-- Friendly bottom helper cue -->
+            <div class="touch-cue text-muted mt-3">
+              <i class="fas fa-fingerprint me-1 text-gold"></i>
+              <span>{{ t('touchInstruction') }}</span>
             </div>
           </div>
         </div>
@@ -141,9 +186,10 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from "vue";
+import { ref, computed, onMounted, onUnmounted, watch } from "vue";
 import { useRouter } from "vue-router";
-import { addCustomerQueue, subscribeQueue } from "@/services/antrian-service-legacy";
+import { addCustomerQueue, subscribeQueue, padNumber } from "@/services/antrian-service-legacy";
+import { getTodayStringWITA } from "@/services/antrian-service";
 import { isElectron, printJob } from "@/utils/printHelper";
 
 const props = defineProps({
@@ -185,6 +231,7 @@ function handleLogoClick() {
   }, 1000);
 }
 
+const queueState = ref(null);
 const loading = ref(false);
 const showSuccess = ref(false);
 const newTicketNumber = ref("");
@@ -195,6 +242,36 @@ const isElectronApp = ref(false);
 let timer = null;
 let audioCtx = null;
 
+const nextTicketNumber = computed(() => {
+  const resolvedFloor = props.activeFloor || "";
+  const letter = "A";
+  const hasFirebaseState = !!queueState.value;
+  const dbCurrent = (hasFirebaseState && queueState.value.counters && queueState.value.counters[letter]) || 0;
+  
+  const todayStr = getTodayStringWITA();
+  const localKey = `kiosk_queue_counter_legacy_${resolvedFloor}_${letter}`;
+  let localCurrent = 0;
+  try {
+    const rawLocal = localStorage.getItem(localKey);
+    if (rawLocal) {
+      const parsed = JSON.parse(rawLocal);
+      if (parsed.date === todayStr) {
+        localCurrent = parsed.count ?? 0;
+      }
+    }
+  } catch (e) {
+    /* ignore */
+  }
+
+  const isDbReset = hasFirebaseState && 
+    (!queueState.value.counters || 
+     Object.values(queueState.value.counters).every(v => v === 0));
+  
+  const currentCount = isDbReset ? 0 : Math.max(localCurrent, dbCurrent);
+  const newCount = currentCount + 1 > 50 ? 1 : currentCount + 1;
+  return letter + padNumber(newCount);
+});
+
 const currentLang = ref("id");
 
 const t = (key) => {
@@ -202,7 +279,10 @@ const t = (key) => {
     id: {
       subtitle: "Selamat datang! Silakan ambil nomor antrian Anda.<br />Sembari menunggu nomor dipanggil, silakan melihat-lihat koleksi perhiasan cantik kami.",
       titleA: "LAYANAN ANTRIAN",
-      descA: "Silakan tekan tombol di bawah untuk mengambil nomor antrean Anda.",
+      descA: "Sentuh layar atau tekan tombol untuk mengambil nomor antrean Anda.",
+      nextTicketLabel: "Nomor Antrian Berikutnya",
+      touchInstruction: "Sentuh layar atau tombol untuk mengambil tiket",
+      processingTicket: "Sedang memproses tiket...",
       titleB: "PRIORITAS",
       descB: "Layanan khusus untuk Lansia, Ibu Hamil, Penyandang Disabilitas, atau Ibu dengan Balita.",
       titleC: "SERVIS / REPARASI",
@@ -220,8 +300,11 @@ const t = (key) => {
     },
     en: {
       subtitle: "Welcome! Please take your queue number.<br />While waiting for your turn, feel free to browse our beautiful jewelry collections.",
-      titleA: "GET TICKET",
-      descA: "Please press the button below to get your queue ticket.",
+      titleA: "QUEUE SERVICE",
+      descA: "Touch the screen or press the button to get your queue ticket.",
+      nextTicketLabel: "Next Queue Number",
+      touchInstruction: "Touch screen or button to take ticket",
+      processingTicket: "Processing ticket...",
       titleB: "PRIORITY",
       descB: "Special service for elderly, pregnant women, disabled, or mothers with toddlers.",
       titleC: "REPAIR / SERVICE",
@@ -334,11 +417,24 @@ function closeSuccess() {
 
 let unsubQueue = null;
 
+function setupQueueSubscription() {
+  if (unsubQueue) unsubQueue();
+  unsubQueue = subscribeQueue(props.activeFloor, (state) => {
+    queueState.value = state;
+  });
+}
+
 onMounted(() => {
   isElectronApp.value = isElectron();
-  if (unsubQueue) unsubQueue();
-  unsubQueue = subscribeQueue(props.activeFloor, () => {});
+  setupQueueSubscription();
 });
+
+watch(
+  () => props.activeFloor,
+  () => {
+    setupQueueSubscription();
+  }
+);
 
 onUnmounted(() => {
   if (timer) clearInterval(timer);
@@ -448,102 +544,223 @@ onUnmounted(() => {
   margin-bottom: 0;
 }
 .subtitle {
-  font-size: 1.15rem;
+  font-size: 1.5rem;
 }
 
-/* Kiosk Cards - 4 Columns */
-.kiosk-card {
-  background: rgba(255, 255, 255, 0.75);
-  backdrop-filter: blur(20px);
-  border: 1px solid rgba(212, 175, 55, 0.25);
-  border-radius: 24px;
-  padding: 2.2rem 1.8rem;
-  box-shadow: 0 12px 35px rgba(58, 44, 28, 0.05);
+/* Kiosk Cards - Hero Single Card */
+.hero-card-wrapper {
+  max-width: 620px;
+}
+
+.kiosk-card.hero-kiosk-card {
+  background: rgba(255, 255, 255, 0.86);
+  backdrop-filter: blur(25px);
+  -webkit-backdrop-filter: blur(25px);
+  border: 1.5px solid rgba(212, 175, 55, 0.35);
+  border-radius: 32px;
+  padding: 2.75rem 2.25rem;
+  box-shadow: 0 20px 50px rgba(58, 44, 28, 0.08), 0 0 0 1px rgba(212, 175, 55, 0.15);
   transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1);
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
-}
-.kiosk-card:hover {
-  transform: translateY(-8px);
-  box-shadow: 0 25px 50px rgba(184, 152, 7, 0.14);
-  border-color: rgba(212, 175, 55, 0.65);
-  background: rgba(255, 255, 255, 0.9);
+  position: relative;
+  overflow: hidden;
+  cursor: pointer;
+  user-select: none;
+  width: 100%;
 }
 
-.card-icon-wrapper {
+.card-ambient-glow {
+  position: absolute;
+  top: -60px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 280px;
+  height: 280px;
+  background: radial-gradient(circle, rgba(212, 175, 55, 0.22) 0%, rgba(212, 175, 55, 0) 70%);
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+.kiosk-card.hero-kiosk-card:hover:not(.is-loading) {
+  transform: translateY(-8px) scale(1.01);
+  box-shadow: 0 30px 65px rgba(212, 175, 55, 0.24), 0 0 0 2px rgba(212, 175, 55, 0.7);
+  background: rgba(255, 255, 255, 0.95);
+  border-color: rgba(212, 175, 55, 0.75);
+}
+
+.kiosk-card.hero-kiosk-card:active:not(.is-loading) {
+  transform: translateY(-2px) scale(0.99);
+}
+
+.kiosk-card.hero-kiosk-card.is-loading {
+  cursor: wait;
+  opacity: 0.9;
+}
+
+.hero-icon-container {
+  position: relative;
+  z-index: 2;
+  margin-bottom: 1.25rem;
+}
+
+.hero-icon-wrapper {
+  width: 86px;
+  height: 86px;
+  background: linear-gradient(135deg, #f9d776, #9d7e2d);
+  border-radius: 24px;
+  color: white;
+  font-size: 2.3rem;
+  box-shadow: 0 12px 28px rgba(157, 126, 45, 0.32), 0 0 0 8px rgba(212, 175, 55, 0.12);
+  margin-bottom: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 70px;
-  height: 70px;
-  background: linear-gradient(135deg, #f9d776, #9d7e2d);
-  border-radius: 18px;
-  color: white;
-  font-size: 2rem;
-  box-shadow: 0 8px 16px rgba(157, 126, 45, 0.22);
-  margin-bottom: 1.5rem;
-  transition: transform 0.3s ease;
-}
-.card-icon-wrapper.priority-wrapper {
-  background: linear-gradient(135deg, #3f51b5, #1a237e);
-  box-shadow: 0 8px 16px rgba(26, 35, 126, 0.22);
-}
-.card-icon-wrapper.service-wrapper {
-  background: linear-gradient(135deg, #4caf50, #1b5e20);
-  box-shadow: 0 8px 16px rgba(27, 94, 32, 0.22);
-}
-.card-icon-wrapper.buyback-wrapper {
-  background: linear-gradient(135deg, #ff9800, #e65100);
-  box-shadow: 0 8px 16px rgba(230, 81, 0, 0.22);
-}
-.kiosk-card:hover .card-icon-wrapper {
-  transform: scale(1.1) rotate(5deg);
+  transition: transform 0.4s ease, box-shadow 0.4s ease;
 }
 
-.card-title {
+.kiosk-card.hero-kiosk-card:hover:not(.is-loading) .hero-icon-wrapper {
+  transform: scale(1.08) rotate(4deg);
+  box-shadow: 0 16px 32px rgba(157, 126, 45, 0.4), 0 0 0 12px rgba(212, 175, 55, 0.2);
+}
+
+.card-title.hero-title {
   font-family: "Playfair Display", serif;
   font-weight: 700;
   color: #3a2c1c;
-  font-size: 1.4rem;
-  margin-bottom: 0.8rem;
-}
-.card-desc {
-  font-size: 0.85rem;
-  line-height: 1.5;
-  min-height: 75px;
-  margin-bottom: 1.5rem;
+  font-size: 2.1rem;
+  letter-spacing: 0.5px;
+  margin-bottom: 0.4rem;
 }
 
-.btn-action {
-  background: #3a2c1c;
+.card-desc.hero-desc {
+  font-size: 1.05rem;
+  line-height: 1.55;
+  max-width: 460px;
+  margin: 0 auto 1.25rem auto;
+  color: #634b31 !important;
+}
+
+/* Next Ticket Preview Box */
+.next-ticket-preview-box {
+  background: linear-gradient(180deg, rgba(254, 250, 240, 0.95), rgba(249, 240, 218, 0.8));
+  border: 1.5px solid rgba(212, 175, 55, 0.35);
+  border-radius: 22px;
+  padding: 1rem 2rem;
+  width: 100%;
+  max-width: 440px;
+  box-shadow: inset 0 2px 6px rgba(212, 175, 55, 0.1), 0 6px 18px rgba(58, 44, 28, 0.04);
+  transition: border-color 0.3s ease, transform 0.3s ease;
+}
+
+.kiosk-card.hero-kiosk-card:hover .next-ticket-preview-box {
+  border-color: rgba(212, 175, 55, 0.6);
+  transform: translateY(-2px);
+}
+
+.preview-header {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.85rem;
+  font-weight: 600;
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+  color: #836720;
+  margin-bottom: 0.25rem;
+}
+
+.text-gold {
+  color: #b8921a;
+}
+
+.preview-number-display {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.preview-number {
+  font-family: "Playfair Display", serif;
+  font-size: 3.8rem;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: 2px;
+  background: linear-gradient(135deg, #3a2c1c 20%, #836720 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+/* Action Button */
+.hero-button-wrapper {
+  display: flex;
+  justify-content: center;
+}
+
+.btn-action.hero-btn-action {
+  background: linear-gradient(135deg, #3a2c1c, #4a3824);
   color: #ffffff;
-  padding: 12px 24px;
-  border-radius: 12px;
+  padding: 16px 36px;
+  border-radius: 18px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   font-weight: 600;
-  font-size: 0.95rem;
-  transition: all 0.3s ease;
-  align-self: center;
-  margin-top: auto;
+  font-size: 1.2rem;
+  letter-spacing: 0.5px;
+  transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
   width: 100%;
+  max-width: 440px;
   border: none;
   cursor: pointer;
+  box-shadow: 0 10px 24px rgba(58, 44, 28, 0.18);
 }
-.kiosk-card:hover .btn-action {
+
+.kiosk-card.hero-kiosk-card:hover:not(.is-loading) .hero-btn-action {
   background: linear-gradient(135deg, #f9d776, #9d7e2d);
   color: white;
-  box-shadow: 0 6px 12px rgba(157, 126, 45, 0.25);
+  box-shadow: 0 12px 28px rgba(157, 126, 45, 0.35);
+  transform: translateY(-2px);
 }
-.btn-action:active:not(:disabled) {
-  transform: scale(0.96);
+
+.hero-btn-action:active:not(:disabled) {
+  transform: scale(0.97);
 }
-.btn-action:disabled {
-  opacity: 0.6;
+
+.hero-btn-action:disabled {
+  opacity: 0.7;
   cursor: not-allowed;
+}
+
+.touch-hand-icon {
+  font-size: 1.25rem;
+  animation: handPulse 2s infinite ease-in-out;
+}
+
+.arrow-icon {
+  transition: transform 0.3s ease;
+}
+
+.kiosk-card.hero-kiosk-card:hover:not(.is-loading) .arrow-icon {
+  transform: translateX(4px);
+}
+
+@keyframes handPulse {
+  0%, 100% { transform: scale(1) translateY(0); }
+  50% { transform: scale(1.18) translateY(-2px); }
+}
+
+.touch-cue {
+  font-size: 0.88rem;
+  color: #8b7355;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  opacity: 0.9;
 }
 
 .gold-border {

@@ -151,7 +151,7 @@
 import { ref, computed, onMounted, onUnmounted, watch } from "vue";
 import { useRoute } from "vue-router";
 import { DEFAULT_FLOOR_ID, normalizeFloorId } from "@/config/floor-config";
-import { subscribeQueue, formatQueue } from "@/services/antrian-service-legacy";
+import { subscribeQueue, formatQueue, getPreviousQueue, LETTERS, MAX_QUEUE_NUMBER } from "@/services/antrian-service-legacy";
 
 const props = defineProps({
   activeFloor: {
@@ -170,14 +170,13 @@ const queueState = ref({ currentLetter: 0, currentNumber: 1, delayedQueue: [], s
 const nextThreeQueues = computed(() => {
   const q = queueState.value;
   if (!q.currentNumber) return [];
-  const LETTERS = ["A", "B", "C", "D"];
   const list = [];
   let curNum = Math.max(1, Number(q.currentNumber) || 1);
   let curLet = q.currentLetter ?? 0;
   
   for (let i = 0; i < 3; i++) {
     curNum++;
-    if (curNum > 99) {
+    if (curNum > MAX_QUEUE_NUMBER) {
       curNum = 1;
       curLet = (curLet + 1) % LETTERS.length;
     }
@@ -240,8 +239,7 @@ function playNotif() {
 }
 
 function getCurrentServingDisplay(letterIndex, number) {
-  const safeNumber = Math.max(1, Number(number) || 1);
-  return formatQueue(letterIndex, safeNumber > 1 ? safeNumber - 1 : 1);
+  return getPreviousQueue(letterIndex, number);
 }
 
 let logoClickCount = 0;

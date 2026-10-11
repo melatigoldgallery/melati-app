@@ -1,209 +1,480 @@
 <template>
   <div class="container-fluid py-3">
-    <!-- Header -->
-    <div class="page-header mb-3">
-      <h1>Sistem Antrian</h1>
-      <nav aria-label="breadcrumb">
-        <ol class="breadcrumb">
-          <li class="breadcrumb-item"><RouterLink to="/dashboard">Home</RouterLink></li>
-          <li class="breadcrumb-item active">Antrian</li>
-        </ol>
-      </nav>
-    </div>
+    <!-- Header with UI Mode Switcher -->
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3">
+      <div class="page-header mb-0">
+        <h1>Sistem Antrian</h1>
+        <nav aria-label="breadcrumb">
+          <ol class="breadcrumb mb-0">
+            <li class="breadcrumb-item"><RouterLink to="/dashboard">Home</RouterLink></li>
+            <li class="breadcrumb-item active">Antrian</li>
+          </ol>
+        </nav>
+      </div>
 
-    <!-- Announcement buttons -->
-    <div class="row mb-2">
-      <div class="col-md-6">
-        <button
-          :class="[
-            'btn',
-            'btn-danger',
-            'announcement-btn',
-            {
-              'audio-active': audioActiveBtn === 'announceWait',
-              'audio-blocked': audioActiveBtn !== '' && audioActiveBtn !== 'announceWait',
-            },
-          ]"
-          @click="announceWait"
-          :disabled="audioActiveBtn === 'announceWait'"
-        >
-          <i class="fas fa-info-circle"></i>
-          Informasi Tunggu
-        </button>
-      </div>
-      <div class="col-md-6">
-        <button
-          :class="[
-            'btn',
-            'btn-warning',
-            'announcement-btn',
-            {
-              'audio-active': audioActiveBtn === 'announceReminder',
-              'audio-blocked': audioActiveBtn !== '' && audioActiveBtn !== 'announceReminder',
-            },
-          ]"
-          @click="announceReminder"
-          :disabled="audioActiveBtn === 'announceReminder'"
-        >
-          <i class="fas fa-bell"></i>
-          Pengingat Antrian
-        </button>
-      </div>
-      <div class="col-md-12">
-        <button
-          :class="[
-            'btn',
-            'btn-success',
-            'announcement-btn',
-            'd-none',
-            {
-              'audio-active': audioActiveBtn === 'announceClosing',
-              'audio-blocked': audioActiveBtn !== '' && audioActiveBtn !== 'announceClosing',
-            },
-          ]"
-          @click="announceClosingNow"
-          :disabled="audioActiveBtn === 'announceClosing'"
-        >
-          <i class="fas fa-bullhorn me-2"></i>
-          Info Penutupan
-        </button>
+      <!-- Segmented Control Mode Switcher -->
+      <div class="ui-mode-switcher-container">
+        <div class="ui-mode-pill border p-1 rounded-pill bg-white shadow-sm d-inline-flex">
+          <button
+            type="button"
+            class="btn btn-sm rounded-pill px-3 py-1 fw-bold"
+            :class="uiMode === 'modern' ? 'btn-primary shadow-sm' : 'btn-light text-muted border-0'"
+            @click="setUiMode('modern')"
+            title="Tampilan Baru (Dengan KPI Customer Menunggu & Tata Letak Seimbang)"
+          >
+            <i class="fas fa-chart-line me-1"></i>
+            New
+          </button>
+          <button
+            type="button"
+            class="btn btn-sm rounded-pill px-3 py-1 fw-bold"
+            :class="uiMode === 'classic' ? 'btn-secondary shadow-sm text-white' : 'btn-light text-muted border-0'"
+            @click="setUiMode('classic')"
+            title="Tampilan Lama (Klasik)"
+          >
+            <i class="fas fa-history me-1"></i>
+            Classic
+          </button>
+        </div>
       </div>
     </div>
 
-    <!-- 4 Column Cards -->
-    <div class="row d-flex justify-content-evenly">
-      <!-- Card 1: Antrian Tertunda -->
-      <div class="col-md-3 mb-4">
-        <div class="card queue-card">
-          <div class="card-header d-flex justify-content-center p-2">
-            <h6 class="card-title mb-0">
-              <i class="fas fa-pause-circle me-2"></i>
-              Nomor Antrian Tertunda
-            </h6>
+    <!-- VIEW 1: MODERN UI (Tampilan Baru) -->
+    <template v-if="uiMode === 'modern'">
+      <!-- Summary KPI & Announcement Bar -->
+      <div class="row align-items-stretch mb-4 g-3">
+        <!-- Summary Card: Customer Belum Dilayani -->
+        <div class="col-lg-4 col-xl-4 col-md-12">
+          <div class="card summary-kpi-card h-100 border-0 shadow-sm">
+            <div class="card-body d-flex align-items-center justify-content-between p-3 p-md-4">
+              <div class="d-flex align-items-center gap-3">
+                <div class="kpi-icon-wrapper">
+                  <i class="fas fa-user-friends"></i>
+                </div>
+                <div>
+                  <div class="kpi-label text-uppercase text-muted fw-bold">Customer Belum Dilayani</div>
+                  <div class="kpi-value d-flex align-items-baseline gap-2">
+                    <span class="count-number">{{ unservedCount }}</span>
+                    <span class="count-unit text-muted">Customer</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Badges for Kiosk Ticket vs Loket -->
+              <div class="kpi-badges d-flex flex-column gap-2 text-end">
+                <div class="badge-item">
+                  <span class="badge-title text-muted me-2 small">Antrian Terakhir Kiosk:</span>
+                  <span class="badge bg-light text-dark border px-2 py-1 fw-bold font-monospace">{{ lastTicketStr }}</span>
+                </div>
+                <div class="badge-item">
+                  <span class="badge-title text-muted me-2 small">Akan Dipanggil:</span>
+                  <span class="badge bg-gold-light text-gold-dark border border-warning px-2 py-1 fw-bold font-monospace">{{ modernCurrentQueueStr }}</span>
+                </div>
+              </div>
+            </div>
           </div>
-          <div class="card-body">
-            <div class="queue-display">{{ delayedDisplay }}</div>
-            <div class="action-buttons">
-              <button
-                class="btn btn-danger"
-                @click="openMoveToMissed"
-                :disabled="busy || state.delayedQueue.length === 0"
-              >
-                <i class="fas fa-exclamation-circle me-1"></i>
-                Nomor Antrian Terlewat
-              </button>
+        </div>
+
+        <!-- Announcement Card: Pengumuman Toko -->
+        <div class="col-lg-8 col-xl-8 col-md-12">
+          <div class="card announcement-card h-100 border-0 shadow-sm">
+            <div class="card-body p-3 p-md-3 d-flex flex-column justify-content-between">
+              <!-- Announcement Card Header -->
+              <div class="d-flex align-items-center justify-content-between mb-2">
+                <div class="d-flex align-items-center gap-2">
+                  <div class="announcement-icon-badge">
+                    <i class="fas fa-bullhorn"></i>
+                  </div>
+                  <div>
+                    <div class="announcement-card-title text-uppercase fw-bold text-muted">Pengumuman Toko</div>
+                    <div class="announcement-card-sub text-muted">Siaran Suara Ruang Tunggu</div>
+                  </div>
+                </div>
+                <span class="badge bg-light text-muted border small px-2 py-1">
+                  <i class="fas fa-volume-up me-1 text-gold"></i>Audio
+                </span>
+              </div>
+
+              <!-- Announcement Action Buttons (2 Columns, Proportional Height) -->
+              <div class="row g-2 mt-auto">
+                <div class="col-6">
+                  <button
+                    :class="[
+                      'btn',
+                      'btn-danger',
+                      'announcement-action-btn',
+                      'w-100',
+                      {
+                        'audio-active': audioActiveBtn === 'announceWait',
+                        'audio-blocked': audioActiveBtn !== '' && audioActiveBtn !== 'announceWait',
+                      },
+                    ]"
+                    @click="announceWait"
+                    :disabled="audioActiveBtn === 'announceWait'"
+                    title="Siarkan informasi mohon menunggu kepada pelanggan"
+                  >
+                    <i class="fas fa-info-circle me-1"></i>
+                    Informasi Tunggu
+                  </button>
+                </div>
+                <div class="col-6">
+                  <button
+                    :class="[
+                      'btn',
+                      'btn-warning',
+                      'text-dark',
+                      'announcement-action-btn',
+                      'w-100',
+                      {
+                        'audio-active': audioActiveBtn === 'announceReminder',
+                        'audio-blocked': audioActiveBtn !== '' && audioActiveBtn !== 'announceReminder',
+                      },
+                    ]"
+                    @click="announceReminder"
+                    :disabled="audioActiveBtn === 'announceReminder'"
+                    title="Siarkan pengingat antrian agar pelanggan memperhatikan display"
+                  >
+                    <i class="fas fa-bell me-1"></i>
+                    Pengingat Antrian
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         </div>
       </div>
 
-      <!-- Card 2: Handle Antrian Terlewat -->
-      <div class="col-md-3 mb-4">
-        <div class="card queue-card">
-          <div class="card-header d-flex justify-content-center p-2">
-            <h6 class="card-title mb-0">
-              <i class="fas fa-exclamation-circle me-2"></i>
-              Handle Antrian Terlewat
-            </h6>
-          </div>
-          <div class="card-body">
-            <div class="queue-display">{{ missedDisplay }}</div>
-            <div class="action-buttons">
-              <button
-                :class="[
-                  'btn',
-                  'btn-primary',
-                  {
-                    'audio-active': audioActiveBtn === 'callMissedFirst',
-                    'audio-blocked': audioActiveBtn !== '' && audioActiveBtn !== 'callMissedFirst',
-                  },
-                ]"
-                @click="callMissedFirst"
-                :disabled="audioActiveBtn === 'callMissedFirst' || state.missedQueue.length === 0"
-              >
-                <i class="fas fa-bullhorn"></i>
-                Panggil Nomor Antrian
-              </button>
-              <button
-                class="btn btn-success"
-                @click="openMissedHandle"
-                :disabled="busy || state.missedQueue.length === 0"
-              >
-                <i class="fas fa-check-circle"></i>
-                Sudah Dilayani
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Card 3: Nomor Saat Ini -->
-      <div class="col-md-3 mb-4">
-        <div class="card queue-card">
-          <div class="card-header d-flex justify-content-center p-2">
-            <h6 class="card-title mb-0">
-              <i class="fas fa-user-clock me-2"></i>
-              Nomor Antrian Saat Ini
-            </h6>
-          </div>
-          <div class="card-body">
-            <div class="queue-display">{{ currentQueueStr }}</div>
-            <div class="action-buttons">
-              <button
-                :class="[
-                  'btn',
-                  'btn-primary',
-                  {
-                    'audio-active': audioActiveBtn === 'callCurrent',
-                    'audio-blocked': audioActiveBtn !== '' && audioActiveBtn !== 'callCurrent',
-                  },
-                ]"
-                @click="callCurrent"
-                :disabled="audioActiveBtn === 'callCurrent'"
-              >
-                <i class="fas fa-bullhorn"></i>
-                Panggil Nomor Antrian
-              </button>
-              <button class="btn btn-success" @click="openServeConfirm" :disabled="busy">
-                <i class="fas fa-check-circle"></i>
-                Sudah Dilayani
-              </button>
-              <button class="btn btn-warning" @click="openSkip" :disabled="busy">
-                <i class="fas fa-forward"></i>
-                Skip Nomor Antrian
-              </button>
-              <button class="btn btn-secondary" @click="openDelay" :disabled="busy">
-                <i class="fas fa-pause-circle"></i>
+      <!-- 4 Column Cards (Modern View) -->
+      <div class="row g-3 mb-4">
+        <!-- Card 1: Antrian Tertunda -->
+        <div class="col-12 col-sm-6 col-xl-3">
+          <div class="card queue-card">
+            <div class="card-header d-flex justify-content-center p-2">
+              <h6 class="card-title mb-0">
+                <i class="fas fa-pause-circle me-2"></i>
                 Nomor Antrian Tertunda
-              </button>
-              <button class="btn btn-primary" @click="openCustom" :disabled="busy">
-                <i class="fas fa-step-forward"></i>
-                Custom Nomor Antrian
-              </button>
-              <button class="btn btn-danger" @click="openReset" :disabled="busy">
-                <i class="fas fa-redo-alt"></i>
-                Reset Nomor Antrian
-              </button>
+              </h6>
+            </div>
+            <div class="card-body d-flex flex-column justify-content-start">
+              <div class="queue-display">{{ delayedDisplay }}</div>
+              <div class="action-buttons mt-0">
+                <button
+                  class="btn btn-danger w-100"
+                  @click="openMoveToMissed"
+                  :disabled="busy || state.delayedQueue.length === 0"
+                >
+                  <i class="fas fa-exclamation-circle me-1"></i>
+                  Nomor Antrian Terlewat
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Card 2: Handle Antrian Terlewat -->
+        <div class="col-12 col-sm-6 col-xl-3">
+          <div class="card queue-card">
+            <div class="card-header d-flex justify-content-center p-2">
+              <h6 class="card-title mb-0">
+                <i class="fas fa-exclamation-circle me-2"></i>
+                Handle Antrian Terlewat
+              </h6>
+            </div>
+            <div class="card-body d-flex flex-column justify-content-start">
+              <div class="queue-display">{{ missedDisplay }}</div>
+              <div class="action-grid-2col mt-0">
+                <button
+                  :class="[
+                    'btn',
+                    'btn-primary',
+                    {
+                      'audio-active': audioActiveBtn === 'callMissedFirst',
+                      'audio-blocked': audioActiveBtn !== '' && audioActiveBtn !== 'callMissedFirst',
+                    },
+                  ]"
+                  @click="callMissedFirst"
+                  :disabled="audioActiveBtn === 'callMissedFirst' || state.missedQueue.length === 0"
+                >
+                  <i class="fas fa-bullhorn"></i>
+                  Panggil
+                </button>
+                <button
+                  class="btn btn-success"
+                  @click="openMissedHandle"
+                  :disabled="busy || state.missedQueue.length === 0"
+                >
+                  <i class="fas fa-check-circle"></i>
+                  Sudah Dilayani
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Card 3: Nomor Saat Ini (Modern Grid 2-col) -->
+        <div class="col-12 col-sm-6 col-xl-3">
+          <div class="card queue-card">
+            <div class="card-header d-flex justify-content-center p-2">
+              <h6 class="card-title mb-0">
+                <i class="fas fa-user-clock me-2"></i>
+                Panggil Nomor Antrian
+              </h6>
+            </div>
+            <div class="card-body d-flex flex-column justify-content-start">
+              <div class="queue-display">{{ modernCurrentQueueStr }}</div>
+              <div class="action-grid-2col mt-0">
+                <button
+                  :class="[
+                    'btn',
+                    'btn-primary',
+                    {
+                      'audio-active': audioActiveBtn === 'callCurrent',
+                      'audio-blocked': audioActiveBtn !== '' && audioActiveBtn !== 'callCurrent',
+                    },
+                  ]"
+                  @click="callCurrent"
+                  :disabled="audioActiveBtn === 'callCurrent' || isQueueEmpty"
+                >
+                  <i class="fas fa-bullhorn"></i>
+                  Panggil
+                </button>
+                <button class="btn btn-success" @click="openServeConfirm" :disabled="busy || isQueueEmpty">
+                  <i class="fas fa-check-circle"></i>
+                  Sudah dilayani
+                </button>
+                <button class="btn btn-secondary" @click="openDelay" :disabled="busy || isQueueEmpty">
+                  <i class="fas fa-pause-circle"></i>
+                  Tunda
+                </button>
+                <button class="btn btn-warning text-dark" @click="openSkip" :disabled="busy">
+                  <i class="fas fa-forward"></i>
+                  Skip
+                </button>
+                <button class="btn btn-outline-primary" @click="openCustom" :disabled="busy">
+                  <i class="fas fa-step-forward"></i>
+                  Custom
+                </button>
+                <button class="btn btn-outline-danger" @click="openReset" :disabled="busy">
+                  <i class="fas fa-redo-alt"></i>
+                  Reset
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Card 4: Skip List -->
+        <div class="col-12 col-sm-6 col-xl-3">
+          <div class="card queue-card">
+            <div class="card-header d-flex justify-content-center p-2">
+              <h6 class="card-title mb-0">
+                <i class="fas fa-forward me-2"></i>
+                Skip Nomor Antrian
+              </h6>
+            </div>
+            <div class="card-body">
+              <div class="queue-display">{{ skipDisplay }}</div>
             </div>
           </div>
         </div>
       </div>
+    </template>
 
-      <!-- Card 4: Skip List -->
-      <div class="col-md-3 mb-4">
-        <div class="card queue-card">
-          <div class="card-header d-flex justify-content-center p-2">
-            <h6 class="card-title mb-0">
-              <i class="fas fa-forward me-2"></i>
-              Skip Nomor Antrian
-            </h6>
+    <!-- VIEW 2: CLASSIC UI (Tampilan Lama) -->
+    <template v-else>
+      <!-- Announcement buttons (Classic) -->
+      <div class="row mb-2">
+        <div class="col-md-6">
+          <button
+            :class="[
+              'btn',
+              'btn-danger',
+              'announcement-btn',
+              {
+                'audio-active': audioActiveBtn === 'announceWait',
+                'audio-blocked': audioActiveBtn !== '' && audioActiveBtn !== 'announceWait',
+              },
+            ]"
+            @click="announceWait"
+            :disabled="audioActiveBtn === 'announceWait'"
+          >
+            <i class="fas fa-info-circle me-1"></i>
+            Informasi Tunggu
+          </button>
+        </div>
+        <div class="col-md-6">
+          <button
+            :class="[
+              'btn',
+              'btn-warning',
+              'announcement-btn',
+              {
+                'audio-active': audioActiveBtn === 'announceReminder',
+                'audio-blocked': audioActiveBtn !== '' && audioActiveBtn !== 'announceReminder',
+              },
+            ]"
+            @click="announceReminder"
+            :disabled="audioActiveBtn === 'announceReminder'"
+          >
+            <i class="fas fa-bell me-1"></i>
+            Pengingat Antrian
+          </button>
+        </div>
+        <div class="col-md-12 d-none">
+          <button
+            :class="[
+              'btn',
+              'btn-success',
+              'announcement-btn',
+              {
+                'audio-active': audioActiveBtn === 'announceClosing',
+                'audio-blocked': audioActiveBtn !== '' && audioActiveBtn !== 'announceClosing',
+              },
+            ]"
+            @click="announceClosingNow"
+            :disabled="audioActiveBtn === 'announceClosing'"
+          >
+            <i class="fas fa-bullhorn me-2"></i>
+            Info Penutupan
+          </button>
+        </div>
+      </div>
+
+      <!-- 4 Column Cards (Classic Stacked) -->
+      <div class="row d-flex justify-content-evenly mb-4">
+        <!-- Card 1: Antrian Tertunda -->
+        <div class="col-md-3 mb-4">
+          <div class="card queue-card">
+            <div class="card-header d-flex justify-content-center p-2">
+              <h6 class="card-title mb-0">
+                <i class="fas fa-pause-circle me-2"></i>
+                Nomor Antrian Tertunda
+              </h6>
+            </div>
+            <div class="card-body">
+              <div class="queue-display">{{ delayedDisplay }}</div>
+              <div class="action-buttons">
+                <button
+                  class="btn btn-danger"
+                  @click="openMoveToMissed"
+                  :disabled="busy || state.delayedQueue.length === 0"
+                >
+                  <i class="fas fa-exclamation-circle me-1"></i>
+                  Nomor Antrian Terlewat
+                </button>
+              </div>
+            </div>
           </div>
-          <div class="card-body">
-            <div class="queue-display">{{ skipDisplay }}</div>
+        </div>
+
+        <!-- Card 2: Handle Antrian Terlewat -->
+        <div class="col-md-3 mb-4">
+          <div class="card queue-card">
+            <div class="card-header d-flex justify-content-center p-2">
+              <h6 class="card-title mb-0">
+                <i class="fas fa-exclamation-circle me-2"></i>
+                Handle Antrian Terlewat
+              </h6>
+            </div>
+            <div class="card-body">
+              <div class="queue-display">{{ missedDisplay }}</div>
+              <div class="action-buttons">
+                <button
+                  :class="[
+                    'btn',
+                    'btn-primary',
+                    {
+                      'audio-active': audioActiveBtn === 'callMissedFirst',
+                      'audio-blocked': audioActiveBtn !== '' && audioActiveBtn !== 'callMissedFirst',
+                    },
+                  ]"
+                  @click="callMissedFirst"
+                  :disabled="audioActiveBtn === 'callMissedFirst' || state.missedQueue.length === 0"
+                >
+                  <i class="fas fa-bullhorn"></i>
+                  Panggil Nomor Antrian
+                </button>
+                <button
+                  class="btn btn-success"
+                  @click="openMissedHandle"
+                  :disabled="busy || state.missedQueue.length === 0"
+                >
+                  <i class="fas fa-check-circle"></i>
+                  Sudah Dilayani
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Card 3: Nomor Saat Ini (Classic Stacked 6 Buttons) -->
+        <div class="col-md-3 mb-4">
+          <div class="card queue-card">
+            <div class="card-header d-flex justify-content-center p-2">
+              <h6 class="card-title mb-0">
+                <i class="fas fa-user-clock me-2"></i>
+                Nomor Antrian Saat Ini
+              </h6>
+            </div>
+            <div class="card-body">
+              <div class="queue-display">{{ currentQueueStr }}</div>
+              <div class="action-buttons">
+                <button
+                  :class="[
+                    'btn',
+                    'btn-primary',
+                    {
+                      'audio-active': audioActiveBtn === 'callCurrent',
+                      'audio-blocked': audioActiveBtn !== '' && audioActiveBtn !== 'callCurrent',
+                    },
+                  ]"
+                  @click="callCurrent"
+                  :disabled="audioActiveBtn === 'callCurrent'"
+                >
+                  <i class="fas fa-bullhorn"></i>
+                  Panggil Nomor Antrian
+                </button>
+                <button class="btn btn-success" @click="openServeConfirm" :disabled="busy">
+                  <i class="fas fa-check-circle"></i>
+                  Sudah Dilayani
+                </button>
+                <button class="btn btn-warning" @click="openSkip" :disabled="busy">
+                  <i class="fas fa-forward"></i>
+                  Skip Nomor Antrian
+                </button>
+                <button class="btn btn-secondary" @click="openDelay" :disabled="busy">
+                  <i class="fas fa-pause-circle"></i>
+                  Nomor Antrian Tertunda
+                </button>
+                <button class="btn btn-primary" @click="openCustom" :disabled="busy">
+                  <i class="fas fa-step-forward"></i>
+                  Custom Nomor Antrian
+                </button>
+                <button class="btn btn-danger" @click="openReset" :disabled="busy">
+                  <i class="fas fa-redo-alt"></i>
+                  Reset Nomor Antrian
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Card 4: Skip List -->
+        <div class="col-md-3 mb-4">
+          <div class="card queue-card">
+            <div class="card-header d-flex justify-content-center p-2">
+              <h6 class="card-title mb-0">
+                <i class="fas fa-forward me-2"></i>
+                Skip Nomor Antrian
+              </h6>
+            </div>
+            <div class="card-body">
+              <div class="queue-display">{{ skipDisplay }}</div>
+            </div>
           </div>
         </div>
       </div>
-    </div>
+    </template>
 
     <!-- Modal: Konfirmasi Pelayanan (Card 3 Sudah Dilayani) -->
     <div class="modal fade" id="confirmModal" tabindex="-1">
@@ -479,7 +750,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from "vue";
+import { ref, computed, onMounted, onUnmounted, watch } from "vue";
 import { Modal } from "bootstrap";
 import Swal from "sweetalert2";
 import { useAuthStore } from "@/stores/auth";
@@ -488,6 +759,8 @@ import {
   subscribeConnection,
   formatQueue,
   padNumber,
+  LETTERS,
+  MAX_QUEUE_NUMBER,
   LETTERS_MAP,
   nextQueue,
   setCustomQueue,
@@ -514,7 +787,14 @@ import {
 } from "@/services/antrian-closing-service";
 import { fetchQueueGeneralSettings } from "@/services/antrian-service";
 
-const state = ref({ currentLetter: 0, currentNumber: 1, delayedQueue: [], skipList: [], missedQueue: [] });
+const state = ref({
+  currentLetter: 0,
+  currentNumber: 1,
+  delayedQueue: [],
+  skipList: [],
+  missedQueue: [],
+  counters: { A: 0, B: 0, C: 0, D: 0 }
+});
 const auth = useAuthStore();
 const activeFloor = computed(() => auth.activeFloor || "L1");
 const connected = ref(false);
@@ -522,6 +802,18 @@ const busy = ref(false);
 const audioActiveBtn = ref("");
 const lastAutoRunSlot = ref(null);
 const closingSettings = ref({ ...DEFAULT_CLOSING_ANNOUNCEMENT_SETTINGS });
+
+const UI_MODE_STORAGE_KEY = "admin_legacy_ui_mode";
+const uiMode = ref(localStorage.getItem(UI_MODE_STORAGE_KEY) || "classic");
+
+function setUiMode(mode) {
+  uiMode.value = mode;
+  try {
+    localStorage.setItem(UI_MODE_STORAGE_KEY, mode);
+  } catch (_) {
+    // Ignore storage errors
+  }
+}
 
 const AUTO_RUN_STORAGE_KEY = computed(() => `closing_auto_run_slot_${activeFloor.value}`);
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
@@ -540,6 +832,54 @@ const missedHandleSelected = ref("");
 const reminderClickTimestamps = ref([]);
 
 const currentQueueStr = computed(() => formatQueue(state.value.currentLetter, state.value.currentNumber));
+
+// Tiket terakhir yang diambil di Kiosk
+const lastTicketNumber = computed(() => {
+  const currentLetterChar = LETTERS[state.value.currentLetter] || "A";
+  return state.value.counters?.[currentLetterChar] || 0;
+});
+
+const lastTicketStr = computed(() => {
+  const currentLetterChar = LETTERS[state.value.currentLetter] || "A";
+  if (lastTicketNumber.value === 0) return "-";
+  return currentLetterChar + padNumber(lastTicketNumber.value);
+});
+
+// Cek apakah tidak ada antrian menunggu berdasarkan tiket yang diambil di Kiosk
+const isQueueEmpty = computed(() => {
+  const last = lastTicketNumber.value;
+  if (last === 0) return true;
+
+  const cur = state.value.currentNumber || 1;
+  const nextAfterLast = (last % MAX_QUEUE_NUMBER) + 1;
+  if (cur === nextAfterLast) return true;
+
+  // Jika loket sudah memproses melampaui nomor tiket terakhir yang dicetak di kiosk (tanpa rollover)
+  if (cur > last && (cur - last) < 25) {
+    return true;
+  }
+
+  return false;
+});
+
+// Jumlah customer yang belum dilayani
+const unservedCount = computed(() => {
+  if (isQueueEmpty.value) return 0;
+
+  const last = lastTicketNumber.value;
+  const cur = state.value.currentNumber || 1;
+
+  let diff = last - cur;
+  if (diff < 0) diff += MAX_QUEUE_NUMBER;
+
+  return diff + 1;
+});
+
+// Display nomor saat ini di Tampilan Baru: menampilkan '-' jika antrian kosong
+const modernCurrentQueueStr = computed(() => {
+  if (isQueueEmpty.value) return "-";
+  return currentQueueStr.value;
+});
 
 // Display helpers matching original: show joined list or "-"
 const delayedDisplay = computed(() => {
@@ -741,6 +1081,9 @@ function warnMissedFirst() {
 
 // ── Card 3: Nomor Saat Ini ──────────────────────────────────────────────────
 async function callCurrent() {
+  if (uiMode.value === "modern" && isQueueEmpty.value) {
+    return;
+  }
   if (state.value.missedQueue.length > 0) {
     warnMissedFirst();
     return;
@@ -753,6 +1096,16 @@ async function callCurrent() {
 }
 
 function openServeConfirm() {
+  if (uiMode.value === "modern" && isQueueEmpty.value) {
+    Swal.fire({
+      icon: "info",
+      title: "Antrian Kosong",
+      text: "Nomor antrian belum diambil di Kiosk. Silakan tunggu customer mengambil nomor antrian terlebih dahulu.",
+      confirmButtonText: "Mengerti",
+      confirmButtonColor: "#3a2c1c",
+    });
+    return;
+  }
   if (state.value.missedQueue.length > 0) {
     warnMissedFirst();
     return;
@@ -761,6 +1114,9 @@ function openServeConfirm() {
 }
 
 async function confirmServed() {
+  if (uiMode.value === "modern" && isQueueEmpty.value) {
+    return;
+  }
   busy.value = true;
   modal("confirmModal").hide();
   try {
@@ -793,6 +1149,9 @@ async function confirmSkip() {
 }
 
 function openDelay() {
+  if (uiMode.value === "modern" && isQueueEmpty.value) {
+    return;
+  }
   if (state.value.missedQueue.length > 0) {
     warnMissedFirst();
     return;
@@ -1022,6 +1381,13 @@ onMounted(() => {
   setupPrimeUnlockListeners();
 });
 
+watch(activeFloor, (newFloor) => {
+  unsubQueue?.();
+  unsubQueue = subscribeQueue(newFloor, (s) => {
+    state.value = s;
+  });
+});
+
 onUnmounted(() => {
   unsubQueue?.();
   unsubConn?.();
@@ -1032,6 +1398,137 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+/* Summary KPI Card */
+.summary-kpi-card {
+  background: linear-gradient(135deg, #ffffff 0%, #fefcf9 100%);
+  border: 1px solid rgba(212, 175, 55, 0.28);
+  border-radius: 12px;
+  box-shadow: 0 4px 15px rgba(58, 44, 28, 0.05);
+  transition: transform 0.3s ease, box-shadow 0.3s ease;
+}
+
+.summary-kpi-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 20px rgba(212, 175, 55, 0.12);
+}
+
+.kpi-icon-wrapper {
+  width: 54px;
+  height: 54px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #f9d776, #9d7e2d);
+  color: white;
+  font-size: 1.5rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 12px rgba(157, 126, 45, 0.25);
+  flex-shrink: 0;
+}
+
+.kpi-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.8px;
+  color: #836720;
+  margin-bottom: 2px;
+}
+
+.count-number {
+  font-family: "Playfair Display", serif;
+  font-size: 2.3rem;
+  font-weight: 700;
+  color: #3a2c1c;
+  line-height: 1;
+}
+
+.count-unit {
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: #8c7659;
+}
+
+.bg-gold-light {
+  background-color: #fff9e6 !important;
+}
+
+.text-gold-dark {
+  color: #8c6b12 !important;
+}
+
+/* Announcement Card (Modern View) */
+.announcement-card {
+  background: linear-gradient(135deg, #ffffff 0%, #fefcf9 100%);
+  border: 1px solid rgba(212, 175, 55, 0.28);
+  border-radius: 12px;
+  box-shadow: 0 4px 15px rgba(58, 44, 28, 0.05);
+  transition: transform 0.3s ease, box-shadow 0.3s ease;
+}
+
+.announcement-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 20px rgba(212, 175, 55, 0.12);
+}
+
+.announcement-icon-badge {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: rgba(212, 175, 55, 0.15);
+  color: #8c6b12;
+  font-size: 0.95rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.announcement-card-title {
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.8px;
+  color: #836720;
+  line-height: 1.2;
+}
+
+.announcement-card-sub {
+  font-size: 0.72rem;
+  color: #8c7659;
+  line-height: 1.2;
+}
+
+.announcement-action-btn {
+  padding: 0.52rem 0.5rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  white-space: nowrap;
+  transition: all 0.2s ease;
+}
+
+/* 2-Column Action Grid for Card 3 */
+.action-grid-2col {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  width: 100%;
+}
+
+.action-grid-2col .btn {
+  padding: 0.5rem 0.4rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  white-space: nowrap;
+}
+
 /* Queue Cards */
 .queue-card {
   border-radius: 8px;
@@ -1146,5 +1643,22 @@ onUnmounted(() => {
   to {
     background-position: 0 0;
   }
+}
+
+/* UI Mode Switcher */
+.ui-mode-pill {
+  border-color: rgba(212, 175, 55, 0.35) !important;
+  background-color: #ffffff;
+}
+
+.ui-mode-pill .btn {
+  font-size: 0.82rem;
+  letter-spacing: 0.2px;
+  transition: all 0.2s ease;
+}
+
+.ui-mode-pill .btn-primary {
+  background: linear-gradient(135deg, #3a2c1c, #5c4731);
+  border-color: #3a2c1c;
 }
 </style>
