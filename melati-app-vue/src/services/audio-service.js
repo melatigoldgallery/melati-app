@@ -382,7 +382,7 @@ export function formatDestinationSpeech(destination) {
     "posting": "belum posting",
     "belum-posting": "belum posting",
     "belum_posting": "belum posting",
-    "admin": "sudah posting",
+    "admin": "admin",
     "sudah-posting": "sudah posting",
     "sudah_posting": "sudah posting",
     "mutasi": "mutasi",

@@ -333,14 +333,15 @@ async function confirmDelete(item) {
     return;
   }
 
-  const isConfirmed = await confirm(`Apakah Anda yakin ingin menghapus catatan update "${item.title}"?`, {
+  const res = await confirm({
     title: "Konfirmasi Hapus Update",
+    text: `Apakah Anda yakin ingin menghapus catatan update "${item.title}"?`,
     confirmText: "Hapus",
     cancelText: "Batal",
-    type: "danger",
+    icon: "warning",
   });
 
-  if (!isConfirmed) return;
+  if (!res?.isConfirmed) return;
 
   try {
     const updatedList = updates.value.filter((u) => u.id !== item.id);

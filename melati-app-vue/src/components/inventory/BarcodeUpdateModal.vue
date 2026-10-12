@@ -50,7 +50,7 @@
             <!-- Input PIN / Kode Akses untuk Tim Input -->
             <div v-if="isInputBaruMode" class="mb-3 p-2 bg-light-subtle rounded-3 border">
               <label class="form-label small fw-bold text-dark d-flex align-items-center justify-content-between mb-2">
-                <span><i class="bi bi-key-fill text-dark me-1"></i> Kode Akses</span>
+                <span> Kode Akses</span>
               </label>
               <div class="input-group input-group-sm mb-2">
                 <input
@@ -74,10 +74,10 @@
             <div v-if="!isInputBaruMode && unregisteredBarcodes.length > 0" class="alert alert-danger py-2 px-3 small border-0 rounded-3 mb-3 shadow-xs">
               <div class="fw-bold d-flex align-items-center gap-1 mb-1 text-danger">
                 <i class="bi bi-exclamation-triangle-fill fs-6"></i>
-                <span>Barcode Tidak Dikenal di Sistem!</span>
+                <span>Barcode Tidak Ditemukan!</span>
               </div>
               <div>Barcode berikut belum terdaftar di database: <strong>{{ unregisteredBarcodes.join(", ") }}</strong></div>
-              <div class="mt-1 small text-dark">
+              <div class="mt-1 text-dark">
                 <i class="bi bi-info-circle me-1"></i>
                 Pastikan barcode sudah sesuai atau konfirmasi ke devisi input.
               </div>

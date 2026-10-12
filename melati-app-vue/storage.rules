@@ -69,8 +69,11 @@ service firebase.storage {
     match /layanan/{category}/{fileName} {
       allow read: if isAuthenticated();
       allow write: if isAuthenticated()
-                   && request.resource.size < 3 * 1024 * 1024 // Max 3MB
-                   && request.resource.contentType.matches('image/.*');
+                   && request.resource.size < 10 * 1024 * 1024 // Max 10MB
+                   && (
+                     request.resource.contentType.matches('image/.*')
+                     || request.resource.contentType == 'application/octet-stream'
+                   );
       allow delete: if isAuthenticated();
     }
 

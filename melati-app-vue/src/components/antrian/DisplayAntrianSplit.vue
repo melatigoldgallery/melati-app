@@ -35,10 +35,10 @@
         </div>
       </div>
 
-      <!-- Live Date, Clock & Timezone Widget -->
+      <!-- Live Date & Clock Widget -->
       <div class="header-right">
         <div class="date-text">{{ currentDate }}</div>
-
+        <div class="time-text">{{ currentTime }}</div>
       </div>
     </header>
     <!-- END: HeaderSection -->
@@ -181,6 +181,7 @@ function goBack() {
 }
 
 const currentDate = ref("");
+const currentTime = ref("");
 
 const jualState = ref({ currentLetter: 0, currentNumber: 1, lastLetter: 0, lastNumber: 0, calledLetter: 0, calledNumber: 0, delayedQueue: [], missedQueue: [], skipList: [] });
 const beliState = ref({ currentLetter: 0, currentNumber: 1, lastLetter: 0, lastNumber: 0, calledLetter: 0, calledNumber: 0, delayedQueue: [], missedQueue: [], skipList: [] });
@@ -357,6 +358,10 @@ function updateClock() {
     month: "long",
     day: "numeric",
   });
+  const hours = String(now.getHours()).padStart(2, "0");
+  const minutes = String(now.getMinutes()).padStart(2, "0");
+  const seconds = String(now.getSeconds()).padStart(2, "0");
+  currentTime.value = `${hours}:${minutes}:${seconds}`;
 }
 
 function playNotif() {
@@ -584,6 +589,17 @@ onUnmounted(() => {
   font-weight: 600;
   color: #5c4202;
   letter-spacing: 0.02em;
+}
+
+.time-text {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 1.65rem;
+  font-weight: 800;
+  color: #3d2a01;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  margin-top: 4px;
 }
 
 

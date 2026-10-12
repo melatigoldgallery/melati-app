@@ -601,15 +601,36 @@
 </template>
 
 <script setup>
-import { ref, onMounted, computed, watch } from "vue";
+import { ref, onMounted, onUnmounted, computed, watch } from "vue";
 import { useAuthStore } from "@/stores/auth";
 import { useAlert } from "@/composables/useAlert";
 import { fetchBarcodeDiscrepancies, resolveBarcodeDiscrepancy, fetchBarcodeCategory, fetchDailySyncStatsByDate, fetchStaffOptions } from "@/services/inventory-service";
+import {
+  formatLocationLabel,
+  readSettingsCache,
+  subscribeInventorySettings,
+} from "@/services/inventory-setting-service";
 import Swal from "sweetalert2";
 import { Modal } from "bootstrap";
 
+const props = defineProps({
+  tableRows: {
+    type: Array,
+    default: () => [],
+  },
+});
+
 const auth = useAuthStore();
 const { toast, error: showError } = useAlert();
+
+const internalTableRows = ref([]);
+
+const effectiveTableRows = computed(() => {
+  if (Array.isArray(props.tableRows) && props.tableRows.length > 0) {
+    return props.tableRows;
+  }
+  return internalTableRows.value;
+});
 
 const currentTab = ref("unresolved");
 const loading = ref(false);
@@ -909,20 +930,12 @@ const filteredList = computed(() => {
 });
 
 function getSubDocLabel(key) {
-  const map = {
-    'brankas': 'Stok Brankas',
-    'posting': 'Belum Posting',
-    'barang-display': 'Display',
-    'barang-rusak': 'Rusak',
-    'batu-lepas': 'Batu Lepas',
-    'manual': 'Manual',
-    'admin': 'Admin',
-    'DP': 'DP',
-    'lainnya': 'Lainnya',
-    'mutasi': 'Mutasi',
-    'laku': 'Terjual'
-  };
-  return map[key] || key;
+  if (!key) return "-";
+  const clean = String(key).trim().toLowerCase();
+  if (clean === "sudah-posting" || clean === "sudah_posting" || clean === "sudah posting") {
+    return "Sudah Posting";
+  }
+  return formatLocationLabel(key, effectiveTableRows.value);
 }
 
 function formatDate(value) {
@@ -1141,8 +1154,32 @@ watch(searchQuery, () => {
   }
 });
 
-watch(() => auth.activeFloor, () => {
+let unsubscribeSettings = null;
+
+function setupSettingsListener(floorId) {
+  if (unsubscribeSettings) {
+    unsubscribeSettings();
+    unsubscribeSettings = null;
+  }
+  if (!floorId) return;
+  const cached = readSettingsCache(floorId);
+  if (cached?.tableRows) {
+    internalTableRows.value = cached.tableRows;
+  }
+  unsubscribeSettings = subscribeInventorySettings(
+    (settings) => {
+      if (settings?.tableRows) {
+        internalTableRows.value = settings.tableRows;
+      }
+    },
+    null,
+    floorId
+  );
+}
+
+watch(() => auth.activeFloor, (newFloor) => {
   loadData();
+  setupSettingsListener(newFloor);
   if (currentTab.value === 'syncStats') {
     loadSyncStats();
   } else {
@@ -1158,6 +1195,14 @@ watch(currentTab, (newTab) => {
 
 onMounted(() => {
   loadData();
+  setupSettingsListener(auth.activeFloor);
+});
+
+onUnmounted(() => {
+  if (unsubscribeSettings) {
+    unsubscribeSettings();
+    unsubscribeSettings = null;
+  }
 });
 </script>
 

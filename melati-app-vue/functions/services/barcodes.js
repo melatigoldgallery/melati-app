@@ -2,7 +2,7 @@ import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { logger } from "firebase-functions";
 import { db, admin, SNAPSHOT_FLOORS } from "../config.js";
-import { resolveCallerRole } from "../helpers/auth-helpers.js";
+import { resolveCallerRole, verifyPasswordHash } from "../helpers/auth-helpers.js";
 import { toWitaParts, formatYmd } from "../helpers/date-helpers.js";
 import { parseBarcodeCategoryAndType, executeMutationLogic } from "../helpers/barcode-helpers.js";
 
@@ -496,13 +496,22 @@ export const revertSingleBarcode = onCall(
   { region: "asia-southeast2", memory: "256MiB", cors: true },
   async (request) => {
     const role = await resolveCallerRole(request);
-    if (!["supervisor", "admin"].includes(role)) {
-      throw new HttpsError("permission-denied", "Akses ditolak. Fitur ini hanya dapat dijalankan oleh Supervisor atau Admin.");
-    }
-
-    const { barcodeId, floorId = "L1" } = request.data || {};
+    const { barcodeId, floorId = "L1", accessCode = "" } = request.data || {};
     if (!barcodeId) {
       throw new HttpsError("invalid-argument", "barcodeId wajib diisi.");
+    }
+
+    const isSupervisor = role === "supervisor";
+    if (!isSupervisor) {
+      let isCodeValid = false;
+      if (accessCode) {
+        const snap = await db.collection("floors").doc(floorId).collection("settings").doc("passwords").get();
+        const stored = snap.exists ? (snap.data()?.inputBaruDisplay ?? "admin123") : "admin123";
+        isCodeValid = verifyPasswordHash(accessCode.trim(), stored) || accessCode.trim() === stored;
+      }
+      if (!isCodeValid) {
+        throw new HttpsError("permission-denied", "Akses ditolak. Fitur ini memerlukan otorisasi Supervisor atau kode akses Tim Input yang valid.");
+      }
     }
 
     const cleanBarcodeId = barcodeId.trim().toUpperCase();
@@ -720,13 +729,22 @@ export const revertMutationLog = onCall(
   { region: "asia-southeast2", memory: "512MiB", cors: true },
   async (request) => {
     const role = await resolveCallerRole(request);
-    if (role !== "supervisor") {
-      throw new HttpsError("permission-denied", "Akses ditolak. Fitur ini hanya dapat dijalankan oleh Supervisor.");
-    }
-
-    const { logId, floorId = "L1" } = request.data || {};
+    const { logId, floorId = "L1", accessCode = "" } = request.data || {};
     if (!logId) {
       throw new HttpsError("invalid-argument", "logId wajib diisi.");
+    }
+
+    const isSupervisor = role === "supervisor";
+    if (!isSupervisor) {
+      let isCodeValid = false;
+      if (accessCode) {
+        const snap = await db.collection("floors").doc(floorId).collection("settings").doc("passwords").get();
+        const stored = snap.exists ? (snap.data()?.inputBaruDisplay ?? "admin123") : "admin123";
+        isCodeValid = verifyPasswordHash(accessCode.trim(), stored) || accessCode.trim() === stored;
+      }
+      if (!isCodeValid) {
+        throw new HttpsError("permission-denied", "Akses ditolak. Fitur ini memerlukan otorisasi Supervisor/Admin atau kode akses Tim Input yang valid.");
+      }
     }
 
     const dbFloorRef = db.collection("floors").doc(floorId);

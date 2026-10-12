@@ -9,6 +9,16 @@
     <header class="display-header">
       <!-- Brand identity & emblem -->
       <div class="header-left">
+        <button
+          v-if="isKioskBackAvailable"
+          type="button"
+          class="back-btn-kiosk"
+          @click="goBack"
+          title="Kembali"
+        >
+          <i class="fas fa-arrow-left"></i>
+        </button>
+
         <div
           class="logo-emblem-outer"
           @click="handleLogoClick"
@@ -24,9 +34,10 @@
         </div>
       </div>
 
-      <!-- Live Date Widget -->
+      <!-- Live Date & Clock Widget -->
       <div class="header-right">
         <div class="date-text">{{ currentDate }}</div>
+        <div class="time-text">{{ currentTime }}</div>
       </div>
     </header>
     <!-- END: HeaderSection -->
@@ -149,7 +160,7 @@
 
 <script setup>
 import { ref, computed, onMounted, onUnmounted, watch } from "vue";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { DEFAULT_FLOOR_ID, normalizeFloorId } from "@/config/floor-config";
 import { subscribeQueue, formatQueue, getPreviousQueue, LETTERS, MAX_QUEUE_NUMBER } from "@/services/antrian-service-legacy";
 
@@ -164,6 +175,7 @@ const currentDisplay = ref("-");
 const nextDisplay = ref("-");
 const missedDisplay = ref("-");
 const currentDate = ref("");
+const currentTime = ref("");
 const queueState = ref({ currentLetter: 0, currentNumber: 1, delayedQueue: [], skipList: [], missedQueue: [] });
 
 // Upcoming 3 queues for Akan Dipanggil lane
@@ -195,6 +207,13 @@ const delayedQueues = computed(() => {
 });
 
 const route = useRoute();
+const router = useRouter();
+
+const isKioskBackAvailable = computed(() => !!route.query.from || !!window.history.state?.back);
+
+function goBack() {
+  router.back();
+}
 
 const activeFloor = computed(() => {
   const rawFloor = props.activeFloor || route.query.floor || DEFAULT_FLOOR_ID;
@@ -219,6 +238,10 @@ function updateClock() {
     month: "long",
     day: "numeric",
   });
+  const hours = String(now.getHours()).padStart(2, "0");
+  const minutes = String(now.getMinutes()).padStart(2, "0");
+  const seconds = String(now.getSeconds()).padStart(2, "0");
+  currentTime.value = `${hours}:${minutes}:${seconds}`;
 }
 
 function playNotif() {
@@ -447,6 +470,17 @@ onUnmounted(() => {
   font-weight: 600;
   color: #5c4202;
   letter-spacing: 0.02em;
+}
+
+.time-text {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 1.65rem;
+  font-weight: 800;
+  color: #3d2a01;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  margin-top: 4px;
 }
 
 
@@ -714,5 +748,29 @@ onUnmounted(() => {
     transform: scale(1.1);
     opacity: 0;
   }
+}
+
+/* ── Kiosk Back Button ────────────────────────────────────────────────────── */
+.back-btn-kiosk {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: transparent;
+  background: rgba(255, 255, 255, 0.9);
+  color: #fbfaf9;
+  font-size: 0.95rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.2s ease;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
+}
+
+.back-btn-kiosk:hover {
+  background: #fdf6e7;
+  color: #5a4208;
+  border-color: #d4af37;
+  transform: scale(1.05);
 }
 </style>

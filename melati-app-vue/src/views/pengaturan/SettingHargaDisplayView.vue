@@ -601,12 +601,6 @@
                     </tbody>
                   </table>
                 </div>
-
-                <!-- Non-price changes summary if no item price changed -->
-                <div v-else class="small text-muted fst-italic bg-light p-2 rounded">
-                  <i class="bi bi-info-circle me-1 text-primary"></i>
-                  Pengaturan display disimpan (tema, judul, atau running text disesuaikan).
-                </div>
               </div>
             </div>
           </div>
@@ -833,13 +827,20 @@ function formatDateTime(val) {
   }).format(d);
 }
 
+// Hanya ambil riwayat yang memiliki perubahan harga kadar konkret
+const priceHistoryList = computed(() => {
+  return (historyList.value || []).filter(
+    (item) => Array.isArray(item.changes) && item.changes.length > 0
+  );
+});
+
 const lastAuditTime = computed(() => {
-  if (!historyList.value || historyList.value.length === 0) return null;
-  return historyList.value[0]?.timestamp || null;
+  if (priceHistoryList.value.length === 0) return null;
+  return priceHistoryList.value[0]?.timestamp || null;
 });
 
 const filteredHistory = computed(() => {
-  let list = historyList.value || [];
+  let list = priceHistoryList.value;
 
   // Filter by Date
   if (historyDateFilter.value !== "all") {
@@ -946,7 +947,7 @@ async function loadData() {
 async function loadHistory() {
   loadingHistory.value = true;
   try {
-    const list = await fetchHargaDisplayHistory(50);
+    const list = await fetchHargaDisplayHistory(100);
     historyList.value = list;
   } catch (err) {
     console.error("Gagal memuat riwayat harga:", err);

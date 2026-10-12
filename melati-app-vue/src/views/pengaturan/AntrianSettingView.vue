@@ -48,6 +48,53 @@
                     </small>
                   </div>
 
+                  <!-- Mode Tampilan Halaman Admin Antrean (Legacy V1) -->
+                  <div v-if="generalForm.queueMode === 'legacy'" class="col-12 border-top pt-3 mt-3">
+                    <label class="form-label fw-semibold d-block mb-1">
+                      <i class="fas fa-desktop me-1 text-primary"></i>
+                      Tampilan Halaman Admin Antrean (Legacy V1)
+                    </label>
+                    <small class="text-muted d-block mb-2">
+                      Pilih tata letak yang digunakan operator loket saat membuka halaman antrean Legacy.
+                    </small>
+
+                    <div class="row g-2">
+                      <div class="col-sm-6 col-12">
+                        <div
+                          class="p-3 border rounded-3 text-center cursor-pointer transition-all h-100"
+                          :class="generalForm.legacyUiMode === 'modern' ? 'border-primary bg-primary-subtle text-primary shadow-xs' : 'bg-light text-secondary border-light-subtle'"
+                          style="cursor: pointer;"
+                          @click="generalForm.legacyUiMode = 'modern'"
+                        >
+                          <div class="d-flex align-items-center justify-content-center gap-2 mb-1">
+                            <i class="fas fa-chart-line fs-5"></i>
+                            <span class="fw-bold small">Tampilan Baru (New / Modern)</span>
+                          </div>
+                          <span class="text-muted d-block" style="font-size: 0.75rem;">
+                            Dengan ringkasan customer menunggu & tombol grid seimbang
+                          </span>
+                        </div>
+                      </div>
+
+                      <div class="col-sm-6 col-12">
+                        <div
+                          class="p-3 border rounded-3 text-center cursor-pointer transition-all h-100"
+                          :class="generalForm.legacyUiMode === 'classic' ? 'border-primary bg-primary-subtle text-primary shadow-xs' : 'bg-light text-secondary border-light-subtle'"
+                          style="cursor: pointer;"
+                          @click="generalForm.legacyUiMode = 'classic'"
+                        >
+                          <div class="d-flex align-items-center justify-content-center gap-2 mb-1">
+                            <i class="fas fa-history fs-5"></i>
+                            <span class="fw-bold small">Tampilan Lama (Classic)</span>
+                          </div>
+                          <span class="text-muted d-block" style="font-size: 0.75rem;">
+                            Tata letak tombol vertikal klasik bawaan
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
                   <!-- Hybrid Mode Toggle -->
                   <div class="col-12 border-top pt-3 mt-3">
                     <div class="d-flex justify-content-between align-items-center">
@@ -402,7 +449,7 @@ const previewing = ref(false);
 const form = reactive({ ...DEFAULT_CLOSING_ANNOUNCEMENT_SETTINGS });
 
 const quotaForm = reactive({ morningJualQuota: 2, afternoonJualQuota: 3 });
-const generalForm = reactive({ queueMode: "legacy", hybridMode: false, showFloorSwitcher: false, resetPassword: "melatigo" });
+const generalForm = reactive({ queueMode: "legacy", hybridMode: false, showFloorSwitcher: false, resetPassword: "melatigo", legacyUiMode: "classic" });
 const showPassword = ref(false);
 
 
@@ -501,6 +548,7 @@ async function loadAllSettings() {
     generalForm.hybridMode = generalData.hybridMode || false;
     generalForm.showFloorSwitcher = generalData.showFloorSwitcher || false;
     generalForm.resetPassword = generalData.resetPassword || "melatigo";
+    generalForm.legacyUiMode = generalData.legacyUiMode || "classic";
   } catch (error) {
     console.error("Failed to load floor-scoped settings", error);
   }
@@ -584,7 +632,8 @@ async function saveSettings() {
       queueMode: generalForm.queueMode,
       hybridMode: !!generalForm.hybridMode,
       showFloorSwitcher: !!generalForm.showFloorSwitcher,
-      resetPassword: generalForm.resetPassword || "melatigo"
+      resetPassword: generalForm.resetPassword || "melatigo",
+      legacyUiMode: generalForm.legacyUiMode || "classic"
     });
 
     await Swal.fire({
@@ -625,6 +674,7 @@ async function resetToDefault() {
   generalForm.hybridMode = false;
   generalForm.showFloorSwitcher = false;
   generalForm.resetPassword = "melatigo";
+  generalForm.legacyUiMode = "classic";
 }
 
 async function testPlay() {

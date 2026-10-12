@@ -1,42 +1,14 @@
 <template>
   <div class="container-fluid py-3">
-    <!-- Header with UI Mode Switcher -->
-    <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3">
-      <div class="page-header mb-0">
-        <h1>Sistem Antrian</h1>
-        <nav aria-label="breadcrumb">
-          <ol class="breadcrumb mb-0">
-            <li class="breadcrumb-item"><RouterLink to="/dashboard">Home</RouterLink></li>
-            <li class="breadcrumb-item active">Antrian</li>
-          </ol>
-        </nav>
-      </div>
-
-      <!-- Segmented Control Mode Switcher -->
-      <div class="ui-mode-switcher-container">
-        <div class="ui-mode-pill border p-1 rounded-pill bg-white shadow-sm d-inline-flex">
-          <button
-            type="button"
-            class="btn btn-sm rounded-pill px-3 py-1 fw-bold"
-            :class="uiMode === 'modern' ? 'btn-primary shadow-sm' : 'btn-light text-muted border-0'"
-            @click="setUiMode('modern')"
-            title="Tampilan Baru (Dengan KPI Customer Menunggu & Tata Letak Seimbang)"
-          >
-            <i class="fas fa-chart-line me-1"></i>
-            New
-          </button>
-          <button
-            type="button"
-            class="btn btn-sm rounded-pill px-3 py-1 fw-bold"
-            :class="uiMode === 'classic' ? 'btn-secondary shadow-sm text-white' : 'btn-light text-muted border-0'"
-            @click="setUiMode('classic')"
-            title="Tampilan Lama (Klasik)"
-          >
-            <i class="fas fa-history me-1"></i>
-            Classic
-          </button>
-        </div>
-      </div>
+    <!-- Header -->
+    <div class="page-header mb-3">
+      <h1>Sistem Antrian</h1>
+      <nav aria-label="breadcrumb">
+        <ol class="breadcrumb mb-0">
+          <li class="breadcrumb-item"><RouterLink to="/dashboard">Home</RouterLink></li>
+          <li class="breadcrumb-item active">Antrian</li>
+        </ol>
+      </nav>
     </div>
 
     <!-- VIEW 1: MODERN UI (Tampilan Baru) -->
@@ -157,14 +129,15 @@
             </div>
             <div class="card-body d-flex flex-column justify-content-start">
               <div class="queue-display">{{ delayedDisplay }}</div>
-              <div class="action-buttons mt-0">
+              <div class="action-single-proportional mt-0">
                 <button
-                  class="btn btn-danger w-100"
+                  class="btn btn-danger"
                   @click="openMoveToMissed"
                   :disabled="busy || state.delayedQueue.length === 0"
+                  title="Pindahkan ke Antrian Terlewat"
                 >
                   <i class="fas fa-exclamation-circle me-1"></i>
-                  Nomor Antrian Terlewat
+                  <span>Nomor Antrian Terlewat</span>
                 </button>
               </div>
             </div>
@@ -353,14 +326,15 @@
             </div>
             <div class="card-body">
               <div class="queue-display">{{ delayedDisplay }}</div>
-              <div class="action-buttons">
+              <div class="action-single-proportional">
                 <button
                   class="btn btn-danger"
                   @click="openMoveToMissed"
                   :disabled="busy || state.delayedQueue.length === 0"
+                  title="Pindahkan ke Antrian Terlewat"
                 >
                   <i class="fas fa-exclamation-circle me-1"></i>
-                  Nomor Antrian Terlewat
+                  <span>Nomor Antrian Terlewat</span>
                 </button>
               </div>
             </div>
@@ -785,7 +759,10 @@ import {
   fetchClosingAnnouncementSettings,
   subscribeClosingAnnouncementSettings,
 } from "@/services/antrian-closing-service";
-import { fetchQueueGeneralSettings } from "@/services/antrian-service";
+import {
+  fetchQueueGeneralSettings,
+  subscribeQueueGeneralSettings,
+} from "@/services/antrian-service";
 
 const state = ref({
   currentLetter: 0,
@@ -803,17 +780,7 @@ const audioActiveBtn = ref("");
 const lastAutoRunSlot = ref(null);
 const closingSettings = ref({ ...DEFAULT_CLOSING_ANNOUNCEMENT_SETTINGS });
 
-const UI_MODE_STORAGE_KEY = "admin_legacy_ui_mode";
-const uiMode = ref(localStorage.getItem(UI_MODE_STORAGE_KEY) || "classic");
-
-function setUiMode(mode) {
-  uiMode.value = mode;
-  try {
-    localStorage.setItem(UI_MODE_STORAGE_KEY, mode);
-  } catch (_) {
-    // Ignore storage errors
-  }
-}
+const uiMode = ref("classic");
 
 const AUTO_RUN_STORAGE_KEY = computed(() => `closing_auto_run_slot_${activeFloor.value}`);
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
@@ -901,6 +868,7 @@ const skipDisplay = computed(() => (state.value.skipList.length ? state.value.sk
 let unsubQueue = null;
 let unsubConn = null;
 let unsubClosingSettings = null;
+let unsubGeneralSettings = null;
 let closingPollIntervalId = null;
 let unlockAudioHandler = null;
 let schedulerActive = false;
@@ -1377,6 +1345,9 @@ onMounted(() => {
   unsubConn = subscribeConnection((v) => {
     connected.value = v;
   });
+  unsubGeneralSettings = subscribeQueueGeneralSettings((settings) => {
+    uiMode.value = settings.legacyUiMode || "classic";
+  }, activeFloor.value);
   initClosingSettings();
   setupPrimeUnlockListeners();
 });
@@ -1386,11 +1357,16 @@ watch(activeFloor, (newFloor) => {
   unsubQueue = subscribeQueue(newFloor, (s) => {
     state.value = s;
   });
+  unsubGeneralSettings?.();
+  unsubGeneralSettings = subscribeQueueGeneralSettings((settings) => {
+    uiMode.value = settings.legacyUiMode || "classic";
+  }, newFloor);
 });
 
 onUnmounted(() => {
   unsubQueue?.();
   unsubConn?.();
+  unsubGeneralSettings?.();
   unsubClosingSettings?.();
   stopClosingScheduler();
   removeUnlockListeners();
@@ -1582,10 +1558,35 @@ onUnmounted(() => {
 
 .action-buttons .btn {
   padding: 0.5rem 0.75rem;
+  font-size: 0.85rem;
+  font-weight: 600;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 0.4rem;
+}
+
+/* Single Proportional Action Button (e.g. Card 1 Antrian Terlewat) */
+.action-single-proportional {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+}
+
+.action-single-proportional .btn {
+  padding: 0.5rem 0.85rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  white-space: nowrap;
+  max-width: 210px;
+  width: 100%;
+  border-radius: 8px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+  transition: all 0.2s ease;
 }
 
 /* Announcement buttons */
@@ -1645,20 +1646,4 @@ onUnmounted(() => {
   }
 }
 
-/* UI Mode Switcher */
-.ui-mode-pill {
-  border-color: rgba(212, 175, 55, 0.35) !important;
-  background-color: #ffffff;
-}
-
-.ui-mode-pill .btn {
-  font-size: 0.82rem;
-  letter-spacing: 0.2px;
-  transition: all 0.2s ease;
-}
-
-.ui-mode-pill .btn-primary {
-  background: linear-gradient(135deg, #3a2c1c, #5c4731);
-  border-color: #3a2c1c;
-}
 </style>

@@ -932,14 +932,16 @@ export async function fetchQueueGeneralSettings(floorId = "") {
       queueMode: snap.data().queueMode || "legacy",
       hybridMode: snap.data().hybridMode || false,
       showFloorSwitcher: snap.data().showFloorSwitcher || false,
-      resetPassword: snap.data().resetPassword || "melatigo"
+      resetPassword: snap.data().resetPassword || "melatigo",
+      legacyUiMode: snap.data().legacyUiMode || "classic"
     };
   }
   return {
     queueMode: "legacy",
     hybridMode: false,
     showFloorSwitcher: false,
-    resetPassword: "melatigo"
+    resetPassword: "melatigo",
+    legacyUiMode: "classic"
   };
 }
 
@@ -950,6 +952,7 @@ export async function saveQueueGeneralSettings(floorId, data) {
     hybridMode: !!data.hybridMode,
     showFloorSwitcher: !!data.showFloorSwitcher,
     resetPassword: data.resetPassword || "melatigo",
+    legacyUiMode: data.legacyUiMode || "classic",
     lastUpdated: new Date().toISOString()
   }, { merge: true });
 }
@@ -962,14 +965,16 @@ export function subscribeQueueGeneralSettings(callback, floorId = "") {
         queueMode: snap.data().queueMode || "legacy",
         hybridMode: snap.data().hybridMode || false,
         showFloorSwitcher: snap.data().showFloorSwitcher || false,
-        resetPassword: snap.data().resetPassword || "melatigo"
+        resetPassword: snap.data().resetPassword || "melatigo",
+        legacyUiMode: snap.data().legacyUiMode || "classic"
       });
     } else {
       callback({
         queueMode: "legacy",
         hybridMode: false,
         showFloorSwitcher: false,
-        resetPassword: "melatigo"
+        resetPassword: "melatigo",
+        legacyUiMode: "classic"
       });
     }
   });

@@ -114,7 +114,7 @@
                         <th class="ps-3 text-secondary fw-semibold small" style="width: 70px;">No</th>
                         <th class="text-secondary fw-semibold small">Barcode</th>
                         <th class="text-secondary fw-semibold small">Terakhir Update</th>
-                        <th v-if="isSupervisorOrAdmin" class="pe-3 text-end text-secondary fw-semibold small" style="width: 90px;">Aksi</th>
+                        <th class="pe-3 text-end text-secondary fw-semibold small" style="width: 90px;">Aksi</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -145,7 +145,7 @@
                             {{ formatDate(b.lastUpdated) }}
                           </span>
                         </td>
-                        <td v-if="isSupervisorOrAdmin" class="pe-3 text-end">
+                        <td class="pe-3 text-end">
                           <button
                             type="button"
                             class="btn btn-outline-danger btn-xs px-2 py-0.5 rounded-pill transition-all d-inline-flex align-items-center gap-1 align-middle border-0"
@@ -279,8 +279,10 @@ import { ref, computed, watch } from "vue";
 import { collection, query, where, getDocs, limit } from "firebase/firestore";
 import { db } from "@/config/firebase";
 import { useAlert } from "@/composables/useAlert";
+import { useAuthStore } from "@/stores/auth";
+import Swal from "sweetalert2";
 import { revertSingleBarcode } from "@/services/barcode-service";
-import { getCardDetailMode } from "@/services/inventory-service";
+import { getCardDetailMode, verifyInputBaruPassword } from "@/services/inventory-service";
 
 const props = defineProps({
   mainCat: { type: String, default: "" },
@@ -298,6 +300,13 @@ const props = defineProps({
 
 const emit = defineEmits(["reverted"]);
 const { toast, error: showError, confirm } = useAlert();
+const auth = useAuthStore();
+
+const isSupervisor = computed(() => {
+  const role = String(props.userRole || auth.userRole || "").trim().toLowerCase();
+  const username = String(auth.user?.username || auth.user?.displayName || "").trim().toLowerCase();
+  return role === "supervisor" || username === "supervisor";
+});
 
 const allBarcodes = ref([]);
 const currentPage = ref(1);
@@ -686,20 +695,63 @@ function copySingleBarcode(code, index) {
 }
 
 async function handleRevertBarcode(barcodeId) {
-  const result = await confirm({
-    title: "Batalkan Mutasi Barcode?",
-    text: `Mengembalikan barcode ${barcodeId} ke lokasi sebelumnya, atau menghapusnya jika belum ada lokasi sebelumnya. Lanjutkan?`,
-    icon: "question",
-    showCancelButton: true,
-    confirmButtonText: "Ya, Batalkan",
-    cancelButtonText: "Batal"
-  });
+  let accessCode = "";
 
-  if (!result.isConfirmed) return;
+  if (isSupervisor.value) {
+    // Supervisor: konfirmasi langsung tanpa password
+    const result = await confirm({
+      title: "Batalkan Mutasi Barcode?",
+      text: `Mengembalikan barcode ${barcodeId} ke lokasi sebelumnya, atau menghapusnya jika belum ada lokasi sebelumnya. Lanjutkan?`,
+      icon: "question",
+      showCancelButton: true,
+      confirmButtonText: "Ya, Batalkan",
+      cancelButtonText: "Batal"
+    });
+
+    if (!result.isConfirmed) return;
+  } else {
+    // Non-supervisor (staff / role lain): wajib memasukkan kode akses Tim Input
+    const { value: pin, isConfirmed } = await Swal.fire({
+      title: "Masukkan Password",
+      html: `
+        <div class="small text-muted mb-3 text-start">
+          Membatalkan barcode <strong class="text-primary font-monospace">${barcodeId}</strong> memerlukan verifikasi.
+        </div>
+      `,
+      input: "password",
+      inputPlaceholder: "Masukkan password...",
+      inputAttributes: {
+        autocomplete: "off",
+        autocapitalize: "off"
+      },
+      showCancelButton: true,
+      confirmButtonText: "Verifikasi",
+      cancelButtonText: "Batal",
+      confirmButtonColor: "#dc3545",
+      cancelButtonColor: "#6c757d",
+      showLoaderOnConfirm: true,
+      preConfirm: async (inputPin) => {
+        const cleanPin = String(inputPin || "").trim();
+        if (!cleanPin) {
+          Swal.showValidationMessage("Password wajib diisi!");
+          return false;
+        }
+        const isValid = await verifyInputBaruPassword(cleanPin, props.activeFloor);
+        if (!isValid) {
+          Swal.showValidationMessage("Password salah!");
+          return false;
+        }
+        return cleanPin;
+      }
+    });
+
+    if (!isConfirmed || !pin) return;
+    accessCode = pin;
+  }
 
   revertingBarcode.value = barcodeId;
   try {
-    await revertSingleBarcode({ barcodeId, floorId: props.activeFloor });
+    await revertSingleBarcode({ barcodeId, floorId: props.activeFloor, accessCode });
     toast(`Barcode ${barcodeId} berhasil dibatalkan/diubah.`);
 
     // 1. Hapus barcode dari list tampilan lokal instan

@@ -104,8 +104,8 @@
                 <th class="text-center">Rute Perpindahan</th>
                 <th style="width: 12%">Staff</th>
                 <th style="width: 10%">Status</th>
-                <th :class="isSupervisorOnly ? 'text-start' : 'pe-3'" style="width: 15%">Catatan</th>
-                <th v-if="isSupervisorOnly" class="pe-3 text-end" style="width: 12%">Aksi</th>
+                <th class="text-start" style="width: 15%">Catatan</th>
+                <th class="pe-3 text-end" style="width: 12%">Aksi</th>
               </tr>
             </thead>
             <tbody>
@@ -150,10 +150,10 @@
                     {{ log.status || 'approved' }}
                   </span>
                 </td>
-                <td :class="isSupervisorOnly ? 'text-start' : 'pe-3'" class="text-muted small italic">
+                <td class="text-start text-muted small italic">
                   {{ log.notes || "-" }}
                 </td>
-                <td v-if="isSupervisorOnly" class="pe-3 text-end">
+                <td class="pe-3 text-end">
                   <button
                     type="button"
                     class="btn btn-outline-danger btn-xs px-2 py-0.5 rounded-pill transition-all d-inline-flex align-items-center gap-1 align-middle border-0"
@@ -318,29 +318,78 @@ import { useAuthStore } from "@/stores/auth";
 import { useAlert } from "@/composables/useAlert";
 import { Modal } from "bootstrap";
 import BulkDetailModal from "./BulkDetailModal.vue";
+import Swal from "sweetalert2";
 import { revertMutationLog } from "@/services/barcode-service";
 import { subscribeInventorySettings } from "@/services/inventory-setting-service";
+import { verifyInputBaruPassword } from "@/services/inventory-service";
 
 const auth = useAuthStore();
 const { toast, error: showError, confirm } = useAlert();
-const isSupervisorOnly = computed(() => auth.userRole?.toLowerCase() === "supervisor");
+const isSupervisor = computed(() => {
+  const role = String(auth.userRole || "").trim().toLowerCase();
+  const username = String(auth.user?.username || auth.user?.displayName || "").trim().toLowerCase();
+  return role === "supervisor" || username === "supervisor";
+});
 const revertingLogId = ref("");
 
 async function handleRevertLog(logId) {
-  const result = await confirm({
-    title: "Batalkan Sesi?",
-    text: "Semua barcode yang ditambahkan/dipindahkan pada sesi ini akan dihapus/di-revert massal, dan stok fisik dipulihkan otomatis.",
-    icon: "warning",
-    showCancelButton: true,
-    confirmButtonText: "Ya, Batalkan",
-    cancelButtonText: "Batal"
-  });
+  let accessCode = "";
 
-  if (!result.isConfirmed) return;
+  if (isSupervisor.value) {
+    // Hanya Supervisor: konfirmasi langsung tanpa kode akses
+    const result = await confirm({
+      title: "Batalkan Sesi?",
+      text: "Semua barcode yang ditambahkan/dipindahkan pada sesi ini akan dihapus/di-revert massal, dan stok fisik dipulihkan otomatis.",
+      icon: "warning",
+      showCancelButton: true,
+      confirmButtonText: "Ya, Batalkan",
+      cancelButtonText: "Batal"
+    });
+
+    if (!result.isConfirmed) return;
+  } else {
+    // Selain Supervisor (Admin, Staff, dll): wajib memasukkan kode akses Tim Input
+    const { value: pin, isConfirmed } = await Swal.fire({
+      title: "Masukkan Password",
+      html: `
+        <div class="small text-muted mb-3 text-start">
+          Membatalkan sesi ini memerlukan verifikasi.
+        </div>
+      `,
+      input: "password",
+      inputPlaceholder: "Masukkan Password...",
+      inputAttributes: {
+        autocomplete: "off",
+        autocapitalize: "off"
+      },
+      showCancelButton: true,
+      confirmButtonText: "Verifikasi",
+      cancelButtonText: "Batal",
+      confirmButtonColor: "#dc3545",
+      cancelButtonColor: "#6c757d",
+      showLoaderOnConfirm: true,
+      preConfirm: async (inputPin) => {
+        const cleanPin = String(inputPin || "").trim();
+        if (!cleanPin) {
+          Swal.showValidationMessage("Password wajib diisi!");
+          return false;
+        }
+        const isValid = await verifyInputBaruPassword(cleanPin, auth.activeFloor);
+        if (!isValid) {
+          Swal.showValidationMessage("Password salah!");
+          return false;
+        }
+        return cleanPin;
+      }
+    });
+
+    if (!isConfirmed || !pin) return;
+    accessCode = pin;
+  }
 
   revertingLogId.value = logId;
   try {
-    await revertMutationLog({ logId, floorId: auth.activeFloor });
+    await revertMutationLog({ logId, floorId: auth.activeFloor, accessCode });
     toast("Sesi mutasi berhasil dibatalkan dan stok dipulihkan.");
   } catch (e) {
     showError("Gagal membatalkan sesi mutasi", e.message);

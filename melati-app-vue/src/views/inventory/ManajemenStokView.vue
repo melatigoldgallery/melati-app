@@ -14,16 +14,6 @@
           </ol>
         </nav>
       </div>
-      <div>
-        <button
-          class="btn btn-outline-primary btn-sm fw-bold d-inline-flex align-items-center gap-1.5 shadow-sm px-3 py-1.5 rounded-pill"
-          @click="openFeatureUpdateModal"
-          title="Lihat riwayat pembaruan fitur sistem"
-        >
-          <i class="bi bi-clock-history me-2 text-primary"></i>
-          <span>Riwayat Update Fitur</span>
-        </button>
-      </div>
     </div>
 
     <div v-if="loading" class="text-center py-5">
@@ -89,12 +79,122 @@
       <!-- Stok Agregat Content -->
       <div v-if="mainTab === 'agregat'">
         <div class="summary-grid mb-3" :style="summaryGridStyle">
-          <div v-for="card in summaryCards" :key="card.id" class="summary-grid-item" @click="activeTab = card.id">
-            <div class="summary-card" :style="cardStyle(card.id)">
-              <div class="summary-title">{{ card.label }}</div>
-              <div :class="['summary-value', summaryValueClass(card.id)]">{{ summary[card.id]?.fisik ?? 0 }}</div>
-              <small class="summary-status">{{ summary[card.id]?.status.label ?? "-" }}</small>
-            </div>
+          <div
+            v-for="card in summaryCards"
+            :key="card.id"
+            class="summary-grid-item"
+            @click="activeTab = card.id"
+          >
+            <article
+              class="jewelry-summary-card"
+              :class="{
+                'is-active': activeTab === card.id,
+                'status-klop': getStockDiff(card.id) === 0,
+                'status-kurang': getStockDiff(card.id) < 0,
+                'status-lebih': getStockDiff(card.id) > 0,
+              }"
+              :style="getCardDynamicStyle(card.id)"
+            >
+              <!-- Top Accent Stripe with Dynamic Color from Settings -->
+              <div class="card-accent-stripe"></div>
+
+              <div class="card-inner border">
+                <!-- Top Header: Category Icon, Name, and Status Badge Pill -->
+                <div class="card-top-row">
+                  <div class="category-meta">
+                    <div class="category-icon-box">
+                      <!-- Kalung -->
+                      <svg v-if="getCategoryIconType(card.id) === 'kalung'" class="jewelry-icon" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" viewBox="0 0 24 24">
+                        <path d="M5 4c0 7 3.5 12 7 12s7-5 7-12"></path>
+                        <circle cx="12" cy="18" fill="currentColor" r="1.8"></circle>
+                        <path d="M12 16v0"></path>
+                      </svg>
+                      <!-- Liontin -->
+                      <svg v-else-if="getCategoryIconType(card.id) === 'liontin'" class="jewelry-icon" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" viewBox="0 0 24 24">
+                        <path d="M12 2v6"></path>
+                        <circle cx="12" cy="8" r="1.5"></circle>
+                        <path d="M12 10l-4 6 4 5 4-5-4-6z" fill="currentColor" fill-opacity="0.15"></path>
+                      </svg>
+                      <!-- Anting -->
+                      <svg v-else-if="getCategoryIconType(card.id) === 'anting'" class="jewelry-icon" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" viewBox="0 0 24 24">
+                        <path d="M7 3a4 4 0 0 1 4 4v4a2 2 0 1 1-4 0V7"></path>
+                        <path d="M17 3a4 4 0 0 1 4 4v4a2 2 0 1 1-4 0V7"></path>
+                        <circle cx="7" cy="18" fill="currentColor" r="1.8"></circle>
+                        <circle cx="17" cy="18" fill="currentColor" r="1.8"></circle>
+                      </svg>
+                      <!-- Cincin -->
+                      <svg v-else-if="getCategoryIconType(card.id) === 'cincin'" class="jewelry-icon" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" viewBox="0 0 24 24">
+                        <circle cx="12" cy="14" r="6.5"></circle>
+                        <path d="M9 7.5l3-3.5 3 3.5" fill="currentColor" fill-opacity="0.2"></path>
+                      </svg>
+                      <!-- Hala -->
+                      <svg v-else-if="getCategoryIconType(card.id) === 'hala'" class="jewelry-icon" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24">
+                        <ellipse cx="12" cy="12" rx="9" ry="6"></ellipse>
+                        <circle cx="6" cy="12" fill="currentColor" r="1.5"></circle>
+                        <circle cx="18" cy="12" fill="currentColor" r="1.5"></circle>
+                      </svg>
+                      <!-- Gelang -->
+                      <svg v-else-if="getCategoryIconType(card.id) === 'gelang'" class="jewelry-icon" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" viewBox="0 0 24 24">
+                        <circle cx="12" cy="12" r="7.5"></circle>
+                        <path d="M12 4.5v2"></path>
+                        <path d="M12 17.5v2"></path>
+                      </svg>
+                      <!-- Giwang -->
+                      <svg v-else-if="getCategoryIconType(card.id) === 'giwang'" class="jewelry-icon" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" viewBox="0 0 24 24">
+                        <circle cx="8" cy="12" r="2.5"></circle>
+                        <circle cx="16" cy="12" r="2.5"></circle>
+                      </svg>
+                      <!-- Berlian -->
+                      <svg v-else-if="getCategoryIconType(card.id) === 'berlian'" class="jewelry-icon" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" viewBox="0 0 24 24">
+                        <polygon points="6 3 18 3 22 9 12 21 2 9"></polygon>
+                        <line x1="2" y1="9" x2="22" y2="9"></line>
+                        <line x1="12" y1="21" x2="6" y2="3"></line>
+                        <line x1="12" y1="21" x2="18" y2="3"></line>
+                      </svg>
+                      <!-- Default -->
+                      <svg v-else class="jewelry-icon" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" viewBox="0 0 24 24">
+                        <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+                        <line x1="12" y1="8" x2="12" y2="16"></line>
+                        <line x1="8" y1="12" x2="16" y2="12"></line>
+                      </svg>
+                    </div>
+                    <div class="category-info">
+                      <h3 class="category-name">{{ card.label }}</h3>
+                    </div>
+                  </div>
+
+                  <!-- Status Pill Badge -->
+                  <div
+                    class="status-pill"
+                    :class="{
+                      'pill-klop': getStockDiff(card.id) === 0,
+                      'pill-kurang': getStockDiff(card.id) < 0,
+                      'pill-lebih': getStockDiff(card.id) > 0,
+                    }"
+                  >
+                    <template v-if="getStockDiff(card.id) === 0">KLOP</template>
+                    <template v-else-if="getStockDiff(card.id) < 0">{{ getStockDiff(card.id) }} pcs</template>
+                    <template v-else>+{{ getStockDiff(card.id) }} pcs</template>
+                  </div>
+                </div>
+
+                <!-- Body: Hero Metric (Stok Fisik) -->
+                <div class="card-metric-section">
+                  <span class="metric-label">Total Fisik Barang</span>
+                  <div class="metric-value-wrap">
+                    <span class="metric-number">{{ (summary[card.id]?.fisik ?? 0).toLocaleString('id-ID') }}</span>
+                    <span class="metric-unit">pcs</span>
+                  </div>
+                </div>
+
+                <!-- Footer: System Stock Comparison -->
+                <div class="card-bottom-row">
+                  <span class="system-stock-text">
+                    Total Stok Barang di Sistem: <strong>{{ (summary[card.id]?.komputer ?? 0).toLocaleString('id-ID') }} pcs</strong>
+                  </span>
+                </div>
+              </div>
+            </article>
           </div>
         </div>
 
@@ -122,7 +222,7 @@
 
               <!-- Card Body -->
               <div class="card-body p-3 d-flex flex-column gap-2 flex-grow-1">
-                <ul v-if="hasTabs" class="nav nav-tabs compact justify-content-center overflow-auto mb-0">
+                <ul v-if="hasTabs" class="nav nav-tabs compact justify-content-center mb-0">
                   <li v-for="tab in tabs" :key="tab.id" class="nav-item">
                     <button
                       class="nav-link text-nowrap small text-dark fw-bold"
@@ -283,7 +383,7 @@
 
       <!-- Laporan Selisih Content -->
       <div v-else-if="mainTab === 'selisihStok' && canAccessDiscrepancy">
-        <DiscrepancyDashboard />
+        <DiscrepancyDashboard :table-rows="tableRows" />
       </div>
     </template>
 
@@ -361,9 +461,6 @@
       :hala-labels="HALA_LABELS"
       @reverted="handleRevertSuccess"
     />
-
-    <!-- Modal for Feature Updates Changelog -->
-    <FeatureUpdateModal ref="featureUpdateModalRef" />
   </div>
 </template>
 
@@ -380,7 +477,6 @@ import KomputerUpdateModal from "@/components/inventory/KomputerUpdateModal.vue"
 import BarcodeUpdateModal from "@/components/inventory/BarcodeUpdateModal.vue";
 import HistoryModal from "@/components/inventory/HistoryModal.vue";
 import BarcodeRincianModal from "@/components/inventory/BarcodeRincianModal.vue";
-import FeatureUpdateModal from "@/components/inventory/FeatureUpdateModal.vue";
 
 // Barcode-tracking specific components
 import MutationLog from "@/components/inventory/barcode-tracking/MutationLog.vue";
@@ -550,8 +646,6 @@ const rincianForm = ref({
   locationLabel: "",
 });
 
-const featureUpdateModalRef = ref(null);
-
 const isBarcodeEnabled = computed(() => {
   return !!displaySettings.value?.barcodeEnabled;
 });
@@ -613,6 +707,49 @@ function getCardById(id) {
 
 function getCardType(id) {
   return getCardById(id)?.type || "simple";
+}
+
+function getStockDiff(cardId) {
+  const fisik = toInt(summary.value?.[cardId]?.fisik);
+  const komputer = toInt(summary.value?.[cardId]?.komputer);
+  return fisik - komputer;
+}
+
+function hexToRgba(hex, alpha = 0.15) {
+  if (!hex || typeof hex !== "string" || hex.length < 7) {
+    return `rgba(238, 247, 255, ${alpha})`;
+  }
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) {
+    return `rgba(238, 247, 255, ${alpha})`;
+  }
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function getCardDynamicStyle(cardId) {
+  const card = getCardById(cardId);
+  const start = card?.colorStart || "#eef7ff";
+  const end = card?.colorEnd || "#8cc8ff";
+  return {
+    "--card-color-start": start,
+    "--card-color-end": end,
+    "--card-color-start-alpha": hexToRgba(start, 0.16),
+  };
+}
+
+function getCategoryIconType(cardId = "") {
+  const id = String(cardId).toUpperCase();
+  if (id.includes("KALUNG")) return "kalung";
+  if (id.includes("LIONTIN")) return "liontin";
+  if (id.includes("ANTING")) return "anting";
+  if (id.includes("CINCIN")) return "cincin";
+  if (id.includes("HALA") || id.includes("SDW")) return "hala";
+  if (id.includes("GELANG")) return "gelang";
+  if (id.includes("GIWANG")) return "giwang";
+  if (id.includes("BERLIAN")) return "berlian";
+  return "default";
 }
 
 function cardStyle(cardId) {
@@ -826,12 +963,6 @@ watch(
     }
   }
 );
-
-function openFeatureUpdateModal() {
-  if (featureUpdateModalRef.value) {
-    featureUpdateModalRef.value.show();
-  }
-}
 
 function openUpdateModal(mainCat, sub) {
   const detailMode = getCardDetailMode(mainCat);
@@ -1115,40 +1246,215 @@ onUnmounted(() => {
   }
 }
 
-.summary-card {
-  border-radius: 12px;
-  padding: 12px;
-  color: #1f2a44;
-  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.08);
+.summary-grid-item {
+  min-width: 0;
+}
+
+.jewelry-summary-card {
+  position: relative;
+  background: linear-gradient(180deg, var(--card-color-start-alpha, rgba(238, 247, 255, 0.16)) 0%, #ffffff 42%);
+  border-radius: 14px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
   cursor: pointer;
-  transition: transform 0.2s ease;
+  overflow: hidden;
+  transition: transform 0.22s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.22s cubic-bezier(0.4, 0, 0.2, 1), border-color 0.2s ease;
+  display: flex;
+  flex-direction: column;
 }
 
-.summary-card:hover {
-  transform: translateY(-2px);
+.jewelry-summary-card:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.08);
+  border-color: #d1d5db;
 }
 
-.summary-title {
-  font-size: 0.8rem;
+.jewelry-summary-card.is-active {
+  box-shadow: 0 0 0 2px var(--card-color-end, #c5a059), 0 8px 20px rgba(0, 0, 0, 0.08);
+}
+
+.card-accent-stripe {
+  height: 4px;
+  width: 100%;
+  background: linear-gradient(90deg, var(--card-color-start, #eef7ff) 0%, var(--card-color-end, #8cc8ff) 100%);
+}
+
+.card-inner {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.card-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.category-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.category-icon-box {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  background: linear-gradient(135deg, var(--card-color-start, #eef7ff) 0%, var(--card-color-end, #8cc8ff) 100%);
+  color: #1e293b;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.06);
+}
+
+.jewelry-icon {
+  width: 20px;
+  height: 20px;
+  color: #1e293b;
+}
+
+.category-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.category-name {
+  font-size: 0.95rem;
   font-weight: 700;
+  margin: 0;
+  letter-spacing: 0.02em;
+  color: #1e293b;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.summary-value {
-  font-size: 1.5rem;
-  font-weight: 800;
-}
-
-.summary-status {
+.status-pill {
+  padding: 3px 10px;
+  border-radius: 9999px;
+  font-size: 0.95rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
   text-transform: uppercase;
+  white-space: nowrap;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+}
+
+.pill-klop {
+  background-color: #ecfdf5;
+  color: #059669;
+  border: 1px solid rgba(16, 185, 129, 0.25);
+}
+
+.pill-kurang {
+  background-color: #fef2f2;
+  color: #dc2626;
+  border: 1px solid rgba(239, 68, 68, 0.25);
+}
+
+.pill-lebih {
+  background-color: #eff6ff;
+  color: #2563eb;
+  border: 1px solid rgba(59, 130, 246, 0.25);
+}
+
+.card-metric-section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 2px;
+}
+
+.metric-label {
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #64748b;
+}
+
+.metric-value-wrap {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.metric-number {
+  font-size: 1.7rem;
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  color: #0f172a;
+}
+
+.metric-unit {
+  font-size: 0.82rem;
   font-weight: 600;
+  text-transform: uppercase;
+  color: #94a3b8;
+}
+
+/* Status Klop - Hijau */
+.status-klop .metric-number {
+  color: #059669;
+}
+.status-klop .metric-unit {
+  color: #10b981;
+}
+
+/* Status Kurang - Merah */
+.status-kurang .metric-number {
+  color: #dc2626;
+}
+.status-kurang .metric-unit {
+  color: #ef4444;
+}
+
+/* Status Lebih - Biru */
+.status-lebih .metric-number {
+  color: #2563eb;
+}
+.status-lebih .metric-unit {
+  color: #3b82f6;
+}
+
+.card-bottom-row {
+  padding-top: 8px;
+  border-top: 1px solid #f1f5f9;
+  font-size: 0.78rem;
+  color: #64748b;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.system-stock-text strong {
+  color: #1e293b;
 }
 
 .nav-tabs.compact {
   border-bottom: 3px solid #e9ecef;
   background: var(--tab-bg);
   border-radius: 12px 12px 0 0;
-  padding: 10px 10px 0;
+  padding: 8px 10px;
   justify-content: center;
+  flex-wrap: wrap;
+  row-gap: 6px;
+  column-gap: 4px;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.nav-tabs.compact::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 .nav-tabs.compact .nav-link.active {

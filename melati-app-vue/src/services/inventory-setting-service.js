@@ -355,3 +355,67 @@ export function subscribeInventorySettings(onData, onError, floorId = "") {
     },
   );
 }
+
+export function formatLocationLabel(key, tableRows = []) {
+  if (!key) return "-";
+  const rawKey = String(key).trim();
+  const clean = rawKey.toLowerCase();
+
+  // Kamus pemetaan baku khusus
+  const standardKnownMap = {
+    "sudah-posting": "Sudah Posting",
+    "sudah_posting": "Sudah Posting",
+    "sudah posting": "Sudah Posting",
+    posting: "Belum Posting",
+    "belum-posting": "Belum Posting",
+    "belum_posting": "Belum Posting",
+    "belum posting": "Belum Posting",
+    brankas: "Stok Brankas",
+    "stok-brankas": "Stok Brankas",
+    "stok_brankas": "Stok Brankas",
+    "barang-display": "Display",
+    display: "Display",
+    "barang-rusak": "Rusak",
+    rusak: "Rusak",
+    "batu-lepas": "Batu Lepas",
+    manual: "Manual",
+    admin: "Admin",
+    dp: "DP",
+    mutasi: "Mutasi",
+    laku: "Terjual",
+    terjual: "Terjual",
+    lainnya: "Lainnya",
+  };
+
+  // 1. Cek dari konfigurasi tableRows aktif lantai
+  if (Array.isArray(tableRows) && tableRows.length > 0) {
+    const found = tableRows.find(
+      (r) => String(r.key || "").trim().toLowerCase() === clean
+    );
+    if (found && found.label && String(found.label).trim()) {
+      const candidate = String(found.label).trim();
+      const candidateLower = candidate.toLowerCase();
+
+      // Cek apakah label di tableRows adalah nilai yang perlu dinormalisasi ke kamus baku
+      if (standardKnownMap[candidateLower]) {
+        return standardKnownMap[candidateLower];
+      }
+
+      // Jika label di tableRows masih berformat kebab-case / snake-case mentah
+      if (candidateLower.includes("-") || candidateLower.includes("_")) {
+        return candidateLower
+          .replace(/[-_]+/g, " ")
+          .replace(/\b\w/g, (c) => c.toUpperCase());
+      }
+
+      return candidate;
+    }
+  }
+
+  // 2. Kamus fallback jika tidak ditemukan di tableRows
+  if (standardKnownMap[clean]) return standardKnownMap[clean];
+
+  // 3. Fallback Title Case
+  return clean.replace(/[-_]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+}
+

@@ -98,15 +98,15 @@ export async function deleteSingleBarcode({ barcodeId, floorId }) {
   return res.data;
 }
 
-export async function revertSingleBarcode({ barcodeId, floorId }) {
+export async function revertSingleBarcode({ barcodeId, floorId, accessCode = "" }) {
   const callable = httpsCallable(functions, "revertSingleBarcode");
-  const res = await callable({ barcodeId, floorId });
+  const res = await callable({ barcodeId, floorId, accessCode });
   return res.data;
 }
 
-export async function revertMutationLog({ logId, floorId }) {
+export async function revertMutationLog({ logId, floorId, accessCode = "" }) {
   const callable = httpsCallable(functions, "revertMutationLog");
-  const res = await callable({ logId, floorId });
+  const res = await callable({ logId, floorId, accessCode });
   return res.data;
 }
 

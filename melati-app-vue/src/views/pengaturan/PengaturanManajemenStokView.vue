@@ -496,7 +496,20 @@
 
               <div class="small fw-semibold mb-2">Preview Grid</div>
               <div class="preview-grid" :style="summaryPreviewStyle">
-                <div v-for="n in summaryPreviewCount" :key="`preview-${n}`" class="preview-cell"></div>
+                <div
+                  v-for="(c, idx) in summaryPreviewCards"
+                  :key="`preview-${idx}`"
+                  class="preview-cell"
+                  :style="{
+                    '--p-start': c.colorStart || '#eef7ff',
+                    '--p-end': c.colorEnd || '#8cc8ff',
+                  }"
+                >
+                  <div class="preview-cell-stripe"></div>
+                  <div class="preview-cell-body">
+                    <span class="preview-cell-name">{{ c.label || c.id || `Card ${idx + 1}` }}</span>
+                  </div>
+                </div>
               </div>
               <small class="text-muted d-block mt-2">
                 Preview ini meniru tampilan card summary di halaman manajemen stok.
@@ -592,11 +605,16 @@ const formattedLastUpdated = computed(() => {
   return date.toLocaleString("id-ID");
 });
 
-const summaryPreviewCount = computed(() => {
-  const count = form.cards.filter(
+const summaryPreviewCards = computed(() => {
+  const activeCards = form.cards.filter(
     (card) => card.enabled && card.type !== "computer" && card.showInSummary !== false,
-  ).length;
-  return Math.max(count, 4);
+  );
+  if (activeCards.length > 0) return activeCards;
+  return [
+    { label: "Kalung", colorStart: "#eef7ff", colorEnd: "#8cc8ff" },
+    { label: "Liontin", colorStart: "#f1f8e9", colorEnd: "#b7ea72" },
+    { label: "Anting", colorStart: "#fff3e0", colorEnd: "#ffd06d" },
+  ];
 });
 
 const summaryPreviewStyle = computed(() => {
@@ -1020,10 +1038,37 @@ onMounted(loadSettings);
 }
 
 .preview-cell {
-  height: 34px;
+  height: 42px;
   border-radius: 8px;
-  background: linear-gradient(135deg, #dfe9f8 0%, #b7d0f3 100%);
-  border: 1px solid rgba(79, 122, 189, 0.2);
+  background: linear-gradient(180deg, rgba(238, 247, 255, 0.4) 0%, #ffffff 50%);
+  border: 1px solid #e2e8f0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+}
+
+.preview-cell-stripe {
+  height: 3px;
+  width: 100%;
+  background: linear-gradient(90deg, var(--p-start, #eef7ff) 0%, var(--p-end, #8cc8ff) 100%);
+}
+
+.preview-cell-body {
+  padding: 4px 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 100%;
+}
+
+.preview-cell-name {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #334155;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .meta-info {

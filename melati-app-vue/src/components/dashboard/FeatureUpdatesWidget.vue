@@ -1,14 +1,26 @@
 <template>
   <div class="card border-0 shadow-sm rounded-3 feature-updates-widget h-100 flex-grow-1">
     <!-- Header -->
-    <div class="bg-white border-bottom py-3 px-3 d-flex align-items-center gap-2">
-      <div class="icon-box bg-primary-subtle text-primary rounded-3 d-flex align-items-center justify-content-center">
-        <i class="bi bi-clock-history fs-5"></i>
+    <div class="bg-white border-bottom py-3 px-3 d-flex align-items-center justify-content-between gap-2">
+      <div class="d-flex align-items-center gap-2 min-w-0">
+        <div class="icon-box bg-primary-subtle text-primary rounded-3 d-flex align-items-center justify-content-center">
+          <i class="bi bi-clock-history fs-5"></i>
+        </div>
+        <div class="min-w-0">
+          <h6 class="mb-0 fw-bold text-dark widget-title text-truncate">Update Fitur Terbaru</h6>
+          <small class="text-muted widget-subtitle text-truncate d-block">Catatan Rilis & Pembaruan Sistem</small>
+        </div>
       </div>
-      <div>
-        <h6 class="mb-0 fw-bold text-dark widget-title">Update Fitur Terbaru</h6>
-        <small class="text-muted widget-subtitle">Catatan Rilis & Pembaruan Sistem</small>
-      </div>
+      <button
+        v-if="isSupervisor"
+        type="button"
+        class="btn btn-outline-primary btn-sm rounded-pill px-2 py-1 d-inline-flex align-items-center gap-1 manage-btn flex-shrink-0"
+        @click="openModal"
+        title="Kelola & Tambah Catatan Fitur"
+      >
+        <i class="bi bi-pencil-square"></i>
+        <span class="small fw-semibold">Kelola</span>
+      </button>
     </div>
 
     <!-- Body / Timeline List -->
@@ -57,15 +69,32 @@
         </article>
       </div>
     </div>
+
+    <!-- Modal Catatan Update Fitur -->
+    <FeatureUpdateModal ref="featureModalRef" />
   </div>
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted } from "vue";
+import { ref, computed, onMounted, onUnmounted } from "vue";
+import { useAuthStore } from "@/stores/auth";
+import FeatureUpdateModal from "@/components/inventory/FeatureUpdateModal.vue";
 import { 
   DEFAULT_FEATURE_UPDATES,
   subscribeFeatureUpdates 
 } from "@/services/feature-update-service";
+
+const auth = useAuthStore();
+const featureModalRef = ref(null);
+
+const isSupervisor = computed(() => {
+  return auth.userRole?.toLowerCase() === "supervisor";
+});
+
+function openModal() {
+  if (!isSupervisor.value) return;
+  featureModalRef.value?.show();
+}
 
 const updates = ref([...DEFAULT_FEATURE_UPDATES]);
 const loading = ref(true);
@@ -205,5 +234,22 @@ onUnmounted(() => {
   color: #475569 !important;
   white-space: pre-line;
   word-break: break-word;
+}
+
+.manage-btn {
+  font-size: 0.76rem;
+  padding: 0.25rem 0.65rem;
+  border-color: #dbeafe;
+  color: #1d4ed8;
+  background-color: #eff6ff;
+  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.manage-btn:hover {
+  background-color: #2563eb;
+  color: #ffffff;
+  border-color: #2563eb;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 10px rgba(37, 99, 235, 0.2);
 }
 </style>

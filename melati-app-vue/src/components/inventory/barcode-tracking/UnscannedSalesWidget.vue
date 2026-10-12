@@ -154,8 +154,7 @@
                   <tr v-for="item in selectedSales?.items" :key="item.id">
                     <td class="ps-3 text-muted small">{{ formatDate(item.detectedAt) }}</td>
                     <td><span class="badge bg-light text-dark border font-monospace">{{ item.barcode }}</span></td>
-                    <td class="fw-semibold text-dark">{{ item.invoice_no || '-' }}</td>
-                    <td><span class="badge bg-secondary-subtle text-secondary border">{{ item.webLocation || 'display' }}</span></td>
+                    <td><span class="badge bg-secondary-subtle text-secondary border">{{ formatLocationLabel(item.webLocation) }}</span></td>
                     <td>
                       <span v-if="item.resolved" class="badge bg-success-subtle text-success border">Selesai</span>
                       <span v-else class="badge bg-danger-subtle text-danger border">Belum Selesai</span>
@@ -179,6 +178,7 @@ import { ref, computed, watch, onMounted, onUnmounted, shallowRef, nextTick } fr
 import Chart from "chart.js/auto";
 import { Modal } from "bootstrap";
 import { useBarcodeDiscrepancies } from "@/composables/useBarcodeDiscrepancies";
+import { formatLocationLabel } from "@/services/inventory-setting-service";
 
 const { discrepancies } = useBarcodeDiscrepancies();
 

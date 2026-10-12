@@ -449,7 +449,7 @@
                     <!-- Card Body -->
                     <div class="d-flex flex-column justify-content-between h-100 mt-2">
                       <div class="mb-3">
-                        <h6 class="service-name fw-extrabold text-dark text-wrap mb-0" style="line-height: 1.4;">{{ item.name }}</h6>
+                        <h6 class="service-name fw-extrabold text-dark text-wrap mb-0 px-2" style="line-height: 1.4;">{{ item.name }}</h6>
                       </div>
                       <div class="pt-2 border-top border-light-subtle d-flex align-items-center justify-content-between">
                         <div>
@@ -4152,7 +4152,7 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 1.25rem 4.5rem;
+  padding: 0;
   position: relative;
   background: radial-gradient(circle at center, rgba(30, 41, 59, 0.55) 0%, rgba(10, 14, 23, 0.95) 100%);
   overflow: hidden;
