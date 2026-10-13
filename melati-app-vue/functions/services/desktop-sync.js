@@ -144,39 +144,64 @@ export const syncDesktopSales = onRequest(
         if (!datePart) {
           datePart = new Date().toISOString().split("T")[0];
         }
+
         if (!dataByDate[datePart]) {
-          dataByDate[datePart] = { matched: 0, discrepancy: 0, ignored: 0 };
+          dataByDate[datePart] = {
+            salesCount: 0,
+            salesMatched: 0,
+            salesDiscrepancy: 0,
+            salesIgnored: 0,
+            items: []
+          };
         }
+
+        const bc = item.barcode.trim().toUpperCase();
+        
+        let status = "ignored";
+        let webLocation = undefined;
+        let reason = undefined;
+
+        if (matchBarcodes.some(m => m.barcode === bc)) {
+          status = "matched";
+          dataByDate[datePart].salesMatched++;
+        } else if (discrepancyBarcodes.some(d => d.item.barcode === bc)) {
+          status = "discrepancy";
+          const discInfo = discrepancyBarcodes.find(d => d.item.barcode === bc);
+          webLocation = discInfo ? discInfo.currentLocation : "unknown";
+          dataByDate[datePart].salesDiscrepancy++;
+        } else {
+          status = "ignored";
+          const ignInfo = ignoredBarcodes.find(i => i.barcode === bc);
+          reason = ignInfo ? ignInfo.reason : "unknown";
+          dataByDate[datePart].salesIgnored++;
+        }
+
+        dataByDate[datePart].salesCount++;
+        dataByDate[datePart].items.push({
+          id: item.desktop_item_id || "",
+          invoice_no: item.invoice_no || "",
+          barcode: bc,
+          timestamp: item.tanggal_penjualan || "",
+          salesName: item.nama_sales || "Unknown Sales",
+          status,
+          ...(webLocation ? { webLocation } : {}),
+          ...(reason ? { reason } : {})
+        });
       });
 
-      matchBarcodes.forEach(i => {
-        const d = String(i.tanggal_penjualan || "").split("T")[0] || new Date().toISOString().split("T")[0];
-        if (dataByDate[d]) dataByDate[d].matched++;
-      });
-      discrepancyBarcodes.forEach(({ item }) => {
-        const d = String(item.tanggal_penjualan || "").split("T")[0] || new Date().toISOString().split("T")[0];
-        if (dataByDate[d]) dataByDate[d].discrepancy++;
-      });
-      ignoredBarcodes.forEach(({ barcode }) => {
-        const orig = sales_data.find(s => s.barcode.trim().toUpperCase() === barcode);
-        const d = String(orig?.tanggal_penjualan || "").split("T")[0] || new Date().toISOString().split("T")[0];
-        if (dataByDate[d]) dataByDate[d].ignored++;
-      });
-
-      const statsBatch = db.batch();
-      Object.keys(dataByDate).forEach(dateStr => {
-        const statsRef = dbFloorRef.collection("barcodeSyncStats").doc(dateStr);
-        const counts = dataByDate[dateStr];
-        statsBatch.set(statsRef, {
-          date: dateStr,
-          totalSalesReceived: admin.firestore.FieldValue.increment(counts.matched + counts.discrepancy + counts.ignored),
-          matchCount: admin.firestore.FieldValue.increment(counts.matched),
-          discrepancyCount: admin.firestore.FieldValue.increment(counts.discrepancy),
-          ignoredCount: admin.firestore.FieldValue.increment(counts.ignored),
-          lastSyncAt: admin.firestore.FieldValue.serverTimestamp()
+      // Write daily stats to Firestore (syncDailyStats)
+      for (const [dateId, stats] of Object.entries(dataByDate)) {
+        const statsRef = dbFloorRef.collection("syncDailyStats").doc(dateId);
+        await statsRef.set({
+          date: dateId,
+          salesCount: admin.firestore.FieldValue.increment(stats.salesCount),
+          salesMatched: admin.firestore.FieldValue.increment(stats.salesMatched),
+          salesDiscrepancy: admin.firestore.FieldValue.increment(stats.salesDiscrepancy),
+          salesIgnored: admin.firestore.FieldValue.increment(stats.salesIgnored),
+          items: admin.firestore.FieldValue.arrayUnion(...stats.items),
+          lastSyncedAt: admin.firestore.FieldValue.serverTimestamp()
         }, { merge: true });
-      });
-      await statsBatch.commit();
+      }
 
       res.status(200).json({
         success: true,
@@ -319,20 +344,44 @@ export const syncDesktopVoid = onRequest(
           invoice_no: voidItem.invoice_no || "",
           barcode: bc,
           timestamp: voidItem.tanggal_void || "",
+          dihapus_oleh: voidItem.dihapus_oleh || "Unknown Admin",
           status: finalStatus.status,
-          reason: finalStatus.reason || null
+          ...(finalStatus.reason ? { reason: finalStatus.reason } : {})
         });
       }
 
-      // Update Daily Sync Stats for Void
-      const dateStr = new Date().toISOString().split("T")[0];
-      const statsRef = dbFloorRef.collection("barcodeSyncStats").doc(dateStr);
-      await statsRef.set({
-        date: dateStr,
-        totalVoidReceived: admin.firestore.FieldValue.increment(processedResults.length),
-        voidSuccessCount: admin.firestore.FieldValue.increment(processedResults.filter(r => r.status === "voided").length),
-        lastVoidSyncAt: admin.firestore.FieldValue.serverTimestamp()
-      }, { merge: true });
+      // Group void data by date & update syncDailyStats
+      const dataByDate = {};
+      processedResults.forEach(item => {
+        let datePart = "";
+        if (item.timestamp) {
+          datePart = String(item.timestamp).split("T")[0];
+        }
+        if (!datePart) {
+          datePart = new Date().toISOString().split("T")[0];
+        }
+
+        if (!dataByDate[datePart]) {
+          dataByDate[datePart] = {
+            voidCount: 0,
+            items: []
+          };
+        }
+
+        dataByDate[datePart].voidCount++;
+        dataByDate[datePart].items.push(item);
+      });
+
+      // Write void stats to Firestore (syncDailyStats)
+      for (const [dateId, stats] of Object.entries(dataByDate)) {
+        const statsRef = dbFloorRef.collection("syncDailyStats").doc(dateId);
+        await statsRef.set({
+          date: dateId,
+          voidCount: admin.firestore.FieldValue.increment(stats.voidCount),
+          items: admin.firestore.FieldValue.arrayUnion(...stats.items),
+          lastSyncedAt: admin.firestore.FieldValue.serverTimestamp()
+        }, { merge: true });
+      }
 
       res.status(200).json({
         success: true,

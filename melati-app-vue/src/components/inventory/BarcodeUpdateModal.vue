@@ -23,7 +23,7 @@
                   @click="switchMode(false)"
                 >
                   <i class="bi bi-arrow-left-right me-1"></i>
-                  Pindah Barang (Sales)
+                  Pindah Barang
                 </button>
                 <button
                   type="button"
@@ -32,18 +32,8 @@
                   @click="switchMode(true)"
                 >
                   <i class="bi bi-box-seam me-1"></i>
-                  Input Barang Baru (Tim Input)
+                  Input Barcode Baru
                 </button>
-              </div>
-              <div class="form-text small mt-1" :class="isInputBaruMode ? 'text-muted' : 'text-muted'">
-                <span v-if="!isInputBaruMode">
-                  <i class="bi bi-shield-check me-1"></i>
-                  <strong>Mode Sales:</strong> Barcode wajib terdaftar di sistem. Mencegah salah scan.
-                </span>
-                <span v-else>
-                  <i class="bi bi-key-fill me-1"></i>
-                  <strong>Mode Tim Input:</strong> Menambahkan data barcode baru ke sistem.
-                </span>
               </div>
             </div>
 
@@ -84,7 +74,7 @@
             </div>
 
             <div class="mb-3">
-              <label class="form-label small fw-bold text-secondary">Scan / Paste Barcode</label>
+              <label class="form-label small fw-bold text-secondary">Scan Barcode</label>
               <textarea
                 v-model="barcodes"
                 class="form-control form-control-sm border-2 rounded-2"
