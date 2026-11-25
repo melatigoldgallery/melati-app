@@ -59,6 +59,18 @@ export const syncDesktopSales = onRequest(
         barcodeStateMap[uniqueBarcodes[idx]] = snap.exists ? snap.data() : null;
       });
 
+      // Periksa barcodesHistory jika ada barcode yang tidak ditemukan di active barcodes
+      const missingBarcodes = uniqueBarcodes.filter(bc => !barcodeStateMap[bc]);
+      if (missingBarcodes.length > 0) {
+        const histRefs = missingBarcodes.map(bc => dbFloorRef.collection("barcodesHistory").doc(bc));
+        const histSnaps = await db.getAll(...histRefs);
+        histSnaps.forEach((histSnap, idx) => {
+          if (histSnap.exists) {
+            barcodeStateMap[missingBarcodes[idx]] = histSnap.data();
+          }
+        });
+      }
+
       // Kelompokkan data untuk proses
       const matchBarcodes = [];
       const discrepancyBarcodes = [];
@@ -84,16 +96,30 @@ export const syncDesktopSales = onRequest(
 
       logger.info(`Sales Sync breakdown: match=${matchBarcodes.length}, discrepancy=${discrepancyBarcodes.length}, ignored=${ignoredBarcodes.length}`);
 
-      // 3. Jalankan Transaksi Mutasi untuk data yang MATCH
-      if (matchBarcodes.length > 0) {
-        const mutateItems = matchBarcodes.map(item => ({
+      // 3. Jalankan Transaksi Mutasi untuk SEMUA barcode yang terjual (Display maupun lokasi lain seperti Posting, Brankas)
+      const itemsByOrigin = {};
+      matchBarcodes.forEach(item => {
+        const origin = "barang-display";
+        if (!itemsByOrigin[origin]) itemsByOrigin[origin] = [];
+        itemsByOrigin[origin].push(item);
+      });
+
+      discrepancyBarcodes.forEach(({ item, currentLocation }) => {
+        const origin = currentLocation || "barang-display";
+        if (!itemsByOrigin[origin]) itemsByOrigin[origin] = [];
+        itemsByOrigin[origin].push(item);
+      });
+
+      for (const [origin, items] of Object.entries(itemsByOrigin)) {
+        if (items.length === 0) continue;
+        const mutateItems = items.map(item => ({
           barcode: item.barcode,
           detailType: barcodeStateMap[item.barcode]?.detailType || "",
           category: barcodeStateMap[item.barcode]?.category || ""
         }));
 
         await db.runTransaction(async (t) => {
-          const notesText = `Auto-Sync Penjualan Kasir Desktop. No Faktur: ${matchBarcodes.map(i => i.invoice_no).join(", ")}`;
+          const notesText = `Auto-Sync Penjualan Kasir Desktop (Asal: ${origin}). No Faktur: ${items.map(i => i.invoice_no).join(", ")}`;
           await executeMutationLogic(
             t, 
             dbFloorRef, 
@@ -101,7 +127,7 @@ export const syncDesktopSales = onRequest(
             "laku", 
             "Sync Agent Sales", 
             notesText, 
-            "barang-display",
+            origin,
             "",
             "",
             false,
@@ -111,7 +137,7 @@ export const syncDesktopSales = onRequest(
         });
       }
 
-      // 4. Jalankan Transaksi/Batch write untuk discrepancy docs
+      // 4. Catat discrepancy untuk audit log, dengan status langsung auto-resolved
       if (discrepancyBarcodes.length > 0) {
         const batch = db.batch();
         discrepancyBarcodes.forEach(({ item, currentLocation }) => {
@@ -125,10 +151,10 @@ export const syncDesktopSales = onRequest(
             namaSales: item.nama_sales,
             webLocation: currentLocation,
             detectedAt: admin.firestore.FieldValue.serverTimestamp(),
-            resolved: false,
-            resolvedAt: null,
-            resolvedBy: null,
-            resolutionNote: null
+            resolved: true,
+            resolvedAt: admin.firestore.FieldValue.serverTimestamp(),
+            resolvedBy: "Auto-Sync Desktop",
+            resolutionNote: `Terjual di Desktop saat tercatat di lokasi ${currentLocation}. Otomatis dimutasi ke Laku.`
           }, { merge: true });
         });
         await batch.commit();

@@ -1,88 +1,101 @@
-﻿<template>
+<template>
   <div class="page-content">
-    <div class="page-header">
-      <h1>
-        <i class="bi bi-alarm me-2 text-dark"></i>
-        Setting Jam Absensi
-      </h1>
-      <nav aria-label="breadcrumb">
-        <ol class="breadcrumb">
-          <li class="breadcrumb-item"><router-link to="/dashboard">Home</router-link></li>
-          <li class="breadcrumb-item"><router-link to="/pengaturan/users">Pengaturan</router-link></li>
-          <li class="breadcrumb-item active" aria-current="page">Jam Absensi</li>
-        </ol>
-      </nav>
+    <div class="page-header mb-4">
+      <div class="d-flex align-items-center justify-content-between flex-wrap gap-2">
+        <div>
+          <h1 class="h3 fw-bold text-slate-900 mb-1">
+            <i class="bi bi-alarm me-2 text-primary"></i>
+            Setting Jam Absensi
+          </h1>
+          <p class="text-muted small mb-0">Kelola batas waktu toleransi keterlambatan dan kebijakan verifikasi biometrik wajah.</p>
+        </div>
+        <nav aria-label="breadcrumb">
+          <ol class="breadcrumb mb-0">
+            <li class="breadcrumb-item"><router-link to="/dashboard">Home</router-link></li>
+            <li class="breadcrumb-item"><router-link to="/pengaturan/users">Pengaturan</router-link></li>
+            <li class="breadcrumb-item active" aria-current="page">Jam Absensi</li>
+          </ol>
+        </nav>
+      </div>
     </div>
 
     <div class="content-wrapper">
-      <div class="card settings-card">
-        <div class="settings-header p-3">
-          <h5 class="mb-0">
-            <i class="fas fa-cog me-2"></i>
-            Pengaturan Sistem Absensi
-          </h5>
-        </div>
-
-        <div class="settings-body">
+      <div class="card settings-surface border-0 shadow-sm">
+        <div class="card-body p-4 p-lg-5">
           <div v-if="loading" class="text-center py-5">
             <div class="spinner-border text-primary" role="status"></div>
+            <p class="text-muted small mt-2 mb-0">Memuat konfigurasi absensi...</p>
           </div>
 
           <template v-else>
-            <div class="time-input-group">
-              <div class="section-header mb-4">
-                <h6 class="mb-1">
-                  <i class="fas fa-clock me-2"></i>
-                  Batas Jam Keterlambatan
-                </h6>
-                <p class="text-muted small mb-0">
-                  Atur waktu maksimal toleransi keterlambatan untuk setiap tipe karyawan dan shift
+            <!-- SECTION 1: BATAS TOLERANSI JAM MASUK -->
+            <section class="settings-section mb-5">
+              <div class="section-title-wrap mb-4">
+                <div class="d-flex align-items-center gap-2 mb-1">
+                  <span class="section-icon-badge">
+                    <i class="fas fa-clock text-primary"></i>
+                  </span>
+                  <h5 class="fw-bold mb-0 text-slate-900">Batas Toleransi Keterlambatan</h5>
+                </div>
+                <p class="text-muted small mb-0 ps-icon-offset">
+                  Tentukan batas jam maksimal scan masuk sebelum karyawan dihitung terlambat untuk masing-masing shift.
                 </p>
               </div>
 
-              <div class="row g-3">
-                <div class="col-md-6">
-                  <div class="employee-type-card h-100">
-                    <div class="card-header-custom">
-                      <i class="fas fa-user me-2"></i>
-                      <span>STAFF</span>
+              <div class="row g-4">
+                <!-- Card Staff -->
+                <div class="col-lg-6 col-12">
+                  <div class="role-schedule-card h-100">
+                    <div class="role-header d-flex align-items-center justify-content-between">
+                      <div class="d-flex align-items-center gap-2">
+                        <span class="role-badge role-badge-staff">
+                          <i class="fas fa-user-tie me-1"></i> Staff
+                        </span>
+                      </div>
+                      <span class="badge bg-light text-secondary border">2 Shift Aktif</span>
                     </div>
-                    <div class="card-body-custom">
+
+                    <div class="role-body p-3 p-md-4">
                       <div class="row g-3">
-                        <div class="col-md-6">
-                          <div class="time-field">
-                            <label>
-                              <i class="fas fa-sun text-warning"></i>
-                              Shift Pagi
-                            </label>
-                            <input
-                              v-model="form.staff.morning"
-                              type="time"
-                              class="form-control"
-                              @keydown.enter.prevent="save"
-                            />
-                            <small>
-                              <i class="fas fa-info-circle"></i>
-                              Masuk: 08:45
-                            </small>
+                        <div class="col-sm-6 col-12">
+                          <div class="shift-time-box">
+                            <div class="shift-label">
+                              <i class="fas fa-sun text-warning me-1"></i>
+                              <span>Shift Pagi</span>
+                            </div>
+                            <div class="time-input-wrap">
+                              <input
+                                v-model="form.staff.morning"
+                                type="time"
+                                class="form-control time-input"
+                                @keydown.enter.prevent="save"
+                              />
+                            </div>
+                            <div class="reference-time">
+                              <i class="fas fa-bullseye me-1 text-muted"></i>
+                              <span>Jam Acuan: <strong>08:45</strong></span>
+                            </div>
                           </div>
                         </div>
-                        <div class="col-md-6">
-                          <div class="time-field">
-                            <label>
-                              <i class="fas fa-moon text-info"></i>
-                              Shift Sore
-                            </label>
-                            <input
-                              v-model="form.staff.afternoon"
-                              type="time"
-                              class="form-control"
-                              @keydown.enter.prevent="save"
-                            />
-                            <small>
-                              <i class="fas fa-info-circle"></i>
-                              Masuk: 14:20
-                            </small>
+
+                        <div class="col-sm-6 col-12">
+                          <div class="shift-time-box">
+                            <div class="shift-label">
+                              <i class="fas fa-moon text-info me-1"></i>
+                              <span>Shift Sore</span>
+                            </div>
+                            <div class="time-input-wrap">
+                              <input
+                                v-model="form.staff.afternoon"
+                                type="time"
+                                class="form-control time-input"
+                                @keydown.enter.prevent="save"
+                              />
+                            </div>
+                            <div class="reference-time">
+                              <i class="fas fa-bullseye me-1 text-muted"></i>
+                              <span>Jam Acuan: <strong>14:20</strong></span>
+                            </div>
                           </div>
                         </div>
                       </div>
@@ -90,48 +103,59 @@
                   </div>
                 </div>
 
-                <div class="col-md-6">
-                  <div class="employee-type-card h-100">
-                    <div class="card-header-custom">
-                      <i class="fas fa-broom me-2"></i>
-                      <span>OFFICE BOY</span>
+                <!-- Card Office Boy -->
+                <div class="col-lg-6 col-12">
+                  <div class="role-schedule-card h-100">
+                    <div class="role-header d-flex align-items-center justify-content-between">
+                      <div class="d-flex align-items-center gap-2">
+                        <span class="role-badge role-badge-ob">
+                          <i class="fas fa-broom me-1"></i> Office Boy
+                        </span>
+                      </div>
+                      <span class="badge bg-light text-secondary border">2 Shift Aktif</span>
                     </div>
-                    <div class="card-body-custom">
+
+                    <div class="role-body p-3 p-md-4">
                       <div class="row g-3">
-                        <div class="col-md-6">
-                          <div class="time-field">
-                            <label>
-                              <i class="fas fa-sun text-warning"></i>
-                              Shift Pagi
-                            </label>
-                            <input
-                              v-model="form.ob.morning"
-                              type="time"
-                              class="form-control"
-                              @keydown.enter.prevent="save"
-                            />
-                            <small>
-                              <i class="fas fa-info-circle"></i>
-                              Masuk: 07:30
-                            </small>
+                        <div class="col-sm-6 col-12">
+                          <div class="shift-time-box">
+                            <div class="shift-label">
+                              <i class="fas fa-sun text-warning me-1"></i>
+                              <span>Shift Pagi</span>
+                            </div>
+                            <div class="time-input-wrap">
+                              <input
+                                v-model="form.ob.morning"
+                                type="time"
+                                class="form-control time-input"
+                                @keydown.enter.prevent="save"
+                              />
+                            </div>
+                            <div class="reference-time">
+                              <i class="fas fa-bullseye me-1 text-muted"></i>
+                              <span>Jam Acuan: <strong>07:30</strong></span>
+                            </div>
                           </div>
                         </div>
-                        <div class="col-md-6">
-                          <div class="time-field">
-                            <label>
-                              <i class="fas fa-moon text-info"></i>
-                              Shift Sore
-                            </label>
-                            <input
-                              v-model="form.ob.afternoon"
-                              type="time"
-                              class="form-control"
-                              @keydown.enter.prevent="save"
-                            />
-                            <small>
-                              <i class="fas fa-info-circle"></i>
-                              Masuk: 13:45
-                            </small>
+
+                        <div class="col-sm-6 col-12">
+                          <div class="shift-time-box">
+                            <div class="shift-label">
+                              <i class="fas fa-moon text-info me-1"></i>
+                              <span>Shift Sore</span>
+                            </div>
+                            <div class="time-input-wrap">
+                              <input
+                                v-model="form.ob.afternoon"
+                                type="time"
+                                class="form-control time-input"
+                                @keydown.enter.prevent="save"
+                              />
+                            </div>
+                            <div class="reference-time">
+                              <i class="fas fa-bullseye me-1 text-muted"></i>
+                              <span>Jam Acuan: <strong>13:45</strong></span>
+                            </div>
                           </div>
                         </div>
                       </div>
@@ -139,195 +163,285 @@
                   </div>
                 </div>
               </div>
-            </div>
+            </section>
 
-            <div class="time-input-group">
-              <div class="section-header mb-4">
-                <h6 class="mb-1">
-                  <i class="fas fa-face-smile me-2"></i>
-                  Verifikasi Wajah
-                </h6>
-                <p class="text-muted small mb-0">Kontrol keamanan sistem absensi dengan verifikasi wajah karyawan</p>
+            <!-- SECTION 2: VERIFIKASI WAJAH -->
+            <section class="settings-section pt-4 border-top">
+              <div class="section-title-wrap mb-4">
+                <div class="d-flex align-items-center gap-2 mb-1">
+                  <span class="section-icon-badge">
+                    <i class="fas fa-shield-alt text-primary"></i>
+                  </span>
+                  <h5 class="fw-bold mb-0 text-slate-900">Kebijakan Verifikasi Wajah</h5>
+                </div>
+                <p class="text-muted small mb-0 ps-icon-offset">
+                  Validasi biometrik wajah untuk mencegah kecurangan dan memastikan karyawan hadir secara fisik di depan scanner.
+                </p>
               </div>
 
-              <div class="master-toggle-section mb-4">
-                <div class="card border-0 shadow-sm">
-                  <div class="card-body p-4">
-                    <div class="d-flex align-items-center mb-3">
-                      <div class="flex-grow-1">
-                        <h6 class="mb-2 fw-bold">
-                          <i class="fas fa-power-off text-primary me-2"></i>
-                          Master Control
-                        </h6>
-                        <p class="text-muted small mb-0">Aktifkan atau nonaktifkan seluruh sistem verifikasi wajah</p>
-                      </div>
-                      <div class="form-check form-switch" style="font-size: 1.8rem">
-                        <input
-                          v-model="form.faceVerification.enabled"
-                          class="form-check-input"
-                          type="checkbox"
-                          role="switch"
-                          style="width: 1.5em; height: 1em; cursor: pointer"
-                          @change="onMasterToggleChange"
-                        />
-                      </div>
-                    </div>
-
-                    <div class="status-indicator">
-                      <div v-if="form.faceVerification.enabled" class="badge-container bg-success-subtle">
-                        <i class="fas fa-check-circle text-success me-2"></i>
-                        <span class="text-success fw-semibold">Verifikasi Wajah AKTIF</span>
-                      </div>
-                      <div v-else class="badge-container bg-danger-subtle">
-                        <i class="fas fa-times-circle text-danger me-2"></i>
-                        <span class="text-danger fw-semibold">Verifikasi Wajah NONAKTIF</span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div v-if="form.faceVerification.enabled" class="rules-section">
-                <h6 class="mb-3 fw-semibold">
-                  <i class="fas fa-sliders-h text-primary me-2"></i>
-                  Konfigurasi Aktivasi
-                </h6>
-                <p class="text-muted small mb-3">Tentukan kapan verifikasi wajah akan diminta saat proses absensi</p>
-
-                <div class="table-responsive">
-                  <table class="table table-hover align-middle">
-                    <thead class="table-light">
-                      <tr>
-                        <th width="30%" class="fw-semibold">Tipe Scan</th>
-                        <th width="35%" class="text-center fw-semibold">
-                          <i class="fas fa-sun text-warning me-1"></i>
-                          Shift Pagi
-                        </th>
-                        <th width="35%" class="text-center fw-semibold">
-                          <i class="fas fa-moon text-info me-1"></i>
-                          Shift Sore
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <tr>
-                        <td class="ps-3">
-                          <div class="d-flex align-items-center">
-                            <div class="icon-box bg-success-subtle me-2">
-                              <i class="fas fa-sign-in-alt text-success"></i>
-                            </div>
-                            <span class="fw-medium">Scan Masuk</span>
-                          </div>
-                        </td>
-                        <td class="text-center">
-                          <div class="form-check form-switch d-inline-flex align-items-center">
-                            <input
-                              v-model="form.faceVerification.rules.checkIn.morning"
-                              class="form-check-input me-2"
-                              type="checkbox"
-                              style="cursor: pointer"
-                            />
-                            <label class="form-check-label">Aktif</label>
-                          </div>
-                        </td>
-                        <td class="text-center">
-                          <div class="form-check form-switch d-inline-flex align-items-center">
-                            <input
-                              v-model="form.faceVerification.rules.checkIn.afternoon"
-                              class="form-check-input me-2"
-                              type="checkbox"
-                              style="cursor: pointer"
-                            />
-                            <label class="form-check-label">Aktif</label>
-                          </div>
-                        </td>
-                      </tr>
-
-                      <tr>
-                        <td class="ps-3">
-                          <div class="d-flex align-items-center">
-                            <div class="icon-box bg-danger-subtle me-2">
-                              <i class="fas fa-sign-out-alt text-danger"></i>
-                            </div>
-                            <span class="fw-medium">Scan Pulang</span>
-                          </div>
-                        </td>
-                        <td class="text-center">
-                          <div class="form-check form-switch d-inline-flex align-items-center">
-                            <input
-                              v-model="form.faceVerification.rules.checkOut.morning"
-                              class="form-check-input me-2"
-                              type="checkbox"
-                              style="cursor: pointer"
-                            />
-                            <label class="form-check-label">Aktif</label>
-                          </div>
-                        </td>
-                        <td class="text-center">
-                          <div class="form-check form-switch d-inline-flex align-items-center">
-                            <input
-                              v-model="form.faceVerification.rules.checkOut.afternoon"
-                              class="form-check-input me-2"
-                              type="checkbox"
-                              style="cursor: pointer"
-                            />
-                            <label class="form-check-label">Aktif</label>
-                          </div>
-                        </td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-
-                <div class="alert alert-info border-0 shadow-sm mb-0">
-                  <div class="d-flex">
-                    <i class="fas fa-lightbulb fs-5 me-3 text-info"></i>
+              <!-- 3 Kolom Biometrik Wajah -->
+              <div class="row g-3 g-xl-4 mb-4">
+                <!-- Kolom 1: Master Biometrik Wajah -->
+                <div class="col-lg-4 col-12">
+                  <div class="settings-subcard h-100 d-flex flex-column justify-content-between">
                     <div>
-                      <h6 class="alert-heading mb-2">Rekomendasi Keamanan</h6>
-                      <ul class="mb-0 small ps-3">
-                        <li class="mb-1">
-                          <strong>Disarankan:</strong>
-                          Aktifkan untuk
-                          <strong>Scan Masuk Shift Pagi</strong>
-                          untuk keamanan maksimal
-                        </li>
-                        <li class="mb-1">Jika master toggle OFF, semua verifikasi wajah akan otomatis di-bypass</li>
-                        <li class="mb-0">
-                          Perubahan berlaku
-                          <strong>real-time</strong>
-                          di semua perangkat absensi
-                        </li>
-                      </ul>
+                      <div class="d-flex align-items-center justify-content-between mb-3">
+                        <div class="d-flex align-items-center gap-2">
+                          <span class="subcard-icon-badge" :class="{ active: form.faceVerification.enabled }">
+                            <i class="fas fa-camera"></i>
+                          </span>
+                          <div>
+                            <h6 class="fw-bold text-slate-900 mb-0">Master Biometrik</h6>
+                            <span class="text-muted text-xs">Kontrol sistem absensi</span>
+                          </div>
+                        </div>
+                        <div class="form-check form-switch p-0 m-0">
+                          <input
+                            v-model="form.faceVerification.enabled"
+                            class="form-check-input custom-switch m-0"
+                            type="checkbox"
+                            role="switch"
+                            @change="onMasterToggleChange"
+                          />
+                        </div>
+                      </div>
+
+                      <div class="status-summary-box p-3 rounded-2 mb-3" :class="form.faceVerification.enabled ? 'status-box-active' : 'status-box-inactive'">
+                        <div class="d-flex align-items-center justify-content-between mb-2">
+                          <span class="status-indicator-label text-xs fw-semibold text-slate-700">Status Sistem</span>
+                          <span v-if="form.faceVerification.enabled" class="status-pill status-pill-active">
+                            <span class="pulse-dot"></span> Aktif
+                          </span>
+                          <span v-else class="status-pill status-pill-inactive">
+                            Nonaktif
+                          </span>
+                        </div>
+                        <p class="small mb-0 text-slate-600 leading-relaxed">
+                          {{ form.faceVerification.enabled 
+                              ? 'Pemeriksaan biometrik wajah berjalan otomatis pada scanner toko.' 
+                              : 'Verifikasi wajah dinonaktifkan. Seluruh absensi diproses langsung via barcode.' }}
+                        </p>
+                      </div>
+
+                      <div class="specs-list small text-slate-600">
+                        <div class="d-flex align-items-center gap-2 mb-2">
+                          <i class="fas fa-check-circle text-xs" :class="form.faceVerification.enabled ? 'text-success' : 'text-slate-300'"></i>
+                          <span>Sinkronisasi otomatis real-time</span>
+                        </div>
+                        <div class="d-flex align-items-center gap-2 mb-2">
+                          <i class="fas fa-check-circle text-xs" :class="form.faceVerification.enabled ? 'text-success' : 'text-slate-300'"></i>
+                          <span>Deteksi wajah & anti-titip absen</span>
+                        </div>
+                        <div class="d-flex align-items-center gap-2">
+                          <i class="fas fa-check-circle text-xs" :class="form.faceVerification.enabled ? 'text-success' : 'text-slate-300'"></i>
+                          <span>Kamera otomatis di scanner presensi</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="subcard-footer pt-3 mt-3 border-top text-xs text-muted">
+                      <i class="fas fa-info-circle me-1"></i>
+                      <span>Nonaktifkan hanya jika kamera scanner mengalami kendala.</span>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Kolom 2: Jadwal Wajib Verifikasi Wajah -->
+                <div class="col-lg-4 col-12">
+                  <div class="settings-subcard h-100 d-flex flex-column justify-content-between" :class="{ 'is-disabled': !form.faceVerification.enabled }">
+                    <div>
+                      <div class="d-flex align-items-center justify-content-between mb-3">
+                        <div class="d-flex align-items-center gap-2">
+                          <span class="subcard-icon-badge">
+                            <i class="fas fa-calendar-check text-primary"></i>
+                          </span>
+                          <div>
+                            <h6 class="fw-bold text-slate-900 mb-0">Jadwal Shift Wajib</h6>
+                            <span class="text-muted text-xs">Pilih shift aktivasi kamera</span>
+                          </div>
+                        </div>
+                        <span class="badge bg-slate-100 text-slate-700 border text-xs">
+                          {{ activeRulesCount }} Shift Aktif
+                        </span>
+                      </div>
+
+                      <div class="rules-container">
+                        <!-- Scan Masuk Group -->
+                        <div class="rule-block mb-3">
+                          <div class="d-flex align-items-center justify-content-between mb-1">
+                            <span class="scan-type-pill scan-type-in">
+                              <i class="fas fa-sign-in-alt me-1"></i> Scan Masuk
+                            </span>
+                            <span class="text-muted text-xs">Kedatangan</span>
+                          </div>
+                          <div class="row g-2 mt-1">
+                            <div class="col-6">
+                              <label class="toggle-card" :class="{ selected: form.faceVerification.rules.checkIn.morning && form.faceVerification.enabled }">
+                                <input
+                                  v-model="form.faceVerification.rules.checkIn.morning"
+                                  type="checkbox"
+                                  class="d-none"
+                                  :disabled="!form.faceVerification.enabled"
+                                />
+                                <div class="toggle-card-content">
+                                  <div class="d-flex align-items-center justify-content-between mb-1">
+                                    <span class="fw-semibold small text-slate-800">Pagi</span>
+                                    <i class="fas" :class="form.faceVerification.rules.checkIn.morning && form.faceVerification.enabled ? 'fa-check-circle text-success' : 'fa-circle text-muted'"></i>
+                                  </div>
+                                  <span class="toggle-status-text">{{ form.faceVerification.rules.checkIn.morning && form.faceVerification.enabled ? 'Wajib Wajah' : 'Bypass' }}</span>
+                                </div>
+                              </label>
+                            </div>
+                            <div class="col-6">
+                              <label class="toggle-card" :class="{ selected: form.faceVerification.rules.checkIn.afternoon && form.faceVerification.enabled }">
+                                <input
+                                  v-model="form.faceVerification.rules.checkIn.afternoon"
+                                  type="checkbox"
+                                  class="d-none"
+                                  :disabled="!form.faceVerification.enabled"
+                                />
+                                <div class="toggle-card-content">
+                                  <div class="d-flex align-items-center justify-content-between mb-1">
+                                    <span class="fw-semibold small text-slate-800">Sore</span>
+                                    <i class="fas" :class="form.faceVerification.rules.checkIn.afternoon && form.faceVerification.enabled ? 'fa-check-circle text-success' : 'fa-circle text-muted'"></i>
+                                  </div>
+                                  <span class="toggle-status-text">{{ form.faceVerification.rules.checkIn.afternoon && form.faceVerification.enabled ? 'Wajib Wajah' : 'Bypass' }}</span>
+                                </div>
+                              </label>
+                            </div>
+                          </div>
+                        </div>
+
+                        <!-- Scan Pulang Group -->
+                        <div class="rule-block">
+                          <div class="d-flex align-items-center justify-content-between mb-1">
+                            <span class="scan-type-pill scan-type-out">
+                              <i class="fas fa-sign-out-alt me-1"></i> Scan Pulang
+                            </span>
+                            <span class="text-muted text-xs">Kepulangan</span>
+                          </div>
+                          <div class="row g-2 mt-1">
+                            <div class="col-6">
+                              <label class="toggle-card" :class="{ selected: form.faceVerification.rules.checkOut.morning && form.faceVerification.enabled }">
+                                <input
+                                  v-model="form.faceVerification.rules.checkOut.morning"
+                                  type="checkbox"
+                                  class="d-none"
+                                  :disabled="!form.faceVerification.enabled"
+                                />
+                                <div class="toggle-card-content">
+                                  <div class="d-flex align-items-center justify-content-between mb-1">
+                                    <span class="fw-semibold small text-slate-800">Pagi</span>
+                                    <i class="fas" :class="form.faceVerification.rules.checkOut.morning && form.faceVerification.enabled ? 'fa-check-circle text-success' : 'fa-circle text-muted'"></i>
+                                  </div>
+                                  <span class="toggle-status-text">{{ form.faceVerification.rules.checkOut.morning && form.faceVerification.enabled ? 'Wajib Wajah' : 'Bypass' }}</span>
+                                </div>
+                              </label>
+                            </div>
+                            <div class="col-6">
+                              <label class="toggle-card" :class="{ selected: form.faceVerification.rules.checkOut.afternoon && form.faceVerification.enabled }">
+                                <input
+                                  v-model="form.faceVerification.rules.checkOut.afternoon"
+                                  type="checkbox"
+                                  class="d-none"
+                                  :disabled="!form.faceVerification.enabled"
+                                />
+                                <div class="toggle-card-content">
+                                  <div class="d-flex align-items-center justify-content-between mb-1">
+                                    <span class="fw-semibold small text-slate-800">Sore</span>
+                                    <i class="fas" :class="form.faceVerification.rules.checkOut.afternoon && form.faceVerification.enabled ? 'fa-check-circle text-success' : 'fa-circle text-muted'"></i>
+                                  </div>
+                                  <span class="toggle-status-text">{{ form.faceVerification.rules.checkOut.afternoon && form.faceVerification.enabled ? 'Wajib Wajah' : 'Bypass' }}</span>
+                                </div>
+                              </label>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="subcard-footer pt-3 mt-3 border-top text-xs text-muted">
+                      <i class="fas fa-lightbulb text-warning me-1"></i>
+                      <span>Rekomendasi toko: minimal aktif <strong>Scan Masuk Pagi</strong>.</span>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Kolom 3: Tingkat Kemiripan Wajah -->
+                <div class="col-lg-4 col-12">
+                  <div class="settings-subcard h-100 d-flex flex-column justify-content-between" :class="{ 'is-disabled': !form.faceVerification.enabled }">
+                    <div>
+                      <div class="d-flex align-items-center justify-content-between mb-3">
+                        <div class="d-flex align-items-center gap-2">
+                          <span class="subcard-icon-badge">
+                            <i class="fas fa-bullseye text-primary"></i>
+                          </span>
+                          <div>
+                            <h6 class="fw-bold text-slate-900 mb-0">Tingkat Kemiripan</h6>
+                            <span class="text-muted text-xs">Ambang batas biometrik</span>
+                          </div>
+                        </div>
+                        <span class="threshold-pill" :class="form.faceVerification.enabled ? thresholdBadgeClass : 'pill-disabled'">
+                          {{ form.faceVerification.similarityThreshold }}%
+                        </span>
+                      </div>
+
+                      <div class="slider-wrapper my-3">
+                        <input
+                          v-model.number="form.faceVerification.similarityThreshold"
+                          type="range"
+                          class="form-range custom-range"
+                          min="40"
+                          max="80"
+                          step="1"
+                          :disabled="!form.faceVerification.enabled"
+                        />
+                        <div class="slider-labels d-flex justify-content-between mt-1">
+                          <span class="slider-mark">40% <small>(Longgar)</small></span>
+                          <span class="slider-mark slider-mark-rec">55% - 60% <small>(Ideal)</small></span>
+                          <span class="slider-mark">80% <small>(Ketat)</small></span>
+                        </div>
+                      </div>
+
+                      <div class="threshold-desc-box p-3 rounded-2 mt-3">
+                        <div class="d-flex align-items-start gap-2">
+                          <i :class="form.faceVerification.enabled ? thresholdIconClass : 'fas fa-info-circle text-muted'" class="mt-1"></i>
+                          <p class="small mb-0 text-slate-700 leading-relaxed">
+                            {{ form.faceVerification.enabled ? thresholdDescription : 'Aktifkan Master Biometrik untuk mengatur toleransi kemiripan wajah.' }}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="subcard-footer pt-3 mt-3 border-top text-xs text-muted">
+                      <i class="fas fa-shield-alt text-primary me-1"></i>
+                      <span>Standar akurasi 1:1 mencegah salah verifikasi antar staf.</span>
                     </div>
                   </div>
                 </div>
               </div>
+            </section>
 
-              <div v-else class="alert alert-warning border-0 shadow-sm mb-0">
-                <div class="d-flex">
-                  <i class="fas fa-exclamation-triangle fs-5 me-3 text-warning"></i>
-                  <div>
-                    <h6 class="alert-heading mb-2">Peringatan Keamanan</h6>
-                    <p class="mb-0">
-                      Verifikasi wajah saat ini
-                      <strong>dinonaktifkan</strong>
-                      . Semua proses absensi akan dilakukan
-                      <strong>TANPA verifikasi wajah</strong>
-                      . Aktifkan kembali untuk meningkatkan keamanan sistem absensi.
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div class="d-flex justify-content-end gap-3 mt-4 pt-3 border-top">
-              <button type="button" class="btn btn-outline-secondary px-4" :disabled="saving" @click="resetToDefault">
+            <!-- ACTION FOOTER -->
+            <div class="action-footer mt-5 pt-4 border-top d-flex align-items-center justify-content-between flex-wrap gap-3">
+              <button
+                type="button"
+                class="btn btn-secondary-subtle px-3 py-2"
+                :disabled="saving"
+                @click="resetToDefault"
+              >
                 <i class="fas fa-undo-alt me-2"></i>
                 Reset ke Default
               </button>
-              <button type="button" class="btn btn-primary px-4 shadow-sm" :disabled="saving" @click="save">
+
+              <button
+                type="button"
+                class="btn btn-primary-dark px-4 py-2 shadow-sm"
+                :disabled="saving"
+                @click="save"
+              >
                 <span v-if="saving" class="spinner-border spinner-border-sm me-2"></span>
-                <i v-else class="fas fa-save me-2"></i>
+                <i v-else class="fas fa-check-circle me-2"></i>
                 Simpan Pengaturan
               </button>
             </div>
@@ -336,19 +450,20 @@
       </div>
     </div>
 
+    <!-- SAVING OVERLAY -->
     <div class="loading-overlay" :class="{ active: saving }">
       <div class="text-center">
-        <div class="spinner-border text-primary" role="status" style="width: 3rem; height: 3rem">
+        <div class="spinner-border text-primary" role="status" style="width: 2.5rem; height: 2.5rem">
           <span class="visually-hidden">Loading...</span>
         </div>
-        <p class="mt-3 text-muted mb-0">Menyimpan pengaturan...</p>
+        <p class="mt-3 text-slate-800 fw-medium mb-0">Menyimpan konfigurasi...</p>
       </div>
     </div>
   </div>
 </template>
 
 <script setup>
-import { reactive, ref, onMounted, onBeforeUnmount } from "vue";
+import { reactive, ref, computed, onMounted, onBeforeUnmount } from "vue";
 import Swal from "sweetalert2";
 import { useAlert } from "@/composables/useAlert";
 import {
@@ -365,6 +480,7 @@ const DEFAULT_SETTINGS = {
   ob: { morning: "07:31", afternoon: "13:46" },
   faceVerification: {
     enabled: true,
+    similarityThreshold: 55,
     rules: {
       checkIn: { morning: true, afternoon: false },
       checkOut: { morning: false, afternoon: false },
@@ -375,6 +491,41 @@ const DEFAULT_SETTINGS = {
 const loading = ref(true);
 const saving = ref(false);
 const form = reactive(structuredClone(DEFAULT_SETTINGS));
+
+const thresholdBadgeClass = computed(() => {
+  const val = Number(form.faceVerification?.similarityThreshold) || 55;
+  if (val < 50) return "pill-warning";
+  if (val <= 65) return "pill-success";
+  return "pill-info";
+});
+
+const thresholdIconClass = computed(() => {
+  const val = Number(form.faceVerification?.similarityThreshold) || 55;
+  if (val < 50) return "fas fa-exclamation-triangle text-warning";
+  if (val <= 65) return "fas fa-check-circle text-success";
+  return "fas fa-shield-alt text-primary";
+});
+
+const thresholdDescription = computed(() => {
+  const val = Number(form.faceVerification?.similarityThreshold) || 55;
+  if (val < 50) {
+    return "Toleransi tinggi (longgar): Deteksi cepat, tetapi berisiko meloloskan orang lain jika ada kemiripan struktur wajah.";
+  }
+  if (val <= 65) {
+    return "Toleransi ideal (seimbang): Akurasi optimal untuk toko. Efektif mencegah salah verifikasi dan tetap nyaman bagi staf.";
+  }
+  return "Sangat ketat: Keamanan biometrik maksimal, namun memerlukan pencahayaan stabil dan posisi wajah tegak tepat di depan kamera.";
+});
+
+const activeRulesCount = computed(() => {
+  if (!form.faceVerification?.enabled) return 0;
+  let count = 0;
+  if (form.faceVerification?.rules?.checkIn?.morning) count++;
+  if (form.faceVerification?.rules?.checkIn?.afternoon) count++;
+  if (form.faceVerification?.rules?.checkOut?.morning) count++;
+  if (form.faceVerification?.rules?.checkOut?.afternoon) count++;
+  return count;
+});
 
 let unsubscribeSettings = null;
 
@@ -407,6 +558,7 @@ function applySettings(payload = {}) {
   form.ob.morning = s.ob.morning;
   form.ob.afternoon = s.ob.afternoon;
   form.faceVerification.enabled = !!s.faceVerification.enabled;
+  form.faceVerification.similarityThreshold = Number(s.faceVerification.similarityThreshold) || 55;
   form.faceVerification.rules.checkIn.morning = !!s.faceVerification.rules.checkIn.morning;
   form.faceVerification.rules.checkIn.afternoon = !!s.faceVerification.rules.checkIn.afternoon;
   form.faceVerification.rules.checkOut.morning = !!s.faceVerification.rules.checkOut.morning;
@@ -473,6 +625,10 @@ function buildFaceVerificationSummary(faceVerification) {
   if (faceVerification.rules.checkOut.afternoon)
     activeRules.push('<li><i class="fas fa-check text-success"></i> Scan Pulang - Shift Sore</li>');
 
+  activeRules.push(
+    `<li><i class="fas fa-bullseye text-primary"></i> Standar Kemiripan: <strong>${faceVerification.similarityThreshold || 55}%</strong></li>`
+  );
+
   if (!activeRules.length) {
     return '<p class="text-warning"><i class="fas fa-exclamation-circle"></i> <strong>AKTIF</strong> tapi tidak ada rule yang dicentang</p>';
   }
@@ -496,6 +652,7 @@ function buildPayload(updatedBy = "Admin") {
     },
     faceVerification: {
       enabled: form.faceVerification.enabled,
+      similarityThreshold: Number(form.faceVerification.similarityThreshold) || 55,
       rules: {
         checkIn: {
           morning: form.faceVerification.rules.checkIn.morning,
@@ -582,6 +739,7 @@ async function resetToDefault() {
         <li><i class="fas fa-user text-primary"></i> Staff Sore: <strong>${DEFAULT_SETTINGS.staff.afternoon}</strong></li>
         <li><i class="fas fa-broom text-info"></i> OB Pagi: <strong>${DEFAULT_SETTINGS.ob.morning}</strong></li>
         <li><i class="fas fa-broom text-info"></i> OB Sore: <strong>${DEFAULT_SETTINGS.ob.afternoon}</strong></li>
+        <li><i class="fas fa-bullseye text-primary"></i> Kemiripan Wajah: <strong>${DEFAULT_SETTINGS.faceVerification.similarityThreshold}%</strong></li>
       </ul>
     `,
     showCancelButton: true,
@@ -642,183 +800,447 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.settings-card {
-  border: none;
-  border-radius: 15px;
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.08);
-  overflow: hidden;
+/* ─── Surface & Base Layout ────────────────────────────────────────── */
+.settings-surface {
+  background: #ffffff;
+  border-radius: 16px;
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 4px 20px -4px rgba(15, 23, 42, 0.05);
 }
 
-.settings-header {
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+.text-slate-900 {
+  color: #0f172a;
+}
+.text-slate-800 {
+  color: #1e293b;
+}
+.text-slate-700 {
+  color: #334155;
+}
+.text-slate-600 {
+  color: #475569;
+}
+
+.section-icon-badge {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: #f1f5f9;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   font-size: 0.95rem;
 }
 
-.settings-header h5 {
-  margin: 0;
-  font-size: 1.25rem;
-  font-weight: 600;
-  color: #fff;
+.ps-icon-offset {
+  padding-left: 40px;
 }
 
-.settings-body {
-  padding: 2rem;
-}
-
-.section-header h6 {
-  color: #2c3e50;
-  font-weight: 700;
-  font-size: 1rem;
-}
-
-.time-input-group {
-  background: #fff;
-  border-radius: 12px;
-  padding: 1.5rem;
-  margin-bottom: 1.5rem;
-  border: 1px solid #e9ecef;
-}
-
-.employee-type-card {
-  background: #f8f9fa;
+/* ─── Role Schedule Cards ─────────────────────────────────────────── */
+.role-schedule-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
   border-radius: 12px;
   overflow: hidden;
-  border: 2px solid #e9ecef;
-  transition: all 0.3s ease;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
-.employee-type-card:hover {
-  border-color: #667eea;
-  box-shadow: 0 4px 15px rgba(102, 126, 234, 0.15);
-  transform: translateY(-2px);
+.role-schedule-card:hover {
+  border-color: #cbd5e1;
+  box-shadow: 0 4px 12px -2px rgba(15, 23, 42, 0.06);
 }
 
-.card-header-custom {
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+.role-header {
   padding: 1rem 1.25rem;
-  color: #fff;
-  font-weight: 600;
-  display: flex;
+  background: #fafbfc;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.role-badge {
+  display: inline-flex;
   align-items: center;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 0.25rem 0.65rem;
+  border-radius: 6px;
+  text-transform: uppercase;
 }
 
-.card-body-custom {
-  padding: 1.25rem;
+.role-badge-staff {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #dbeafe;
 }
 
-.time-field label {
+.role-badge-ob {
+  background: #f1f5f9;
+  color: #334155;
+  border: 1px solid #e2e8f0;
+}
+
+.shift-time-box {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 0.85rem 1rem;
+}
+
+.shift-label {
+  font-size: 0.8rem;
   font-weight: 600;
-  color: #495057;
+  color: #475569;
   margin-bottom: 0.5rem;
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  font-size: 0.875rem;
 }
 
-.time-field input {
+.time-input {
+  font-size: 1.2rem;
+  font-weight: 700;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: #0f172a;
+  background: #ffffff;
+  border: 1.5px solid #cbd5e1;
   border-radius: 8px;
-  border: 2px solid #e0e0e0;
-  padding: 0.625rem 0.875rem;
-  font-size: 0.95rem;
-  transition: all 0.3s ease;
-  font-weight: 500;
+  padding: 0.45rem 0.5rem;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
-.time-field input:focus {
-  border-color: #667eea;
-  box-shadow: 0 0 0 0.2rem rgba(102, 126, 234, 0.15);
+.time-input:focus {
+  border-color: #0f172a;
+  box-shadow: 0 0 0 3px rgba(15, 23, 42, 0.08);
+  outline: none;
 }
 
-.time-field small {
-  color: #6c757d;
+.reference-time {
   font-size: 0.75rem;
-  margin-top: 0.25rem;
+  color: #64748b;
+  margin-top: 0.45rem;
+  text-align: center;
+}
+
+/* ─── Master & Subcard Elements ───────────────────────────────────── */
+.text-xs {
+  font-size: 0.75rem;
+}
+
+.subcard-icon-badge {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  background: #f1f5f9;
+  color: #475569;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.95rem;
+  transition: all 0.2s ease;
+}
+
+.subcard-icon-badge.active {
+  background: #0f172a;
+  color: #ffffff;
+}
+
+.status-summary-box {
+  border: 1px solid #e2e8f0;
+  transition: all 0.2s ease;
+}
+
+.status-box-active {
+  border-color: #a7f3d0;
+  background: #f0fdf4;
+}
+
+.status-box-inactive {
+  border-color: #e2e8f0;
+  background: #f8fafc;
+}
+
+.subcard-footer {
+  border-color: #f1f5f9 !important;
+}
+
+.settings-subcard.is-disabled {
+  opacity: 0.6;
+  background-color: #fafbfc;
+}
+
+.settings-subcard.is-disabled .toggle-card {
+  pointer-events: none;
+  cursor: not-allowed;
+  background-color: #f8fafc;
+  border-color: #e2e8f0;
+}
+
+.pill-disabled {
+  background: #f1f5f9;
+  color: #94a3b8;
+  border: 1px solid #e2e8f0;
+}
+
+.bg-slate-100 {
+  background-color: #f1f5f9 !important;
+}
+
+.text-slate-700 {
+  color: #334155 !important;
+}
+
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.2rem 0.65rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.status-pill-active {
+  background: #ecfdf5;
+  color: #047857;
+  border: 1px solid #a7f3d0;
+}
+
+.status-pill-inactive {
+  background: #f1f5f9;
+  color: #64748b;
+  border: 1px solid #e2e8f0;
+}
+
+.pulse-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #10b981;
+  animation: pulse-ring 2s infinite ease-in-out;
+}
+
+@keyframes pulse-ring {
+  0% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.35;
+    transform: scale(0.85);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.custom-switch {
+  width: 2.75rem;
+  height: 1.5rem;
+  cursor: pointer;
+  background-color: #cbd5e1;
+  border-color: #cbd5e1;
+}
+
+.custom-switch:checked {
+  background-color: #0f172a;
+  border-color: #0f172a;
+}
+
+.custom-switch:focus {
+  border-color: #0f172a;
+  box-shadow: 0 0 0 3px rgba(15, 23, 42, 0.1);
+}
+
+/* ─── Verification Subcards & Rule Toggles ────────────────────────── */
+.settings-subcard {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 1.25rem;
+}
+
+.scan-type-pill {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.8rem;
+  font-weight: 600;
+  padding: 0.25rem 0.6rem;
+  border-radius: 6px;
+}
+
+.scan-type-in {
+  background: #ecfdf5;
+  color: #047857;
+  border: 1px solid #a7f3d0;
+}
+
+.scan-type-out {
+  background: #fef2f2;
+  color: #b91c1c;
+  border: 1px solid #fecaca;
+}
+
+.toggle-card {
+  display: block;
+  cursor: pointer;
+  border: 1.5px solid #e2e8f0;
+  border-radius: 9px;
+  padding: 0.75rem;
+  background: #ffffff;
+  transition: all 0.15s ease;
+  user-select: none;
+}
+
+.toggle-card:hover {
+  border-color: #cbd5e1;
+  background: #f8fafc;
+}
+
+.toggle-card.selected {
+  border-color: #0f172a;
+  background: #f8fafc;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+}
+
+.toggle-status-text {
+  font-size: 0.75rem;
+  color: #64748b;
   display: block;
 }
 
+.toggle-card.selected .toggle-status-text {
+  color: #0f172a;
+  font-weight: 600;
+}
+
+/* ─── Similarity Slider ───────────────────────────────────────────── */
+.threshold-pill {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.95rem;
+  font-weight: 700;
+  padding: 0.35rem 0.85rem;
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pill-success {
+  background: #ecfdf5;
+  color: #065f46;
+  border: 1px solid #a7f3d0;
+}
+
+.pill-warning {
+  background: #fffbeb;
+  color: #92400e;
+  border: 1px solid #fde68a;
+}
+
+.pill-info {
+  background: #eff6ff;
+  color: #1e40af;
+  border: 1px solid #bfdbfe;
+}
+
+.custom-range {
+  height: 6px;
+  cursor: pointer;
+}
+
+.custom-range::-webkit-slider-thumb {
+  background: #0f172a;
+  border: 2px solid #ffffff;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
+}
+
+.slider-labels {
+  font-size: 0.75rem;
+  color: #64748b;
+  padding: 0 2px;
+}
+
+.slider-mark-rec {
+  color: #0f172a;
+  font-weight: 600;
+}
+
+.threshold-desc-box {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+
+/* ─── Guidance & Notice ───────────────────────────────────────────── */
+.guidance-callout {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-left: 3px solid #3b82f6;
+}
+
+.master-disabled-notice {
+  border-color: #e2e8f0;
+}
+
+/* ─── Action Buttons ──────────────────────────────────────────────── */
+.btn-primary-dark {
+  background: #0f172a;
+  color: #ffffff;
+  border: none;
+  font-weight: 600;
+  border-radius: 8px;
+  transition: all 0.15s ease;
+}
+
+.btn-primary-dark:hover {
+  background: #1e293b;
+  color: #ffffff;
+}
+
+.btn-primary-dark:active {
+  transform: scale(0.98);
+}
+
+.btn-secondary-subtle {
+  background: #ffffff;
+  color: #475569;
+  border: 1.5px solid #e2e8f0;
+  font-weight: 600;
+  border-radius: 8px;
+  transition: all 0.15s ease;
+}
+
+.btn-secondary-subtle:hover {
+  background: #f8fafc;
+  color: #0f172a;
+  border-color: #cbd5e1;
+}
+
+.btn-secondary-subtle:active {
+  transform: scale(0.98);
+}
+
+/* ─── Loading Overlay ─────────────────────────────────────────────── */
 .loading-overlay {
   position: fixed;
   top: 0;
   left: 0;
   width: 100%;
   height: 100%;
-  background: rgba(255, 255, 255, 0.95);
+  background: rgba(255, 255, 255, 0.85);
   display: none;
   justify-content: center;
   align-items: center;
   z-index: 9999;
-  backdrop-filter: blur(5px);
+  backdrop-filter: blur(4px);
 }
 
 .loading-overlay.active {
   display: flex;
 }
 
-.master-toggle-section .card {
-  transition: all 0.3s ease;
-}
-
-.master-toggle-section .card:hover {
-  transform: translateY(-2px);
-}
-
-.form-check-input:checked {
-  background-color: #667eea;
-  border-color: #667eea;
-}
-
-.form-check-input:focus {
-  border-color: #667eea;
-  box-shadow: 0 0 0 0.25rem rgba(102, 126, 234, 0.25);
-}
-
-.table-hover tbody tr:hover {
-  background-color: rgba(102, 126, 234, 0.05);
-}
-
-.icon-box {
-  width: 32px;
-  height: 32px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 8px;
-}
-
-.bg-success-subtle {
-  background-color: rgba(25, 135, 84, 0.1);
-}
-
-.bg-danger-subtle {
-  background-color: rgba(220, 53, 69, 0.1);
-}
-
-.badge-container {
-  padding: 0.75rem 1rem;
-  border-radius: 8px;
-  display: inline-flex;
-  align-items: center;
-}
-
-.rules-section {
-  animation: fadeIn 0.3s ease-in-out;
-}
-
-@keyframes fadeIn {
-  from {
-    opacity: 0;
-    transform: translateY(-10px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
 @media (max-width: 768px) {
-  .settings-body {
-    padding: 1rem;
+  .ps-icon-offset {
+    padding-left: 0;
   }
 }
 </style>

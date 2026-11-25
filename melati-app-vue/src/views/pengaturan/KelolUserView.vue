@@ -257,6 +257,7 @@ const PERMISSION_GROUPS = {
     { key: "return", label: "Return" },
     { key: "kelola-sales", label: "Kelola Sales" },
     { key: "laporan-penjualan", label: "Laporan Penjualan" },
+    { key: "laporan-nota-manual", label: "Laporan Hapus Manual" },
     { key: "laporan-stok", label: "Laporan Stok" },
   ],
   antrian: [
@@ -318,6 +319,7 @@ const PERMISSION_TO_PAGE = {
   "aksesoris.return": "aksesoris.return",
   "aksesoris.kelola-sales": "aksesoris.kelola-sales",
   "aksesoris.laporan-penjualan": "aksesoris.laporan-penjualan",
+  "aksesoris.laporan-nota-manual": "aksesoris.laporan-nota-manual",
   "aksesoris.laporan-stok": "aksesoris.laporan-stok",
   "antrian.admin-antrian": "antrian.admin",
   "antrian.display-antrian": "antrian.display",

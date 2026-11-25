@@ -103,8 +103,8 @@
         <div class="row justify-content-center g-3 g-md-4">
           <!-- Option Jual -->
           <div class="col-12 col-md-5 d-flex align-items-stretch">
-            <div class="kiosk-card w-100 text-center">
-              <div class="card-icon-wrapper" @click="handleIconTap('jual')" style="cursor: pointer;">
+            <div class="kiosk-card w-100 text-center" :class="{ 'is-loading': loading }" @click="takeQueue('jual')">
+              <div class="card-icon-wrapper" @click.stop="handleIconTap('jual')" style="cursor: pointer;">
                 <i class="fas fa-handshake"></i>
               </div>
               <h2 class="card-title">{{ t('jualTitle') }}</h2>
@@ -113,7 +113,7 @@
                 <span class="next-ticket-label">{{ t('queueLabel') }}</span>
                 <div class="next-ticket-number">{{ nextJualNumber }}</div>
               </div>
-              <button class="btn-action" @click="takeQueue('jual')" :disabled="loading">
+              <button class="btn-action" @click.stop="takeQueue('jual')" :disabled="loading">
                 <span>{{ t('takeQueue') }}</span>
                 <i class="fas fa-hand-pointer ms-2"></i>
               </button>
@@ -122,8 +122,8 @@
 
           <!-- Option Beli -->
           <div class="col-12 col-md-5 d-flex align-items-stretch">
-            <div class="kiosk-card w-100 text-center">
-              <div class="card-icon-wrapper buy-wrapper" @click="handleIconTap('beli')" style="cursor: pointer;">
+            <div class="kiosk-card w-100 text-center" :class="{ 'is-loading': loading }" @click="takeQueue('beli')">
+              <div class="card-icon-wrapper buy-wrapper" @click.stop="handleIconTap('beli')" style="cursor: pointer;">
                 <i class="fas fa-shopping-bag"></i>
               </div>
               <h2 class="card-title">{{ t('beliTitle') }}</h2>
@@ -132,7 +132,7 @@
                 <span class="next-ticket-label">{{ t('queueLabel') }}</span>
                 <div class="next-ticket-number">{{ nextBeliNumber }}</div>
               </div>
-              <button class="btn-action" @click="takeQueue('beli')" :disabled="loading">
+              <button class="btn-action" @click.stop="takeQueue('beli')" :disabled="loading">
                 <span>{{ t('takeQueue') }}</span>
                 <i class="fas fa-hand-pointer ms-2"></i>
               </button>
@@ -864,6 +864,11 @@ function closeSuccess() {
   flex-direction: column;
   align-items: center;
   text-align: center;
+  cursor: pointer;
+  user-select: none;
+}
+.kiosk-card.is-loading {
+  cursor: not-allowed;
 }
 .kiosk-card:hover {
   transform: translateY(-10px);

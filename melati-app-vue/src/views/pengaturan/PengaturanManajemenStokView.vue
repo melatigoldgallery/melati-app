@@ -517,6 +517,28 @@
             </div>
           </div>
 
+          <div class="card border-0 shadow-sm mb-3">
+            <div class="card-header">
+              <h6 class="mb-0 fw-semibold">Kontrol Input & Aksi Display</h6>
+            </div>
+            <div class="card-body">
+              <div class="form-check form-switch mb-2">
+                <input
+                  class="form-check-input"
+                  type="checkbox"
+                  id="switchAllowDisplayManual"
+                  v-model="form.allowDisplayManualUpdate"
+                />
+                <label class="form-check-label fw-semibold" for="switchAllowDisplayManual">
+                  Izinkan Update Manual Display
+                </label>
+              </div>
+              <small class="text-muted d-block">
+                Jika dinonaktifkan (default), kolom 'Aksi' (tombol update manual) di tabel Manajemen Stok disembunyikan agar jumlah fisik display selalu identik dengan barcode fisik riil.
+              </small>
+            </div>
+          </div>
+
           <div class="card border-0 shadow-sm">
             <div class="card-body">
               <div class="meta-info mb-3">
@@ -593,6 +615,7 @@ const form = reactive({
   colorTypes: [],
   halaTypes: [],
   barcodeEnabled: false,
+  allowDisplayManualUpdate: false,
   discrepancyAccessUsers: [],
   lastUpdated: null,
   updatedBy: "System",
@@ -637,6 +660,7 @@ function applySettings(data = {}) {
   form.colorTypes = normalized.colorTypes.map((c) => ({ ...c }));
   form.halaTypes = normalized.halaTypes.map((h) => ({ ...h }));
   form.barcodeEnabled = !!normalized.barcodeEnabled;
+  form.allowDisplayManualUpdate = !!normalized.allowDisplayManualUpdate;
   form.discrepancyAccessUsers = Array.isArray(normalized.discrepancyAccessUsers)
     ? [...normalized.discrepancyAccessUsers]
     : [];
@@ -779,6 +803,7 @@ function getPayload() {
       label: String(h.label || "").trim(),
     })),
     barcodeEnabled: !!form.barcodeEnabled,
+    allowDisplayManualUpdate: !!form.allowDisplayManualUpdate,
     discrepancyAccessUsers: Array.isArray(form.discrepancyAccessUsers) ? form.discrepancyAccessUsers.map(String) : [],
   };
 }

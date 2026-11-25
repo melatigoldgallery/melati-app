@@ -27,6 +27,19 @@
             />
           </div>
 
+          <!-- Quick Bulk Resolve Button in Header -->
+          <button 
+            v-if="unresolvedList.length > 0"
+            class="btn btn-sm btn-success rounded-pill px-3 py-1 shadow-sm d-flex align-items-center gap-1 hover-lift"
+            @click="handleResolveAllDiscrepancies"
+            :disabled="actioning"
+            title="Pindahkan seluruh barcode selisih ke status Laku dan potong stok asal"
+          >
+            <span v-if="actioning" class="spinner-border spinner-border-sm" role="status"></span>
+            <i v-else class="bi bi-check-all"></i>
+            <span>Selesaikan Semua Selisih</span>
+          </button>
+
           <button 
             class="btn-refresh-custom" 
             @click="loadData" 
@@ -43,23 +56,13 @@
         <ul class="custom-tabs-nav">
           <li class="custom-tab-item">
             <button 
-              class="custom-tab-btn unresolved" 
-              :class="{ active: currentTab === 'unresolved' }"
-              @click="currentTab = 'unresolved'"
-            >
-              <i class="bi bi-exclamation-circle-fill"></i>
-              <span>Belum Selesai</span>
-              <span class="badge-count">{{ unresolvedList.length }}</span>
-            </button>
-          </li>
-          <li class="custom-tab-item">
-            <button 
               class="custom-tab-btn resolved" 
-              :class="{ active: currentTab === 'resolved' }"
-              @click="currentTab = 'resolved'"
+              :class="{ active: currentTab === 'discrepancies' }"
+              @click="currentTab = 'discrepancies'"
             >
-              <i class="bi bi-check-circle-fill"></i>
-              <span>Selesai</span>
+              <i class="bi bi-clock-history"></i>
+              <span>Riwayat Selisih</span>
+              <span class="badge-count">{{ allDiscrepanciesList.length }}</span>
             </button>
           </li>
           <li class="custom-tab-item">
@@ -368,15 +371,40 @@
                             <span v-if="item.status === 'matched'" class="badge bg-success-subtle text-success border px-2 py-1 small">
                               Cocok
                             </span>
-                            <span v-else-if="item.status === 'discrepancy'" class="badge bg-warning-subtle text-warning border px-2 py-1 small" :title="`Lokasi di Web: ${getSubDocLabel(item.webLocation)}`">
-                              Selisih ({{ getSubDocLabel(item.webLocation) }})
-                            </span>
+                            <div v-else-if="item.status === 'discrepancy'" class="d-flex align-items-center gap-1.5">
+                              <span class="badge bg-warning-subtle text-warning border px-2 py-1 small" :title="`Lokasi di Web: ${getSubDocLabel(item.webLocation)}`">
+                                Selisih ({{ getSubDocLabel(item.webLocation) }})
+                              </span>
+                              <button
+                                type="button"
+                                class="btn btn-xs btn-outline-warning rounded-pill px-2 py-0.5 border-0 d-inline-flex align-items-center gap-1 shadow-xs"
+                                @click="handleResolveSingleIgnored(item)"
+                                :disabled="resolvingIgnored"
+                                title="Tandai barcode ini sebagai Terjual dan potong stok dari lokasi web asal"
+                              >
+                                <i class="bi bi-cart-check"></i>
+                                <span>Pindah ke Laku</span>
+                              </button>
+                            </div>
                             <span v-else-if="item.status === 'voided'" class="badge bg-danger-subtle text-danger border px-2 py-1 small">
                               Voided
                             </span>
-                            <span v-else class="badge bg-secondary-subtle text-secondary border px-2 py-1 small" :title="`Alasan: ${item.reason}`">
-                              Dilewati
-                            </span>
+                            <div v-else class="d-flex align-items-center gap-1.5">
+                              <span class="badge bg-secondary-subtle text-secondary border px-2 py-1 small" :title="`Alasan: ${item.reason}`">
+                                Dilewati
+                              </span>
+                              <button
+                                v-if="item.status === 'ignored'"
+                                type="button"
+                                class="btn btn-xs btn-outline-danger rounded-pill px-2 py-0.5 border-0 d-inline-flex align-items-center gap-1 shadow-xs"
+                                @click="handleResolveSingleIgnored(item)"
+                                :disabled="resolvingIgnored"
+                                title="Tandai barcode ini sebagai Terjual dan potong stok Display"
+                              >
+                                <i class="bi bi-cart-check"></i>
+                                <span>Pindah ke Laku</span>
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       </tbody>
@@ -431,8 +459,25 @@
             </template>
           </div>
 
-          <!-- Unresolved & Resolved Tabs -->
+          <!-- Discrepancy History Tab -->
           <div v-else>
+            <!-- Bulk Resolve Bar for Unresolved Discrepancies (if any exception) -->
+            <div v-if="unresolvedList.length > 0" class="p-3 bg-warning-subtle border-bottom d-flex flex-wrap align-items-center justify-content-between gap-3">
+              <div class="small text-dark">
+                <i class="bi bi-exclamation-triangle-fill text-warning me-1"></i>
+                Terdapat <b>{{ unresolvedList.length }} barcode selisih</b> yang belum diselesaikan (terjual di POS Desktop namun masih tercatat di lokasi web).
+              </div>
+              <button 
+                class="btn btn-sm btn-success rounded-pill px-3 py-1.5 shadow-sm d-flex align-items-center gap-1.5 hover-lift"
+                @click="handleResolveAllDiscrepancies"
+                :disabled="actioning"
+                title="Pindahkan seluruh barcode selisih ke status Laku dan potong stok asal"
+              >
+                <span v-if="actioning" class="spinner-border spinner-border-sm" role="status"></span>
+                <i v-else class="bi bi-check-all fs-6"></i>
+                <span>Selesaikan Semua Selisih (Pindah ke Laku)</span>
+              </button>
+            </div>
             <div v-if="filteredList.length === 0" class="text-center py-5 px-3">
               <div class="empty-state-icon bg-light-success text-success rounded-circle mx-auto mb-3 d-flex align-items-center justify-content-center" style="width: 60px; height: 60px;">
                 <i class="bi bi-check-lg fs-3"></i>
@@ -452,8 +497,8 @@
                     <th style="width: 10%">Tanggal Jual</th>
                     <th style="width: 10%">Lokasi di Web</th>
                     <th style="width: 10%">Sales</th>
-                    <th v-if="currentTab === 'resolved'" style="width: 20%">Keterangan</th>
-                    <th v-if="currentTab === 'unresolved' && isSupervisor" class="text-center pe-3" style="width: 10%">Aksi</th>
+                    <th style="width: 20%">Status & Keterangan</th>
+                    <th v-if="unresolvedList.length > 0 && isSupervisor" class="text-center pe-3" style="width: 8%">Aksi</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -490,24 +535,30 @@
                     <td>
                       <span class="text-dark small">{{ item.namaSales }}</span>
                     </td>
-                    <!-- Catatan Resolusi (Resolved Tab only) -->
-                    <td v-if="currentTab === 'resolved'">
-                      <div class="small">
-                        <span class="fw-bold text-dark">{{ item.resolvedBy }}</span>: 
+                    <!-- Status & Catatan Resolusi -->
+                    <td>
+                      <div v-if="item.resolved" class="small">
+                        <span class="badge bg-success-subtle text-success border me-1">Selesai</span>
+                        <span class="fw-bold text-dark">{{ item.resolvedBy || 'Sistem' }}</span>: 
                         <span class="text-muted italic">{{ item.resolutionNote || '-' }}</span>
                         <span class="d-block text-muted-xs font-monospace mt-1">Selesai: {{ formatDate(item.resolvedAt) }}</span>
                       </div>
+                      <div v-else class="small">
+                        <span class="badge bg-warning text-dark">Belum Selesai</span>
+                      </div>
                     </td>
-                    <!-- Actions (Unresolved Tab & Supervisor only) -->
-                    <td v-if="currentTab === 'unresolved' && isSupervisor" class="text-center pe-3">
+                    <!-- Actions (Hanya jika belum selesai & Supervisor) -->
+                    <td v-if="unresolvedList.length > 0 && isSupervisor" class="text-center pe-3">
                       <button 
-                        class="btn btn-sm btn-success rounded-pill px-3 py-1 text-white shadow-sm hover-lift d-flex align-items-center gap-1"
+                        v-if="!item.resolved"
+                        class="btn btn-sm btn-success rounded-pill px-3 py-1 text-white shadow-sm hover-lift d-flex align-items-center gap-1 mx-auto"
                         @click="handleResolve(item)"
                         :disabled="actioning"
                       >
                         <i class="bi bi-check-circle"></i>
                         Selesaikan
                       </button>
+                      <span v-else class="text-muted small">-</span>
                     </td>
                   </tr>
                 </tbody>
@@ -604,7 +655,7 @@
 import { ref, onMounted, onUnmounted, computed, watch } from "vue";
 import { useAuthStore } from "@/stores/auth";
 import { useAlert } from "@/composables/useAlert";
-import { fetchBarcodeDiscrepancies, resolveBarcodeDiscrepancy, fetchBarcodeCategory, fetchDailySyncStatsByDate, fetchStaffOptions } from "@/services/inventory-service";
+import { fetchBarcodeDiscrepancies, resolveBarcodeDiscrepancy, fetchBarcodeCategory, fetchDailySyncStatsByDate, fetchStaffOptions, resolveSingleIgnoredSyncBarcode, resolveAllBarcodeDiscrepancies } from "@/services/inventory-service";
 import {
   formatLocationLabel,
   readSettingsCache,
@@ -632,7 +683,7 @@ const effectiveTableRows = computed(() => {
   return internalTableRows.value;
 });
 
-const currentTab = ref("unresolved");
+const currentTab = ref("discrepancies");
 const loading = ref(false);
 const actioning = ref(false);
 const searchQuery = ref("");
@@ -648,10 +699,17 @@ const isSupervisor = computed(() => {
 const unresolvedCount = computed(() => unresolvedList.value.length);
 const resolvedCount = computed(() => resolvedList.value.length);
 
+const allDiscrepanciesList = computed(() => {
+  return [...unresolvedList.value, ...resolvedList.value].sort((a, b) => {
+    const tA = a.detectedAt?.toMillis ? a.detectedAt.toMillis() : new Date(a.detectedAt || 0).getTime();
+    const tB = b.detectedAt?.toMillis ? b.detectedAt.toMillis() : new Date(b.detectedAt || 0).getTime();
+    return tB - tA;
+  });
+});
+
 const todayCount = computed(() => {
   const todayStr = new Date().toDateString();
-  const allList = [...unresolvedList.value, ...resolvedList.value];
-  return allList.filter(item => {
+  return allDiscrepanciesList.value.filter(item => {
     let d;
     if (item.detectedAt?.toDate) d = item.detectedAt.toDate();
     else d = new Date(item.detectedAt);
@@ -660,7 +718,7 @@ const todayCount = computed(() => {
 });
 
 const currentList = computed(() => {
-  return currentTab.value === "unresolved" ? unresolvedList.value : resolvedList.value;
+  return allDiscrepanciesList.value;
 });
 
 const selectedSales = ref(null);
@@ -999,6 +1057,79 @@ async function loadData({ silent = false } = {}) {
     showError("Gagal memuat data selisih", e.message);
   } finally {
     if (!silent) loading.value = false;
+  }
+}
+
+async function handleResolveAllDiscrepancies() {
+  const result = await Swal.fire({
+    title: "Selesaikan Semua Selisih?",
+    html: `
+      <div class="text-start small text-muted">
+        <p class="mb-2">Sistem akan memproses <strong>${unresolvedList.value.length} barcode selisih</strong> di lantai ${auth.activeFloor}:</p>
+        <ul class="ps-3 mb-2">
+          <li>Seluruh barcode yang berstatus selisih (misal: sudah posting, brankas, display) akan diubah menjadi <strong>Laku (Terjual)</strong>.</li>
+          <li>Stok pada masing-masing lokasi asal barcode akan dipotong secara otomatis.</li>
+          <li>Seluruh laporan selisih aktif akan ditandai sebagai <strong>Selesai</strong>.</li>
+        </ul>
+      </div>
+    `,
+    icon: "question",
+    showCancelButton: true,
+    confirmButtonText: "Ya, Selesaikan Semua",
+    cancelButtonText: "Batal",
+    confirmButtonColor: "#198754",
+    cancelButtonColor: "#6c757d",
+  });
+
+  if (!result.isConfirmed) return;
+
+  actioning.value = true;
+  try {
+    const res = await resolveAllBarcodeDiscrepancies(
+      auth.activeFloor,
+      auth.user?.username || auth.user?.displayName || "Supervisor"
+    );
+    if (res.success) {
+      toast(res.message);
+      await loadData();
+    }
+  } catch (err) {
+    showError("Gagal menyelesaikan selisih", err.message);
+  } finally {
+    actioning.value = false;
+  }
+}
+
+const resolvingIgnored = ref(false);
+
+async function handleResolveSingleIgnored(item) {
+  const result = await Swal.fire({
+    title: `Tandai ${item.barcode} Terjual?`,
+    text: `Barcode ${item.barcode} akan dipindahkan dari Display ke lokasi Terjual (Laku) dan stok Display akan dipotong 1.`,
+    icon: "question",
+    showCancelButton: true,
+    confirmButtonText: "Ya, Tandai Terjual",
+    cancelButtonText: "Batal",
+    confirmButtonColor: "#dc3545",
+  });
+
+  if (!result.isConfirmed) return;
+
+  resolvingIgnored.value = true;
+  try {
+    await resolveSingleIgnoredSyncBarcode(
+      auth.activeFloor,
+      item,
+      selectedDate.value,
+      auth.user?.username || auth.user?.displayName || "Supervisor"
+    );
+    toast(`Barcode ${item.barcode} berhasil dipindahkan ke Terjual.`);
+    await loadSyncStats();
+    await loadData({ silent: true });
+  } catch (err) {
+    showError("Gagal menandai terjual", err.message);
+  } finally {
+    resolvingIgnored.value = false;
   }
 }
 

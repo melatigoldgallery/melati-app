@@ -21,8 +21,8 @@
                   <tr>
                     <th class="ps-3 text-secondary small fw-semibold" style="width: 50px;">No</th>
                     <th class="text-secondary small fw-semibold" style="width: 160px;">Tanggal</th>
-                    <th class="text-secondary small fw-semibold text-center" style="width: 120px;">Jumlah</th>
                     <th class="text-secondary small fw-semibold" style="width: 140px;">Staff</th>
+                    <th class="text-secondary small fw-semibold text-center" style="width: 110px;">Pcs</th>
                     <th class="pe-3 text-secondary small fw-semibold">Catatan / Detail Mutasi</th>
                   </tr>
                 </thead>
@@ -35,15 +35,18 @@
                         {{ formatDate(h.date) }}
                       </span>
                     </td>
-                    <td class="text-center">
-                      <span class="badge bg-secondary px-2.5 py-1.5 rounded fw-bold fs-7 shadow-sm">
-                        {{ formatHistoryQty(h) }}
-                      </span>
-                    </td>
                     <td class="fw-semibold text-dark">
                       {{ h.petugas || "-" }}
                       <small v-if="h.sales && h.petugas && h.sales !== h.petugas" class="text-muted d-block" style="font-size: 0.9rem;">
                         <i class="bi bi-person me-1"></i>{{ h.sales }}
+                      </small>
+                    </td>
+                    <td class="text-center">
+                      <span class="badge bg-secondary-subtle text-dark border px-2.5 py-1 rounded fw-bold fs-7 shadow-xs">
+                        {{ getHistoryPcs(h) }} pcs
+                      </span>
+                      <small v-if="h.oldQuantity !== undefined && h.newQuantity !== undefined" class="text-muted d-block font-monospace mt-0.5" style="font-size: 0.72rem;" title="Stok Sebelum → Sesudah">
+                        {{ h.oldQuantity }} → {{ h.newQuantity }}
                       </small>
                     </td>
                     <td class="pe-3">
@@ -281,6 +284,24 @@ function formatHistoryQty(record) {
     return `${parseInt(record.oldQuantity, 10) || 0} → ${parseInt(record.newQuantity, 10) || 0}`;
   }
   return `${parseInt(record.quantity, 10) || 0}`;
+}
+
+function getHistoryPcs(record) {
+  if (Array.isArray(record.items) && record.items.length) {
+    const total = record.items.reduce((sum, it) => sum + Math.abs(Number(it.quantity) || 0), 0);
+    if (total > 0) return total;
+  }
+  if (record.quantity !== undefined && record.quantity !== null && Number(record.quantity) !== 0) {
+    return Math.abs(Number(record.quantity));
+  }
+  if (record.oldQuantity !== undefined && record.newQuantity !== undefined) {
+    const diff = Math.abs((Number(record.newQuantity) || 0) - (Number(record.oldQuantity) || 0));
+    if (diff > 0) return diff;
+  }
+  if (record.totalBarcodesCount) return Number(record.totalBarcodesCount);
+  if (Array.isArray(record.barcodes) && record.barcodes.length) return record.barcodes.length;
+  if (record.diff !== undefined && record.diff !== null) return Math.abs(Number(record.diff));
+  return 1;
 }
 
 function formatHistoryNote(record) {

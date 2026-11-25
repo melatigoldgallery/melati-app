@@ -4,7 +4,7 @@ import { logger } from "firebase-functions";
 import { db, admin, SNAPSHOT_FLOORS } from "../config.js";
 import { resolveCallerRole, verifyPasswordHash } from "../helpers/auth-helpers.js";
 import { toWitaParts, formatYmd } from "../helpers/date-helpers.js";
-import { parseBarcodeCategoryAndType, executeMutationLogic } from "../helpers/barcode-helpers.js";
+import { parseBarcodeCategoryAndType, executeMutationLogic, getCanonicalLocationVariants } from "../helpers/barcode-helpers.js";
 
 export const checkBarcodesStatus = onCall(
   { region: "asia-southeast2", memory: "512MiB", cors: true },
@@ -916,5 +916,34 @@ export const revertMutationLog = onCall(
     });
 
     return { success: true };
+  }
+);
+
+export const getCategoryBarcodeStrings = onCall(
+  { region: "asia-southeast2", memory: "512MiB", cors: true },
+  async (request) => {
+    const role = await resolveCallerRole(request);
+    if (!role) throw new HttpsError("unauthenticated", "Akses ditolak.");
+
+    const { floorId = "L1", category, location, detailType } = request.data || {};
+    if (!category || !location) {
+      throw new HttpsError("invalid-argument", "Category and location are required.");
+    }
+
+    const locVariants = getCanonicalLocationVariants(location);
+    const catUpper = String(category).trim().toUpperCase();
+
+    let queryRef = db.collection("floors").doc(floorId).collection("barcodes")
+      .where("category", "==", catUpper)
+      .where("location", "in", locVariants);
+
+    if (detailType && detailType !== "SEMUA") {
+      queryRef = queryRef.where("detailType", "==", String(detailType).trim().toUpperCase());
+    }
+
+    const snaps = await queryRef.select("barcode").get();
+    const barcodes = snaps.docs.map(d => (d.data().barcode || d.id).trim().toUpperCase());
+    barcodes.sort((a, b) => a.localeCompare(b));
+    return { barcodes };
   }
 );

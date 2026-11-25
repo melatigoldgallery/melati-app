@@ -74,6 +74,42 @@ function playAudio(audioPath) {
   });
 }
 
+// Helper untuk normalisasi teks umum sebelum dikirim ke TTS agar tidak ada kata yang dieja per huruf
+export function sanitizeTtsText(text) {
+  if (!text) return "";
+  // Konversi kata ALL-CAPS (>= 2 huruf) menjadi TitleCase agar TTS membacanya sebagai nama/kata alami, bukan akronim
+  // Contoh: "NUEL" -> "Nuel", "ALDO" -> "Aldo"
+  return String(text).replace(/\b[A-Z]{2,}\b/g, (match) => {
+    const acronyms = ["SDW", "DP", "BCA", "BRI", "BNI", "QRIS", "POS"];
+    if (acronyms.includes(match)) return match.split("").join(" ");
+    return match.charAt(0) + match.slice(1).toLowerCase();
+  });
+}
+
+// Helper untuk normalisasi penyebutan nama staff/petugas
+export function formatNameSpeech(name) {
+  if (!name) return "";
+  let clean = String(name)
+    .replace(/\(.*?\)/g, "")
+    .replace(/\[.*?\]/g, "")
+    .replace(/[^a-zA-Z0-9\s'-]/g, " ")
+    .trim();
+
+  if (!clean) return "";
+
+  // Ambil maksimal 2 kata pertama agar panggilan akrab dan tidak kepanjangan
+  const words = clean.split(/\s+/).filter(Boolean).slice(0, 2);
+  return words
+    .map((w) => {
+      // Jika kata berupa huruf kapital semua (misal: "NUEL"), ubah ke TitleCase ("Nuel")
+      if (w.length > 1 && w === w.toUpperCase()) {
+        return w.charAt(0).toUpperCase() + w.slice(1).toLowerCase();
+      }
+      return w;
+    })
+    .join(" ");
+}
+
 function speakNativeFallback(text, rate = 0.85, pitch = 1.2) {
   if (!("speechSynthesis" in window)) {
     console.warn("Text-to-speech tidak didukung");
@@ -83,7 +119,8 @@ function speakNativeFallback(text, rate = 0.85, pitch = 1.2) {
   window.speechSynthesis.cancel();
 
   return new Promise((resolve) => {
-    const utterance = new SpeechSynthesisUtterance(text);
+    const cleanText = sanitizeTtsText(text);
+    const utterance = new SpeechSynthesisUtterance(cleanText);
     utterance.lang = "id-ID";
     utterance.rate = rate;
     utterance.pitch = pitch;
@@ -157,6 +194,8 @@ function playGoogleTTS(text, rate = null, pitch = 1.2, ttsOptions = null) {
     currentTTSAudio = null;
   }
 
+  const cleanText = sanitizeTtsText(text);
+
   ensureTtsSubscription();
   const provider = ttsOptions?.provider || ttsSettings.provider;
   const voiceName = ttsOptions?.voiceName || ttsSettings.voiceName;
@@ -165,7 +204,7 @@ function playGoogleTTS(text, rate = null, pitch = 1.2, ttsOptions = null) {
 
   const getSpeechTTSCallable = httpsCallable(functions, "getSpeechTTS");
 
-  return getSpeechTTSCallable({ text, provider, voiceName, pitch: googleTtsPitch })
+  return getSpeechTTSCallable({ text: cleanText, provider, voiceName, pitch: googleTtsPitch })
     .then((result) => {
       const audioContent = result.data?.audioContent;
       if (!audioContent) {
@@ -422,7 +461,8 @@ export async function playScanFeedback({
       await playAudio(AUDIO_PATHS.notifOn);
       // 2. Susun teks ucapan
       const catLabel = formatCategorySpeech(category);
-      const namePart = salesName ? `Oke ${salesName}, ` : "";
+      const cleanSales = formatNameSpeech(salesName);
+      const namePart = cleanSales ? `Oke ${cleanSales}, ` : "";
       const destLabel = destination ? ` ke ${formatDestinationSpeech(destination)}` : "";
       const text = `${namePart}${count} ${catLabel} berhasil dipindahkan${destLabel}`;
       // 3. Ucapkan kalimat

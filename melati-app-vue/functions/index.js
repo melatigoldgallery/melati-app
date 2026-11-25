@@ -20,6 +20,7 @@ export {
   deleteSingleBarcode,
   revertSingleBarcode,
   revertMutationLog,
+  getCategoryBarcodeStrings,
 } from "./services/barcodes.js";
 
 // 3. Desktop Cashier MySQL Sync Service

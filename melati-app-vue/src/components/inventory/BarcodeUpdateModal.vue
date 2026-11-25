@@ -173,7 +173,7 @@ import {
   checkBarcodesStatus,
   parseBarcodeDetails
 } from "@/services/barcode-service";
-import { getCardDetailMode, verifyInputBaruPassword } from "@/services/inventory-service";
+import { getCardDetailMode, verifyInputBaruPassword, invalidateBarcodeCache } from "@/services/inventory-service";
 import { resolveCategoryFromPrefix } from "@/services/mutasi-service";
 import { playScanFeedback } from "@/services/audio-service";
 
@@ -556,6 +556,7 @@ async function submitBarcodeUpdate() {
       destination: destinationName
     });
 
+    invalidateBarcodeCache(props.activeFloor, activeCategory, [props.subDoc, destination.value]);
     emit("success");
     // Close modal dynamically
     const el = document.getElementById("barcodeUpdateModal");

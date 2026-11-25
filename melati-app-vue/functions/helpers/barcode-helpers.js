@@ -14,7 +14,25 @@ export const PREFIX_TO_CATEGORY = {
   B: "BERLIAN",
 };
 
-export function parseBarcodeCategoryAndType(code) {
+export function getCanonicalLocationVariants(locKey) {
+  const clean = String(locKey || "").trim().toLowerCase();
+  if (clean === "barang-display" || clean === "display") return ["barang-display", "display"];
+  if (clean === "posting" || clean === "belum-posting" || clean === "belum_posting") return ["posting", "belum-posting", "belum_posting"];
+  if (clean === "sudah-posting" || clean === "sudah_posting") return ["sudah-posting", "sudah_posting"];
+  if (clean === "barang-rusak" || clean === "rusak") return ["barang-rusak", "rusak"];
+  return [locKey];
+}
+
+export function getCanonicalLocationKey(locKey) {
+  const clean = String(locKey || "").trim().toLowerCase();
+  if (clean === "barang-display" || clean === "display") return "barang-display";
+  if (clean === "posting" || clean === "belum-posting" || clean === "belum_posting") return "posting";
+  if (clean === "sudah-posting" || clean === "sudah_posting") return "sudah-posting";
+  if (clean === "barang-rusak" || clean === "rusak") return "barang-rusak";
+  return locKey;
+}
+
+export function parseBarcodeCategoryAndType(code, fallbackCategory = "") {
   const cleanCode = String(code || "").trim().toUpperCase();
   const prefix2 = cleanCode.slice(0, 2);
   const prefix = cleanCode.charAt(0);
@@ -65,6 +83,9 @@ export function parseBarcodeCategoryAndType(code) {
 }
 
 export async function executeMutationLogic(t, dbFloorRef, barcodes, destination, petugas, notes, origin = "any", defaultDetailType = "", defaultCategory = "", allowCategoryOverride = false, bypassLockCheck = false, logCollection = "", allowNewBarcode = false) {
+  destination = getCanonicalLocationKey(destination);
+  if (origin && origin !== "any") origin = getCanonicalLocationKey(origin);
+
   const barcodeIds = barcodes.map(b => (typeof b === 'string' ? b : b.barcode).trim().toUpperCase());
   const barcodeRefs = barcodeIds.map(id => dbFloorRef.collection("barcodes").doc(id));
   

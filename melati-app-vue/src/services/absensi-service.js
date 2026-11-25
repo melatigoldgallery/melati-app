@@ -412,12 +412,20 @@ const DEFAULT_ATTENDANCE_SETTINGS = {
   ob: { morning: "07:31", afternoon: "13:46" },
   faceVerification: {
     enabled: true,
+    similarityThreshold: 55,
     rules: {
       checkIn: { morning: true, afternoon: false },
       checkOut: { morning: false, afternoon: false },
     },
   },
 };
+
+function normalizeSimilarityThreshold(value, fallback = 55) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  if (num > 0 && num <= 1) return Math.round(num * 100);
+  return Math.min(Math.max(Math.round(num), 30), 90);
+}
 
 function normalizeAttendanceSettings(raw = {}) {
   // Backward compatibility for legacy flat settings format.
@@ -437,6 +445,10 @@ function normalizeAttendanceSettings(raw = {}) {
       faceVerification: {
         ...DEFAULT_ATTENDANCE_SETTINGS.faceVerification,
         ...(raw.faceVerification || {}),
+        similarityThreshold: normalizeSimilarityThreshold(
+          raw.faceVerification?.similarityThreshold,
+          DEFAULT_ATTENDANCE_SETTINGS.faceVerification.similarityThreshold,
+        ),
       },
       lastUpdated: raw.lastUpdated || null,
       updatedBy: raw.updatedBy || "System",
@@ -457,6 +469,10 @@ function normalizeAttendanceSettings(raw = {}) {
     faceVerification: {
       ...DEFAULT_ATTENDANCE_SETTINGS.faceVerification,
       ...(raw.faceVerification || {}),
+      similarityThreshold: normalizeSimilarityThreshold(
+        raw.faceVerification?.similarityThreshold,
+        DEFAULT_ATTENDANCE_SETTINGS.faceVerification.similarityThreshold,
+      ),
       rules: {
         ...DEFAULT_ATTENDANCE_SETTINGS.faceVerification.rules,
         ...(raw.faceVerification?.rules || {}),

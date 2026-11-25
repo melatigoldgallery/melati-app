@@ -274,9 +274,125 @@
           </template>
           <template v-else>Stok tidak dapat dikembalikan (penjualan manual tanpa kode lock).</template>
         </div>
+        <div v-if="isDeleteTargetManual" class="mb-3">
+          <div class="d-flex justify-content-between align-items-center mb-1">
+            <label class="form-label small fw-semibold mb-0">
+              Nama Kasir
+              <span class="text-danger">*</span>
+            </label>
+            <button
+              v-if="isSupervisor"
+              type="button"
+              @click="showKasirCrud = !showKasirCrud"
+              class="btn btn-outline-secondary py-0 px-2"
+              style="font-size: 0.75rem"
+            >
+              <i class="bi bi-pencil-square me-1"></i>
+              {{ showKasirCrud ? "Tutup Kelola" : "Kelola Kasir" }}
+            </button>
+          </div>
+          <select v-model="deleteKasir" class="form-select form-select-sm" :disabled="isLoadingKasirList">
+            <option value="">{{ isLoadingKasirList ? "Memuat daftar kasir..." : "-- Pilih Nama Kasir --" }}</option>
+            <option v-for="k in kasirList" :key="k" :value="k">{{ k }}</option>
+          </select>
+
+          <div v-if="isSupervisor && showKasirCrud" class="border rounded bg-light p-2 mt-2">
+            <div class="small fw-semibold mb-2">Kelola Daftar Kasir</div>
+            <div class="input-group input-group-sm mb-2">
+              <input
+                v-model="newKasirName"
+                type="text"
+                class="form-control"
+                placeholder="Tambah nama kasir baru..."
+                :disabled="isSavingKasirList"
+                @keyup.enter="addKasirItem"
+              />
+              <button
+                type="button"
+                @click="addKasirItem"
+                :disabled="isSavingKasirList || !newKasirName.trim()"
+                class="btn btn-primary"
+              >
+                <i class="bi bi-plus-lg"></i>
+                Tambah
+              </button>
+            </div>
+            <div class="d-flex flex-column gap-1" style="max-height: 170px; overflow-y: auto">
+              <div
+                v-for="(k, idx) in kasirList"
+                :key="k"
+                class="d-flex align-items-center justify-content-between gap-1 bg-white border rounded px-2 py-1"
+              >
+                <template v-if="editingKasirIndex === idx">
+                  <input
+                    v-model="editingKasirName"
+                    type="text"
+                    class="form-control form-control-sm"
+                    :disabled="isSavingKasirList"
+                    @keyup.enter="saveEditKasir(idx)"
+                    @keyup.escape="cancelEditKasir"
+                  />
+                  <button
+                    type="button"
+                    @click="saveEditKasir(idx)"
+                    :disabled="isSavingKasirList"
+                    class="btn btn-sm btn-success py-0 px-2"
+                    title="Simpan"
+                  >
+                    <i class="bi bi-check-lg"></i>
+                  </button>
+                  <button
+                    type="button"
+                    @click="cancelEditKasir"
+                    :disabled="isSavingKasirList"
+                    class="btn btn-sm btn-secondary py-0 px-2"
+                    title="Batal"
+                  >
+                    <i class="bi bi-x-lg"></i>
+                  </button>
+                </template>
+                <template v-else>
+                  <span class="small fw-semibold text-truncate">{{ k }}</span>
+                  <div class="d-flex gap-1 flex-shrink-0">
+                    <button
+                      type="button"
+                      @click="startEditKasir(idx, k)"
+                      :disabled="isSavingKasirList"
+                      class="btn btn-sm btn-outline-primary py-0 px-1"
+                      title="Edit"
+                    >
+                      <i class="bi bi-pencil small"></i>
+                    </button>
+                    <button
+                      type="button"
+                      @click="removeKasirItem(idx)"
+                      :disabled="isSavingKasirList"
+                      class="btn btn-sm btn-outline-danger py-0 px-1"
+                      title="Hapus"
+                    >
+                      <i class="bi bi-trash3 small"></i>
+                    </button>
+                  </div>
+                </template>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div v-if="isDeleteTargetManual" class="mb-3">
+          <label class="form-label small fw-semibold">
+            Alasan Hapus Nota
+            <span class="text-danger">*</span>
+          </label>
+          <textarea
+            v-model="deleteReason"
+            class="form-control form-control-sm"
+            rows="2"
+            placeholder="Wajib diisi: jelaskan alasan penghapusan nota manual..."
+          ></textarea>
+        </div>
         <div class="mt-3">
           <label class="form-label small fw-semibold">
-            Password Supervisor
+            Password
             <span class="text-danger">*</span>
           </label>
           <input
@@ -516,12 +632,14 @@ import { printJob } from "@/utils/printHelper";
 import { storage } from "@/config/firebase";
 import { ref as storageRef, uploadBytes, getDownloadURL } from "firebase/storage";
 import { scopeStoragePath } from "@/services/floor-scope";
+import { DEFAULT_KASIR_HAPUS_LIST, fetchKasirHapusList, saveKasirHapusList } from "@/services/stock-service";
 import Swal from "sweetalert2";
 
 const store = useAccessoriesStore();
 const authStore = useAuthStore();
 const activeFloor = computed(() => authStore.activeFloor || "L1");
 const isL2Floor = computed(() => String(activeFloor.value || "").toUpperCase() === "L2");
+const isSupervisor = computed(() => authStore.userRole?.toLowerCase() === "supervisor");
 const { swal, error: showError } = useAlert();
 
 // --- State -------------------------------------------------------------------
@@ -542,8 +660,24 @@ const currentPage = ref(1);
 // Delete state
 const showDeleteModal = ref(false);
 const deleteTarget = ref(null);
+const deleteKasir = ref("");
+const deleteReason = ref("");
 const supervisorPass = ref("");
 const isDeleting = ref(false);
+const kasirList = ref([...DEFAULT_KASIR_HAPUS_LIST]);
+const isLoadingKasirList = ref(false);
+const showKasirCrud = ref(false);
+const newKasirName = ref("");
+const editingKasirIndex = ref(-1);
+const editingKasirName = ref("");
+const isSavingKasirList = ref(false);
+const isDeleteTargetManual = computed(() => {
+  if (!deleteTarget.value) return false;
+  return (
+    deleteTarget.value.jenisPenjualan === "manual" ||
+    (deleteTarget.value.items ?? []).some((i) => i.tipe === "manual")
+  );
+});
 
 // Edit verify state
 const showEditVerifyModal = ref(false);
@@ -848,13 +982,116 @@ async function loadMore() {
 }
 
 // --- Delete -------------------------------------------------------------------
+async function loadKasirList() {
+  isLoadingKasirList.value = true;
+  try {
+    kasirList.value = await fetchKasirHapusList(activeFloor.value);
+  } catch (_) {
+    // Keep current list on transient read error
+  } finally {
+    isLoadingKasirList.value = false;
+  }
+}
+
+async function persistKasirList(nextList) {
+  if (!isSupervisor.value) return null;
+  isSavingKasirList.value = true;
+  try {
+    const saved = await saveKasirHapusList(nextList, activeFloor.value);
+    kasirList.value = saved;
+    return saved;
+  } catch (err) {
+    showError("Gagal menyimpan daftar kasir", err.message);
+    return null;
+  } finally {
+    isSavingKasirList.value = false;
+  }
+}
+
+async function addKasirItem() {
+  if (!isSupervisor.value) return;
+  const name = newKasirName.value.trim().toUpperCase();
+  if (!name) return;
+  if (kasirList.value.includes(name)) {
+    swal(`Nama kasir "${name}" sudah ada`, "warning");
+    return;
+  }
+  const saved = await persistKasirList([...kasirList.value, name]);
+  if (saved) {
+    newKasirName.value = "";
+    if (!deleteKasir.value) deleteKasir.value = name;
+  }
+}
+
+function startEditKasir(idx, name) {
+  if (!isSupervisor.value) return;
+  editingKasirIndex.value = idx;
+  editingKasirName.value = name;
+}
+
+function cancelEditKasir() {
+  editingKasirIndex.value = -1;
+  editingKasirName.value = "";
+}
+
+async function saveEditKasir(idx) {
+  if (!isSupervisor.value) return;
+  const name = editingKasirName.value.trim().toUpperCase();
+  if (!name) {
+    swal("Nama kasir tidak boleh kosong", "warning");
+    return;
+  }
+  if (kasirList.value.some((k, i) => i !== idx && k === name)) {
+    swal(`Nama kasir "${name}" sudah ada`, "warning");
+    return;
+  }
+  const oldName = kasirList.value[idx];
+  const nextList = kasirList.value.map((k, i) => (i === idx ? name : k));
+  const saved = await persistKasirList(nextList);
+  if (saved) {
+    if (deleteKasir.value === oldName) deleteKasir.value = name;
+    cancelEditKasir();
+  }
+}
+
+async function removeKasirItem(idx) {
+  if (!isSupervisor.value) return;
+  if (kasirList.value.length <= 1) {
+    swal("Minimal harus ada 1 nama kasir", "warning");
+    return;
+  }
+  const targetName = kasirList.value[idx];
+  const nextList = kasirList.value.filter((_, i) => i !== idx);
+  const saved = await persistKasirList(nextList);
+  if (saved) {
+    if (deleteKasir.value === targetName) deleteKasir.value = "";
+    if (editingKasirIndex.value === idx) cancelEditKasir();
+  }
+}
+
 function confirmDelete(trx) {
   deleteTarget.value = trx;
+  deleteKasir.value = "";
   supervisorPass.value = "";
+  deleteReason.value = "";
+  showKasirCrud.value = false;
+  newKasirName.value = "";
+  cancelEditKasir();
   showDeleteModal.value = true;
+  if (isDeleteTargetManual.value) {
+    loadKasirList();
+  }
 }
 
 async function executeDelete() {
+  if (isDeleteTargetManual.value && !deleteKasir.value) {
+    swal("Nama kasir wajib dipilih untuk penjualan manual", "warning");
+    return;
+  }
+  if (isDeleteTargetManual.value && !deleteReason.value.trim()) {
+    swal("Alasan hapus nota wajib diisi untuk penjualan manual", "warning");
+    return;
+  }
   if (!supervisorPass.value) {
     swal("Password supervisor wajib diisi", "warning");
     return;
@@ -866,7 +1103,12 @@ async function executeDelete() {
       swal("Password supervisor salah", "error");
       return;
     }
-    await store.removeTransaction(deleteTarget.value.id, deleteTarget.value);
+    await store.removeTransaction(
+      deleteTarget.value.id,
+      deleteTarget.value,
+      deleteReason.value.trim(),
+      deleteKasir.value,
+    );
     showDeleteModal.value = false;
     swal("Transaksi berhasil dihapus dan stok dipulihkan", "success");
   } catch (err) {

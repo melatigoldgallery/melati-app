@@ -9,6 +9,7 @@ import {
   addDoc,
   getDocs,
   getDoc,
+  setDoc,
   query,
   where,
   orderBy,
@@ -196,12 +197,44 @@ export async function processSale(cartItems, transactionData, floorId = "") {
   return saleId;
 }
 
+export const DEFAULT_KASIR_HAPUS_LIST = ["TYAS", "DEWI", "PIPIT", "WIDI", "HAPPY", "AYU J", "ALIM"];
+
+function normalizeKasirList(list) {
+  const seen = new Set();
+  const result = [];
+  for (const raw of list || []) {
+    const name = String(raw || "").trim().toUpperCase();
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    result.push(name);
+  }
+  return result;
+}
+
+export async function fetchKasirHapusList(floorId = "") {
+  const snap = await getDoc(floorDoc(db, "settings", "kasirHapusNota", floorId));
+  if (!snap.exists() || !Array.isArray(snap.data()?.list)) {
+    return [...DEFAULT_KASIR_HAPUS_LIST];
+  }
+  return normalizeKasirList(snap.data().list);
+}
+
+export async function saveKasirHapusList(list, floorId = "") {
+  const normalized = normalizeKasirList(list);
+  await setDoc(
+    floorDoc(db, "settings", "kasirHapusNota", floorId),
+    { list: normalized, updatedAt: serverTimestamp() },
+    { merge: true },
+  );
+  return normalized;
+}
+
 /**
  * Delete sale and restore stock atomically.
  * @param {string} saleId
  * @param {Object} saleData - Existing sale document data (items array required)
  */
-export async function deleteSale(saleId, saleData, floorId = "") {
+export async function deleteSale(saleId, saleData, floorId = "", alasanHapus = "", deletedBy = "", kasirHapus = "") {
   const txLogSnap = await getDocs(
     query(floorCollection(db, "stokAksesorisTransaksi", floorId), where("kodeTransaksi", "==", saleId), limit(1000)),
   );
@@ -327,9 +360,66 @@ export async function deleteSale(saleId, saleData, floorId = "") {
     // So delete the original stock logs tied to this sale, do not create reverse logs.
     refsToDelete.forEach((ref) => txn.delete(ref));
 
+    // ── Archive manual sale to penjualanManualHapus if manual sale ────────
+    const isManual =
+      saleData?.jenisPenjualan === "manual" ||
+      (saleData?.items ?? []).some((i) => i?.tipe === "manual");
+
+    if (isManual) {
+      const now = new Date();
+      const pad = (n) => String(n).padStart(2, "0");
+      const tanggalHapus = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+      const jamHapus = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+      const archiveRef = floorDoc(db, "penjualanManualHapus", saleId, floorId);
+      txn.set(archiveRef, {
+        ...saleData,
+        originalId: saleId,
+        alasanHapus: alasanHapus || "-",
+        kasirHapus: String(kasirHapus || "").trim().toUpperCase(),
+        deletedBy: deletedBy || "Supervisor",
+        tanggalHapus,
+        jamHapus,
+        deletedAt: serverTimestamp(),
+      });
+    }
+
     // ── Delete sale document (also remove legacy copy) ─────────────────────
     txn.delete(floorDoc(db, "penjualanAksesoris", saleId, floorId));
   });
+}
+
+/**
+ * Fetch deleted manual sales records within a date range.
+ * @param {string} startDate - YYYY-MM-DD
+ * @param {string} endDate   - YYYY-MM-DD
+ * @param {string} floorId
+ * @returns {Promise<Array>}
+ */
+export async function fetchDeletedManualSales(startDate, endDate, floorId = "") {
+  const resolvedFloor = normalizeFloorId(floorId || getActiveFloor());
+  const colRef = floorCollection(db, "penjualanManualHapus", resolvedFloor);
+  const q = query(
+    colRef,
+    where("tanggalHapus", ">=", startDate),
+    where("tanggalHapus", "<=", endDate),
+    orderBy("tanggalHapus", "desc"),
+    limit(1000)
+  );
+  const snap = await getDocs(q);
+  const docs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+
+  // Sort by deletion timestamp or jam descending
+  docs.sort((a, b) => {
+    const timeA = a.deletedAt?.seconds
+      ? a.deletedAt.seconds * 1000
+      : new Date(`${a.tanggalHapus || a.tanggal} ${a.jamHapus || a.jam || "00:00:00"}`).getTime();
+    const timeB = b.deletedAt?.seconds
+      ? b.deletedAt.seconds * 1000
+      : new Date(`${b.tanggalHapus || b.tanggal} ${b.jamHapus || b.jam || "00:00:00"}`).getTime();
+    return timeB - timeA;
+  });
+
+  return docs;
 }
 
 /**

@@ -35,6 +35,7 @@ const ManajemenOrderView = () => import("@/views/order-online/ManajemenOrderView
 const PenjualanView = () => import("@/views/aksesoris/PenjualanView.vue");
 const DataPenjualanView = () => import("@/views/aksesoris/DataPenjualanView.vue");
 const LaporanPenjualanView = () => import("@/views/aksesoris/LaporanPenjualanView.vue");
+const LaporanNotaManualView = () => import("@/views/aksesoris/LaporanNotaManualView.vue");
 const TambahBarangView = () => import("@/views/aksesoris/TambahBarangView.vue");
 const ReturnBarangView = () => import("@/views/aksesoris/ReturnBarangView.vue");
 const LaporanStokView = () => import("@/views/aksesoris/LaporanStokView.vue");
@@ -166,6 +167,11 @@ const routes = [
     path: "/aksesoris/laporan-penjualan",
     component: LaporanPenjualanView,
     meta: { requiresAuth: true, pageKey: "aksesoris.laporan-penjualan" },
+  },
+  {
+    path: "/aksesoris/laporan-nota-manual",
+    component: LaporanNotaManualView,
+    meta: { requiresAuth: true, pageKey: "aksesoris.laporan-nota-manual" },
   },
   {
     path: "/aksesoris/tambah-barang",

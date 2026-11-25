@@ -339,6 +339,7 @@ import {
   getFaceDescriptor,
 } from "@/services/absensi-service";
 import { useWITA } from "@/composables/useWITA";
+import { formatNameSpeech } from "@/services/audio-service";
 import Swal from "sweetalert2";
 
 const { todayStringWITA } = useWITA();
@@ -382,7 +383,7 @@ let lastEnterTime = 0;
 const SCANNER_CHAR_DELAY = 50; // ms kecepatan scanner
 const SCANNER_DONE_DELAY = 500; // ms jeda selesai scan
 const ENTER_DEBOUNCE = 1000; // ms debounce Enter
-const FACE_MATCH_THRESHOLD = 0.5;
+const FACE_MATCH_THRESHOLD = 0.55;
 const FACE_DETECT_MAX_ATTEMPTS = 8;
 const FACE_DETECT_INTERVAL = 250;
 const FACE_DETECT_INPUT_SIZE = 224;
@@ -544,19 +545,21 @@ function showScanResult(type, name, message, duration = 3500) {
 function getNotificationSpeechText(type, staffName = "", customText = "") {
   if (customText) return customText;
 
+  const cleanName = formatNameSpeech(staffName);
+
   switch (type) {
     case "success-in":
-      return staffName ? `Oke ${staffName}` : "Oke";
+      return cleanName ? `Oke ${cleanName}` : "Oke";
     case "success-out":
-      return staffName ? `${staffName} pulang` : "Pulang";
+      return cleanName ? `${cleanName} pulang` : "Pulang";
     case "already-in":
-      return staffName ? `${staffName} sudah absen` : "Sudah absen";
+      return cleanName ? `${cleanName} sudah absen` : "Sudah absen";
     case "already-out":
-      return staffName ? `${staffName} sudah absen pulang` : "Sudah absen pulang";
+      return cleanName ? `${cleanName} sudah absen pulang` : "Sudah absen pulang";
     case "late":
-      return staffName ? `${staffName} terlambat` : "Terlambat";
+      return cleanName ? `${cleanName} terlambat` : "Terlambat";
     case "late-permission":
-      return staffName ? `${staffName} izin terlambat` : "Izin terlambat";
+      return cleanName ? `${cleanName} izin terlambat` : "Izin terlambat";
     case "not-found":
       return "Barcode tidak terdaftar";
     case "error":
@@ -1418,10 +1421,20 @@ async function verifyFaceForEmployee(employee, prefetchedDescriptorPromise = nul
         if (statusEl) statusEl.textContent = "Mendeteksi dan mencocokkan wajah...";
         const detectedDescriptor = await detectSingleFaceDescriptor(faceapiInstance, videoElement);
 
+        const configuredThreshold = Number(settings.value?.faceVerification?.similarityThreshold);
+        const minSimilarity =
+          Number.isFinite(configuredThreshold) && configuredThreshold > 0
+            ? configuredThreshold > 1
+              ? configuredThreshold / 100
+              : configuredThreshold
+            : FACE_MATCH_THRESHOLD;
+
         const distance = faceapiInstance.euclideanDistance(detectedDescriptor, storedDescriptor);
         const similarity = 1 - distance;
-        if (similarity < FACE_MATCH_THRESHOLD) {
-          throw new Error(`Wajah tidak cocok (${Math.round(similarity * 100)}%).`);
+        if (similarity < minSimilarity) {
+          throw new Error(
+            `Wajah tidak cocok (${Math.round(similarity * 100)}%, min. ${Math.round(minSimilarity * 100)}%).`
+          );
         }
 
         if (statusEl) statusEl.textContent = `Verifikasi berhasil (${Math.round(similarity * 100)}%).`;

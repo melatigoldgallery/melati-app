@@ -1,4 +1,4 @@
-import { defineStore } from "pinia";
+import { defineStore, acceptHMRUpdate } from "pinia";
 import { ref, computed } from "vue";
 import { db } from "@/config/firebase";
 import { query, where, orderBy, limit, onSnapshot, Timestamp } from "firebase/firestore";
@@ -216,8 +216,9 @@ export const useAccessoriesStore = defineStore("accessories", () => {
    * @param {string} saleId
    * @param {Object} saleData
    */
-  async function removeTransaction(saleId, saleData) {
-    await deleteSale(saleId, saleData);
+  async function removeTransaction(saleId, saleData, alasanHapus = "", kasirHapus = "") {
+    const deletedBy = authStore.currentUser?.email || authStore.currentUser?.displayName || "Supervisor";
+    await deleteSale(saleId, saleData, authStore.activeFloor || "", alasanHapus, deletedBy, kasirHapus);
 
     const affectedKodes = [
       ...(saleData.items ?? [])
@@ -314,3 +315,7 @@ export const useAccessoriesStore = defineStore("accessories", () => {
     notifyStockChanged,
   };
 });
+
+if (import.meta.hot) {
+  import.meta.hot.accept(acceptHMRUpdate(useAccessoriesStore, import.meta.hot));
+}

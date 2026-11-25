@@ -243,7 +243,7 @@
                           <th>Jenis</th>
                           <th v-if="isBarcodeEnabled" class="text-center">Rincian Barcode</th>
                           <th class="text-center">Jumlah</th>
-                          <th class="text-center">Aksi</th>
+                          <th v-if="showActionColumn" class="text-center">Aksi</th>
                           <th class="text-center">Riwayat</th>
                           <th class="text-center">Terakhir Update</th>
                         </tr>
@@ -254,7 +254,7 @@
                           <td class="fw-semibold">{{ sub.label }}</td>
                           <td v-if="isBarcodeEnabled" class="text-center">
                             <button
-                              v-if="sub.key !== 'barang-display' || showRincianColumn"
+                              v-if="true"
                               class="btn btn-outline-primary btn-sm d-inline-flex align-items-center gap-1"
                               @click="openBarcodeRincianModal(activeTab, sub)"
                             >
@@ -266,7 +266,7 @@
                           <td class="text-center">
                             <span class="badge bg-success fs-6 px-2">{{ getQty(activeTab, sub.key) }}</span>
                           </td>
-                          <td class="text-center">
+                          <td v-if="showActionColumn" class="text-center">
                             <button
                               v-if="!isBarcodeEnabled || sub.key === 'barang-display'"
                               class="btn btn-success btn-sm"
@@ -291,7 +291,7 @@
                         <tr class="table-light fw-bold">
                           <td :colspan="isBarcodeEnabled ? 3 : 2">Total Fisik</td>
                           <td class="text-center">{{ summary[activeTab]?.fisik ?? 0 }}</td>
-                          <td colspan="3" class="text-center">
+                          <td :colspan="showActionColumn ? 3 : 2" class="text-center">
                             <span class="badge" :class="`bg-${summary[activeTab]?.status.cls ?? 'secondary'}`">
                               {{ summary[activeTab]?.status.label ?? "-" }}
                             </span>
@@ -648,6 +648,10 @@ const rincianForm = ref({
 
 const isBarcodeEnabled = computed(() => {
   return !!displaySettings.value?.barcodeEnabled;
+});
+
+const showActionColumn = computed(() => {
+  return !isBarcodeEnabled.value || displaySettings.value?.allowDisplayManualUpdate === true;
 });
 
 const enabledCards = computed(() => displaySettings.value.cards.filter((card) => card.enabled));

@@ -10,7 +10,7 @@
           <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
         </div>
         <div class="modal-body p-4 bg-light-subtle" style="min-height: 460px;">
-          <!-- Sub-tabs based on color / hala types -->
+          <!-- Sub-tabs based on color / hala types + Tab Semua -->
           <ul v-if="modalTabs.length > 0" class="nav nav-pills mb-3 justify-content-center scrollable-pills modal-pills">
             <li v-for="tab in modalTabs" :key="tab.key" class="nav-item">
               <button
@@ -25,50 +25,88 @@
                   :class="getTabBadgeClass(tab.key)"
                   :style="getTabBadgeStyle(tab.key)"
                 >
-                  {{ getSubQty(tab.key) }}
+                  {{ getTabItemCount(tab.key) }}
                 </span>
               </button>
             </li>
           </ul>
 
-          <!-- Location is Display (Individual barcode tracking disabled) -->
-          <div v-if="location === 'barang-display'" class="alert alert-warning py-4 text-center border-0 rounded-4 shadow-sm mb-0">
-            <i class="bi bi-info-circle fs-3 d-block mb-2 text-warning"></i>
-            <h6 class="fw-bold mb-1">Pelacakan Dinonaktifkan</h6>
-            <span class="text-secondary small">Pelacakan barcode individu dinonaktifkan di lokasi Display.</span>
+          <!-- Diagnostic Alert Banner for Cross-Category Search -->
+          <div v-if="crossSearchFeedback" class="alert py-2.5 px-3 mb-3 border-0 rounded-3 shadow-xs d-flex align-items-center justify-content-between gap-2" :class="crossSearchFeedback.found ? 'alert-info' : 'alert-warning'">
+            <div class="d-flex align-items-center gap-2 small">
+              <i class="fs-5" :class="crossSearchFeedback.found ? 'bi bi-info-circle-fill text-primary' : 'bi bi-exclamation-triangle-fill text-warning'"></i>
+              <div>
+                <span v-html="crossSearchFeedback.message"></span>
+              </div>
+            </div>
+            <button type="button" class="btn-close btn-sm p-1.5" @click="crossSearchFeedback = null"></button>
           </div>
 
-          <!-- Physical locations (Barcode tracking enabled) -->
-          <div v-else>
-            <div v-if="loadingBarcodes && allBarcodes.length === 0" class="text-center py-5">
+          <div>
+            <div v-if="loadingBarcodes && categoryBarcodes.length === 0" class="text-center py-5">
               <div class="spinner-border text-primary" role="status"></div>
-              <p class="mt-2 text-muted small fw-semibold">Memuat daftar barcode...</p>
+              <p class="mt-2 text-muted small fw-semibold">Memuat daftar barcode {{ mainCat }}...</p>
             </div>
             <div v-else :style="loadingBarcodes ? 'opacity: 0.55; pointer-events: none; transition: opacity 0.15s ease;' : 'transition: opacity 0.15s ease;'">
               <!-- Control Toolbar -->
               <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
                 <div class="d-flex align-items-center gap-2 flex-wrap">
+                  <!-- Copy active tab / view -->
                   <button 
                     class="btn btn-secondary btn-sm rounded-pill px-3 py-1.5 d-flex align-items-center gap-2 shadow-sm transition-all hover-btn-scale"
                     @click="copyAllBarcodes"
-                    :disabled="copyingAll || allBarcodes.length === 0"
+                    :disabled="copyingAll || copyingCategory || currentTabBarcodes.length === 0"
+                    :title="`Salin barcode ${activeTabLabel}`"
                   >
                     <span v-if="copyingAll" class="spinner-border spinner-border-sm" role="status"></span>
                     <i v-else class="bi bi-clipboard"></i>
-                    <span>Salin Semua Barcode</span>
+                    <span>Salin {{ activeTabLabel }} ({{ Number(currentTabBarcodes.length).toLocaleString('id-ID') }})</span>
                   </button>
 
-                  <span 
-                    class="badge bg-primary-subtle text-primary-emphasis border border-primary-subtle rounded-pill px-3 py-1 d-inline-flex align-items-center gap-1.5 shadow-sm"
-                    style="font-size: 0.82rem;"
+                  <!-- Copy all colors of this main category -->
+                  <button 
+                    v-if="modalTabs.length > 0 && activeModalTab !== 'SEMUA'"
+                    class="btn btn-outline-primary btn-sm rounded-pill px-3 py-1.5 d-flex align-items-center gap-2 shadow-sm transition-all hover-btn-scale"
+                    @click="copyAllCategoryBarcodes"
+                    :disabled="copyingCategory || copyingAll || categoryBarcodes.length === 0"
+                    :title="`Salin seluruh barcode ${mainCat}`"
                   >
-                    <i class="bi bi-upc-scan text-primary me-1"></i>
-                    <span>Total Barcode: <strong class="fw-bold">{{ Number(totalBarcodeCount || 0).toLocaleString('id-ID') }} pcs</strong></span>
-                  </span>
+                    <span v-if="copyingCategory" class="spinner-border spinner-border-sm" role="status"></span>
+                    <i v-else class="bi bi-collection"></i>
+                    <span>Salin Semua {{ mainCat }} ({{ Number(categoryBarcodes.length).toLocaleString('id-ID') }})</span>
+                  </button>
+
+                  <!-- Sync Sold Barcodes from Desktop Button -->
+                  <button
+                    v-if="location === 'barang-display'"
+                    type="button"
+                    class="btn btn-outline-danger btn-sm rounded-pill px-2.5 py-1 d-inline-flex align-items-center gap-1 shadow-xs hover-btn-scale"
+                    @click="handleSyncAndCleanSold"
+                    :disabled="syncingSold || loadingBarcodes"
+                    title="Selesaikan barcode yang sudah terjual di POS Desktop dan bersihkan dari display"
+                  >
+                    <span v-if="syncingSold" class="spinner-border spinner-border-sm" role="status"></span>
+                    <i v-else class="bi bi-magic"></i>
+                    <span>Sinkronkan Laku</span>
+                  </button>
+
+                  <!-- Supervisor Physical Stock Sync Button -->
+                  <button
+                    v-if="isSupervisor"
+                    type="button"
+                    class="btn btn-success btn-sm rounded-pill px-2.5 py-1 d-inline-flex align-items-center gap-1 shadow-xs hover-btn-scale"
+                    @click="handleSyncStockToTable"
+                    :disabled="syncingStock || loadingBarcodes"
+                    title="Sinkronkan angka kolom jumlah tabel stok dengan total barcode fisik riil"
+                  >
+                    <span v-if="syncingStock" class="spinner-border spinner-border-sm" role="status"></span>
+                    <i v-else class="bi bi-arrow-repeat"></i>
+                    <span>Sinkronkan Data</span>
+                  </button>
                 </div>
                 <div>
                   <form @submit.prevent="handleBarcodeSearch" class="d-flex gap-1 align-items-center">
-                    <div class="input-group input-group-sm rounded-pill overflow-hidden border shadow-sm search-input-group" style="max-width: 220px; background: white;">
+                    <div class="input-group input-group-sm rounded-pill overflow-hidden border shadow-sm search-input-group" style="max-width: 230px; background: white;">
                       <span class="input-group-text bg-white text-muted border-0 pe-1 ps-2">
                         <i class="bi bi-search" style="font-size: 0.85rem;"></i>
                       </span>
@@ -83,26 +121,40 @@
                         <i class="bi bi-x fs-6"></i>
                       </button>
                     </div>
-                    <button type="submit" class="btn btn-sm btn-primary rounded-pill px-3 py-1.5 d-flex align-items-center gap-1 shadow-sm transition-all hover-btn-scale" style="font-size: 0.85rem;">
-                      Cari
+                    <button type="submit" class="btn btn-sm btn-primary rounded-pill px-3 py-1.5 d-flex align-items-center gap-1 shadow-sm transition-all hover-btn-scale" style="font-size: 0.85rem;" :disabled="searchingGlobal">
+                      <span v-if="searchingGlobal" class="spinner-border spinner-border-sm" role="status"></span>
+                      <span v-else>Cari</span>
                     </button>
                   </form>
                 </div>
               </div>
 
-              <!-- Barcodes empty list (no barcodes at all) -->
-              <div v-if="allBarcodes.length === 0" class="text-center py-5 border border-dashed rounded-4 bg-white shadow-sm">
+              <!-- Barcodes empty list -->
+              <div v-if="categoryBarcodes.length === 0" class="text-center py-5 border border-dashed rounded-4 bg-white shadow-sm">
                 <i class="bi bi-inbox fs-2 d-block mb-2 text-muted"></i>
-                <p class="text-secondary small mb-0">Tidak ada barcode terdaftar di lokasi/kategori ini.</p>
+                <p class="text-secondary small mb-0">Tidak ada barcode terdaftar untuk kategori <strong>{{ mainCat }}</strong> di lokasi ini.</p>
+              </div>
+
+              <!-- Barcodes empty tab list -->
+              <div v-else-if="currentTabBarcodes.length === 0 && !barcodeSearchQuery" class="text-center py-5 border border-dashed rounded-4 bg-white shadow-sm">
+                <i class="bi bi-tag fs-2 d-block mb-2 text-muted"></i>
+                <p class="text-secondary small mb-1">Tidak ada barcode {{ mainCat }} untuk warna/jenis <strong>{{ activeTabLabel }}</strong>.</p>
+                <small class="text-muted">Silakan pilih tab warna/jenis lain di atas.</small>
               </div>
 
               <!-- Barcodes empty search result -->
               <div v-else-if="filteredBarcodes.length === 0" class="text-center py-5 border border-dashed rounded-4 bg-white shadow-sm">
                 <i class="bi bi-search fs-2 d-block mb-2 text-muted"></i>
-                <p class="text-secondary small mb-1">Tidak ada barcode yang cocok dengan "<strong>{{ barcodeSearchQuery }}</strong>".</p>
-                <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill px-3 py-1 mt-2" @click="clearBarcodeSearch">
-                  <i class="bi bi-x-circle me-1"></i> Reset Pencarian
-                </button>
+                <p class="text-secondary small mb-1">Barcode "<strong>{{ barcodeSearchQuery }}</strong>" tidak ditemukan di kategori {{ mainCat }}.</p>
+                <div class="d-flex justify-content-center gap-2 mt-2">
+                  <button type="button" class="btn btn-sm btn-outline-primary rounded-pill px-3 py-1" @click="handleBarcodeSearch" :disabled="searchingGlobal">
+                    <span v-if="searchingGlobal" class="spinner-border spinner-border-sm me-1" role="status"></span>
+                    <i v-else class="bi bi-globe me-1"></i> Periksa di Seluruh Database
+                  </button>
+                  <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill px-3 py-1" @click="clearBarcodeSearch">
+                    <i class="bi bi-x-circle me-1"></i> Reset
+                  </button>
+                </div>
               </div>
 
               <!-- Barcodes list table -->
@@ -113,8 +165,8 @@
                       <tr>
                         <th class="ps-3 text-secondary fw-semibold small" style="width: 70px;">No</th>
                         <th class="text-secondary fw-semibold small">Barcode</th>
-                        <th class="text-secondary fw-semibold small">Terakhir Update</th>
-                        <th class="pe-3 text-end text-secondary fw-semibold small" style="width: 90px;">Aksi</th>
+                        <th v-if="modalTabs.length > 0" class="text-secondary fw-semibold small" style="width: 140px;">Sub-Kategori</th>
+                        <th class="pe-3 text-secondary fw-semibold small">Terakhir Update</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -123,8 +175,8 @@
                         <td>
                           <div class="d-flex align-items-center gap-2">
                             <span 
-                              :class="getBarcodeRowBadgeClass()"
-                              :style="getBarcodeRowBadgeStyle()"
+                              :class="getBarcodeRowBadgeClass(b.detailType)"
+                              :style="getBarcodeRowBadgeStyle(b.detailType)"
                             >
                               {{ b.barcode }}
                             </span>
@@ -139,23 +191,16 @@
                             </button>
                           </div>
                         </td>
-                        <td class="text-muted small">
+                        <td v-if="modalTabs.length > 0">
+                          <span class="badge bg-light text-dark border px-2 py-1 small fw-semibold">
+                            {{ getDetailTypeLabel(b.detailType) }}
+                          </span>
+                        </td>
+                        <td class="pe-3 text-muted small">
                           <span class="d-inline-flex align-items-center gap-1.5">
                             <i class="bi bi-clock text-secondary opacity-75"></i>
                             {{ formatDate(b.lastUpdated) }}
                           </span>
-                        </td>
-                        <td class="pe-3 text-end">
-                          <button
-                            type="button"
-                            class="btn btn-outline-danger btn-xs px-2 py-0.5 rounded-pill transition-all d-inline-flex align-items-center gap-1 align-middle border-0"
-                            @click="handleRevertBarcode(b.barcode)"
-                            :disabled="revertingBarcode === b.barcode"
-                          >
-                            <span v-if="revertingBarcode === b.barcode" class="spinner-border spinner-border-sm" role="status" style="width: 0.75rem; height: 0.75rem;"></span>
-                            <i v-else class="bi bi-arrow-counterclockwise fs-7"></i>
-                            <span>Batalkan</span>
-                          </button>
                         </td>
                       </tr>
                     </tbody>
@@ -164,7 +209,6 @@
 
                 <!-- Pagination Toolbar -->
                 <div class="d-flex justify-content-between align-items-center mt-3 pt-3 border-top border-light flex-wrap gap-2">
-                  <!-- Left: Limit selector & range info -->
                   <div class="d-flex align-items-center gap-2 flex-wrap">
                     <div class="d-flex align-items-center gap-1.5 small text-secondary">
                       <select 
@@ -173,7 +217,7 @@
                         class="form-select form-select-sm rounded-pill py-1 px-2.5 bg-white border shadow-xs" 
                         style="width: auto; font-size: 0.8rem; cursor: pointer;"
                       >
-                        <option :value="10">10</option>
+                        <option :value="15">15</option>
                         <option :value="25">25</option>
                         <option :value="50">50</option>
                         <option :value="100">100</option>
@@ -185,10 +229,8 @@
                     </span>
                   </div>
 
-                  <!-- Right: Page numbers -->
                   <nav v-if="totalPages > 1" aria-label="Navigasi Halaman Barcode">
                     <ul class="pagination pagination-sm mb-0 align-items-center gap-1">
-                      <!-- First Page -->
                       <li class="page-item" :class="{ disabled: currentPage === 1 }">
                         <button 
                           type="button"
@@ -201,8 +243,6 @@
                           <i class="bi bi-chevron-double-left" style="font-size: 0.75rem;"></i>
                         </button>
                       </li>
-
-                      <!-- Prev Page -->
                       <li class="page-item" :class="{ disabled: currentPage === 1 }">
                         <button 
                           type="button"
@@ -215,8 +255,6 @@
                           <i class="bi bi-chevron-left" style="font-size: 0.75rem;"></i>
                         </button>
                       </li>
-
-                      <!-- Page Numbers with Ellipsis -->
                       <li 
                         v-for="(page, pIdx) in visiblePages" 
                         :key="pIdx" 
@@ -234,8 +272,6 @@
                           {{ page }}
                         </button>
                       </li>
-
-                      <!-- Next Page -->
                       <li class="page-item" :class="{ disabled: currentPage === totalPages }">
                         <button 
                           type="button"
@@ -248,8 +284,6 @@
                           <i class="bi bi-chevron-right" style="font-size: 0.75rem;"></i>
                         </button>
                       </li>
-
-                      <!-- Last Page -->
                       <li class="page-item" :class="{ disabled: currentPage === totalPages }">
                         <button 
                           type="button"
@@ -276,13 +310,21 @@
 
 <script setup>
 import { ref, computed, watch } from "vue";
-import { collection, query, where, getDocs, limit } from "firebase/firestore";
+import { collection, query, where, getDocs, doc, getDoc, writeBatch, serverTimestamp, getCountFromServer } from "firebase/firestore";
 import { db } from "@/config/firebase";
 import { useAlert } from "@/composables/useAlert";
 import { useAuthStore } from "@/stores/auth";
 import Swal from "sweetalert2";
-import { revertSingleBarcode } from "@/services/barcode-service";
-import { getCardDetailMode, verifyInputBaruPassword } from "@/services/inventory-service";
+import { fetchCategoryBarcodeStrings } from "@/services/barcode-service";
+import {
+  getCardDetailMode,
+  verifyInputBaruPassword,
+  resolveAllIgnoredSyncBarcodes,
+  getCanonicalLocationVariants,
+  getCanonicalLocationKey,
+  syncStockCounterFromBarcodes,
+  invalidateBarcodeCache,
+} from "@/services/inventory-service";
 
 const props = defineProps({
   mainCat: { type: String, default: "" },
@@ -308,16 +350,131 @@ const isSupervisor = computed(() => {
   return role === "supervisor" || username === "supervisor";
 });
 
-const allBarcodes = ref([]);
+const categoryBarcodes = ref([]);
 const currentPage = ref(1);
-const pageSize = ref(10);
+const pageSize = ref(15);
 const loadingBarcodes = ref(false);
-const activeModalTab = ref("");
+const searchingGlobal = ref(false);
+const syncingStock = ref(false);
+const tabCounts = ref({});
+const activeModalTab = ref("SEMUA");
 const barcodeCache = ref({});
 const copyingAll = ref(false);
+const copyingCategory = ref(false);
 const copiedIndex = ref(null);
 const barcodeSearchQuery = ref("");
-const revertingBarcode = ref("");
+const crossSearchFeedback = ref(null);
+const syncingSold = ref(false);
+
+async function handleSyncAndCleanSold() {
+  syncingSold.value = true;
+  try {
+    barcodeCache.value = {};
+    try {
+      Object.keys(sessionStorage).forEach((k) => {
+        if (k.startsWith("melati-bc")) sessionStorage.removeItem(k);
+      });
+    } catch {}
+
+    const res = await resolveAllIgnoredSyncBarcodes(
+      props.activeFloor,
+      auth.user?.username || auth.user?.displayName || "Supervisor"
+    );
+    toast(res.message || "Sinkronisasi berhasil.");
+    await loadCategoryBarcodes(true);
+  } catch (err) {
+    showError("Gagal sinkronisasi barcode", err.message);
+  } finally {
+    syncingSold.value = false;
+  }
+}
+
+const SESSION_CACHE_PREFIX = "melati-bc-strict-cat-v2";
+
+const SUB_DOC_LABELS = {
+  brankas: "Stok Brankas",
+  posting: "Belum Posting",
+  "barang-display": "Display",
+  "barang-rusak": "Rusak",
+  "batu-lepas": "Batu Lepas",
+  manual: "Manual",
+  admin: "Admin",
+  DP: "DP",
+  lainnya: "Lainnya",
+  mutasi: "Mutasi",
+  laku: "Terjual",
+};
+
+function buildCacheKey(cat, loc) {
+  const floor = String(props.activeFloor || "L1").trim().toUpperCase();
+  return `${floor}:${String(cat).toUpperCase()}:${loc}:CAT_ALL`;
+}
+
+function readBarcodeCache(cacheKey) {
+  const canonicalLoc = getCanonicalLocationKey(props.location);
+  const stockItem = props.stockData?.[canonicalLoc]?.[props.mainCat] || props.stockData?.[props.location]?.[props.mainCat];
+  const expectedQty = stockItem?.quantity;
+  const serverLastUpdated = stockItem?.lastUpdated || null;
+
+  const mem = barcodeCache.value[cacheKey];
+  if (mem && Array.isArray(mem.items)) {
+    if (serverLastUpdated && mem.serverLastUpdated && mem.serverLastUpdated !== serverLastUpdated) {
+      delete barcodeCache.value[cacheKey];
+    } else if (expectedQty !== undefined && expectedQty !== null && mem.items.length !== parseInt(expectedQty, 10)) {
+      delete barcodeCache.value[cacheKey];
+    } else {
+      return mem.items;
+    }
+  }
+  try {
+    const raw = sessionStorage.getItem(`${SESSION_CACHE_PREFIX}:${cacheKey}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && Array.isArray(parsed.items)) {
+      if (serverLastUpdated && parsed.serverLastUpdated && parsed.serverLastUpdated !== serverLastUpdated) {
+        sessionStorage.removeItem(`${SESSION_CACHE_PREFIX}:${cacheKey}`);
+        return null;
+      }
+      if (expectedQty !== undefined && expectedQty !== null && parsed.items.length !== parseInt(expectedQty, 10)) {
+        sessionStorage.removeItem(`${SESSION_CACHE_PREFIX}:${cacheKey}`);
+        return null;
+      }
+      barcodeCache.value[cacheKey] = parsed;
+      return parsed.items;
+    }
+  } catch {}
+  return null;
+}
+
+function writeBarcodeCache(cacheKey, items) {
+  const canonicalLoc = getCanonicalLocationKey(props.location);
+  const stockItem = props.stockData?.[canonicalLoc]?.[props.mainCat] || props.stockData?.[props.location]?.[props.mainCat];
+  const serverLastUpdated = stockItem?.lastUpdated || new Date().toISOString();
+
+  const compactItems = items.map((it) => ({
+    id: it.id || it.barcode,
+    barcode: it.barcode || it.id,
+    detailType: it.detailType ? String(it.detailType).trim().toUpperCase() : null,
+    category: it.category || props.mainCat,
+    location: it.location || props.location,
+    lastUpdated:
+      it.lastUpdated && typeof it.lastUpdated.toMillis === "function"
+        ? it.lastUpdated.toMillis()
+        : it.lastUpdated || null,
+  }));
+
+  const entry = {
+    timestamp: Date.now(),
+    serverLastUpdated,
+    items: compactItems,
+  };
+
+  barcodeCache.value[cacheKey] = entry;
+
+  try {
+    sessionStorage.setItem(`${SESSION_CACHE_PREFIX}:${cacheKey}`, JSON.stringify(entry));
+  } catch {}
+}
 
 const DEFAULT_HALA_LABELS = {
   KA: "Kalung",
@@ -331,39 +488,95 @@ const DEFAULT_HALA_LABELS = {
 const modalTabs = computed(() => {
   const cat = props.mainCat;
   if (!cat) return [];
+
+  // Tab 1: Selalu "Semua [mainCat]"
+  const tabs = [{ key: "SEMUA", label: `Semua ${cat}` }];
+
   const detailMode = getCardDetailMode(cat);
-  let baseTabs = [];
+  let baseSubTabs = [];
   
   if (detailMode === "color") {
-    baseTabs = props.colorTypes.map(k => ({ key: k, label: props.colorLabels[k] || k }));
+    baseSubTabs = props.colorTypes.map(k => ({ key: k, label: props.colorLabels[k] || k }));
   } else if (detailMode === "hala") {
     const halaKeys = props.halaTypes?.length ? props.halaTypes : ["KA", "LA", "AN", "CA", "SA", "GA"];
-    baseTabs = halaKeys.map(k => ({ key: k, label: props.halaLabels[k] || DEFAULT_HALA_LABELS[k] || k }));
-  } else {
-    return [];
+    baseSubTabs = halaKeys.map(k => ({ key: k, label: props.halaLabels[k] || DEFAULT_HALA_LABELS[k] || k }));
   }
-  
-  const loc = props.location;
-  const item = props.stockData[loc]?.[cat];
-  if (item && item.details) {
-    const activeKeys = new Set(baseTabs.map(t => t.key));
-    Object.keys(item.details).forEach(k => {
-      const qty = parseInt(item.details[k], 10) || 0;
-      if (qty > 0 && !activeKeys.has(k)) {
-        baseTabs.push({
-          key: k,
-          label: `${props.halaLabels[k] || DEFAULT_HALA_LABELS[k] || k} (Lainnya)`,
-          isFallback: true
-        });
-      }
+
+  tabs.push(...baseSubTabs);
+
+  const knownKeys = new Set(baseSubTabs.map(t => t.key));
+  let hasFallbackItems = false;
+  categoryBarcodes.value.forEach((b) => {
+    const dt = b.detailType ? String(b.detailType).trim().toUpperCase() : "";
+    if (!dt || !knownKeys.has(dt)) {
+      hasFallbackItems = true;
+    }
+  });
+
+  if (baseSubTabs.length > 0 && hasFallbackItems) {
+    tabs.push({
+      key: "LAINNYA",
+      label: "Lainnya / Tanpa Klasifikasi",
+      isFallback: true
     });
   }
-  return baseTabs;
+
+  return tabs;
 });
+
+const activeTabLabel = computed(() => {
+  if (activeModalTab.value === "SEMUA" || !activeModalTab.value) {
+    return `Semua ${props.mainCat}`;
+  }
+  const found = modalTabs.value.find((t) => t.key === activeModalTab.value);
+  return found ? found.label : activeModalTab.value;
+});
+
+function getDetailTypeLabel(detailType) {
+  if (!detailType) return "-";
+  const dt = String(detailType).trim().toUpperCase();
+  const detailMode = getCardDetailMode(props.mainCat);
+  if (detailMode === "color") {
+    return props.colorLabels[dt] || dt;
+  }
+  if (detailMode === "hala") {
+    return props.halaLabels[dt] || DEFAULT_HALA_LABELS[dt] || dt;
+  }
+  return dt;
+}
+
+function getTabItemCount(tabKey) {
+  if (tabCounts.value[tabKey] !== undefined) {
+    return tabCounts.value[tabKey];
+  }
+
+  if (tabKey === "SEMUA") {
+    return categoryBarcodes.value.length;
+  }
+
+  const baseTabs = modalTabs.value.filter(t => !t.isFallback && t.key !== "SEMUA");
+  const knownKeys = new Set(baseTabs.map(t => t.key));
+
+  if (tabKey === "LAINNYA") {
+    return categoryBarcodes.value.filter(b => {
+      const dt = b.detailType ? String(b.detailType).trim().toUpperCase() : "";
+      return !dt || !knownKeys.has(dt);
+    }).length;
+  }
+
+  return categoryBarcodes.value.filter(b => {
+    const dt = b.detailType ? String(b.detailType).trim().toUpperCase() : "";
+    return dt === tabKey;
+  }).length;
+}
 
 function getTabClass(tabKey) {
   const isActive = activeModalTab.value === tabKey;
   if (!isActive) return "text-secondary bg-transparent";
+
+  if (tabKey === "SEMUA") {
+    return "active bg-primary text-white shadow-sm";
+  }
 
   const detailMode = getCardDetailMode(props.mainCat);
   if (detailMode === "color") {
@@ -377,7 +590,9 @@ function getTabClass(tabKey) {
       case "HIJAU":
         return "active bg-success text-white shadow-sm";
       case "PINK":
-        return "active shadow-sm"; // Handled by inline style
+        return "active shadow-sm";
+      case "LAINNYA":
+        return "active bg-secondary text-white shadow-sm";
       default:
         return "active bg-primary text-white shadow-sm";
     }
@@ -400,6 +615,10 @@ function getTabBadgeClass(tabKey) {
   const isActive = activeModalTab.value === tabKey;
   if (!isActive) return "bg-secondary text-white";
 
+  if (tabKey === "SEMUA") {
+    return "bg-white text-primary";
+  }
+
   const detailMode = getCardDetailMode(props.mainCat);
   if (detailMode === "color") {
     switch (tabKey) {
@@ -412,7 +631,9 @@ function getTabBadgeClass(tabKey) {
       case "HIJAU":
         return "bg-white text-success";
       case "PINK":
-        return ""; // Handled by inline style
+        return "";
+      case "LAINNYA":
+        return "bg-white text-dark";
       default:
         return "bg-white text-primary";
     }
@@ -431,13 +652,13 @@ function getTabBadgeStyle(tabKey) {
   return "";
 }
 
-function getBarcodeRowBadgeClass() {
+function getBarcodeRowBadgeClass(detailType) {
   const detailMode = getCardDetailMode(props.mainCat);
-  const activeColor = activeModalTab.value;
+  const type = detailType ? String(detailType).trim().toUpperCase() : activeModalTab.value;
   const baseClass = "monospace fw-bold fs-7 px-2 py-1 rounded border";
 
   if (detailMode === "color") {
-    switch (activeColor) {
+    switch (type) {
       case "PUTIH":
         return `${baseClass} bg-light text-dark border-secondary-subtle`;
       case "BIRU":
@@ -447,7 +668,7 @@ function getBarcodeRowBadgeClass() {
       case "HIJAU":
         return `${baseClass} bg-success-subtle text-success-emphasis border-success-subtle`;
       case "PINK":
-        return baseClass; // Handled by inline style
+        return baseClass;
       default:
         return `${baseClass} bg-light text-dark`;
     }
@@ -455,48 +676,44 @@ function getBarcodeRowBadgeClass() {
   return `${baseClass} bg-light text-dark`;
 }
 
-function getBarcodeRowBadgeStyle() {
+function getBarcodeRowBadgeStyle(detailType) {
   const detailMode = getCardDetailMode(props.mainCat);
-  const activeColor = activeModalTab.value;
+  const type = detailType ? String(detailType).trim().toUpperCase() : activeModalTab.value;
 
-  if (detailMode === "color" && activeColor === "PINK") {
+  if (detailMode === "color" && type === "PINK") {
     return "background-color: #fce4ec !important; border-color: #f8bbd0 !important; color: #c2185b !important;";
   }
   return "";
 }
 
-function getSubQty(subType) {
-  const cat = props.mainCat;
-  const loc = props.location;
-  const item = props.stockData[loc]?.[cat];
-  return parseInt(item?.details?.[subType], 10) || 0;
-}
+const currentTabBarcodes = computed(() => {
+  const activeTab = activeModalTab.value;
 
-function getQty(cat, loc) {
-  const item = props.stockData[loc]?.[cat];
-  if (!item) return 0;
-  const detailMode = getCardDetailMode(cat);
-  if ((detailMode === "color" || detailMode === "hala") && item.details && Object.keys(item.details).length > 0) {
-    return Object.values(item.details).reduce((sum, v) => sum + (parseInt(v, 10) || 0), 0);
+  if (!activeTab || activeTab === "SEMUA" || modalTabs.value.length === 0) {
+    return categoryBarcodes.value;
   }
-  return parseInt(item.quantity, 10) || 0;
-}
 
-const totalBarcodeCount = computed(() => {
-  if (activeModalTab.value) {
-    return getSubQty(activeModalTab.value);
+  const baseTabs = modalTabs.value.filter(t => !t.isFallback && t.key !== "SEMUA");
+  const knownKeys = new Set(baseTabs.map(t => t.key));
+
+  if (activeTab === "LAINNYA") {
+    return categoryBarcodes.value.filter(b => {
+      const dt = b.detailType ? String(b.detailType).trim().toUpperCase() : "";
+      return !dt || !knownKeys.has(dt);
+    });
   }
-  return getQty(props.mainCat, props.location);
-});
 
-const totalCategoryCount = computed(() => {
-  return getQty(props.mainCat, props.location);
+  return categoryBarcodes.value.filter(b => {
+    const dt = b.detailType ? String(b.detailType).trim().toUpperCase() : "";
+    return dt === activeTab;
+  });
 });
 
 function formatDate(value) {
   if (!value) return "-";
   let d;
   if (value && typeof value.toDate === "function") d = value.toDate();
+  else if (value && typeof value.seconds === "number") d = new Date(value.seconds * 1000);
   else d = new Date(value);
   if (Number.isNaN(d.getTime())) return "-";
   const dd = `${d.getDate()}`.padStart(2, "0");
@@ -509,8 +726,8 @@ function formatDate(value) {
 
 const filteredBarcodes = computed(() => {
   const queryStr = barcodeSearchQuery.value.trim().toUpperCase();
-  if (!queryStr) return allBarcodes.value;
-  return allBarcodes.value.filter((b) => 
+  if (!queryStr) return currentTabBarcodes.value;
+  return currentTabBarcodes.value.filter((b) => 
     b.barcode && b.barcode.toUpperCase().includes(queryStr)
   );
 });
@@ -541,7 +758,6 @@ const visiblePages = computed(() => {
   if (total <= 7) {
     return Array.from({ length: total }, (_, i) => i + 1);
   }
-  
   if (current <= 4) {
     return [1, 2, 3, 4, 5, '...', total];
   }
@@ -563,80 +779,115 @@ function handlePageSizeChange() {
 
 function selectModalTab(tabKey) {
   activeModalTab.value = tabKey;
-  barcodeSearchQuery.value = "";
   currentPage.value = 1;
-  if (props.location !== "barang-display") {
-    loadBarcodesForTab();
-  }
 }
 
-async function loadBarcodesForTab(force = false) {
+async function loadCategoryBarcodes(force = false) {
   const cat = props.mainCat;
   const loc = props.location;
-  const subType = activeModalTab.value || null;
-  const detailMode = getCardDetailMode(cat);
-  const hasDetails = detailMode === "color" || detailMode === "hala";
 
-  if (!cat || !loc || loc === "barang-display") {
-    allBarcodes.value = [];
+  if (!cat || !loc) {
+    categoryBarcodes.value = [];
     return;
   }
 
-  const cacheKey = `${cat}:${loc}:${subType || 'default'}`;
-  const currentLastUpdated = props.stockData[loc]?.[cat]?.lastUpdated || "";
-  const currentQty = subType ? getSubQty(subType) : getQty(cat, loc);
+  const cacheKey = buildCacheKey(cat, loc);
 
-  const cachedData = barcodeCache.value[cacheKey];
-  const isCacheValid = !force && cachedData && 
-                       cachedData.lastUpdated === currentLastUpdated &&
-                       cachedData.quantity === currentQty &&
-                       Array.isArray(cachedData.items);
-
-  if (isCacheValid) {
-    allBarcodes.value = cachedData.items;
-    currentPage.value = 1;
-    return;
+  if (!force) {
+    const cachedItems = readBarcodeCache(cacheKey);
+    if (cachedItems) {
+      categoryBarcodes.value = cachedItems;
+      currentPage.value = 1;
+      const counts = { SEMUA: cachedItems.length };
+      const baseTabs = modalTabs.value.filter(t => !t.isFallback && t.key !== "SEMUA");
+      let subSum = 0;
+      baseTabs.forEach(t => {
+        const c = cachedItems.filter(b => (b.detailType ? String(b.detailType).trim().toUpperCase() : "") === t.key).length;
+        counts[t.key] = c;
+        subSum += c;
+      });
+      counts["LAINNYA"] = Math.max(0, cachedItems.length - subSum);
+      tabCounts.value = counts;
+      return;
+    }
   }
 
   loadingBarcodes.value = true;
+  crossSearchFeedback.value = null;
+
   try {
-    let q;
-    if (hasDetails) {
-      q = query(
-        collection(db, "floors", props.activeFloor, "barcodes"),
-        where("category", "==", cat),
-        where("location", "==", loc),
-        where("detailType", "==", subType),
-        limit(1000)
+    const catUpper = String(cat).trim().toUpperCase();
+    const locVariants = getCanonicalLocationVariants(loc);
+    const colRef = collection(db, "floors", props.activeFloor, "barcodes");
+
+    // 1. Fetch exact aggregation count using getCountFromServer (1-8 reads total)
+    try {
+      const qTotal = query(
+        colRef,
+        where("category", "==", catUpper),
+        where("location", "in", locVariants)
       );
-    } else {
-      q = query(
-        collection(db, "floors", props.activeFloor, "barcodes"),
-        where("category", "==", cat),
-        where("location", "==", loc),
-        limit(1000)
-      );
+      const totalSnap = await getCountFromServer(qTotal);
+      const totalCount = totalSnap.data().count;
+      const counts = { SEMUA: totalCount };
+
+      const baseTabs = modalTabs.value.filter(t => !t.isFallback && t.key !== "SEMUA");
+      if (baseTabs.length > 0) {
+        const subPromises = baseTabs.map(async (t) => {
+          try {
+            const qSub = query(
+              colRef,
+              where("category", "==", catUpper),
+              where("location", "in", locVariants),
+              where("detailType", "==", t.key)
+            );
+            const subSnap = await getCountFromServer(qSub);
+            return { key: t.key, count: subSnap.data().count };
+          } catch {
+            return { key: t.key, count: 0 };
+          }
+        });
+        const subResults = await Promise.all(subPromises);
+        let subSum = 0;
+        subResults.forEach(r => {
+          counts[r.key] = r.count;
+          subSum += r.count;
+        });
+        counts["LAINNYA"] = Math.max(0, totalCount - subSum);
+      }
+      tabCounts.value = counts;
+    } catch (countErr) {
+      console.warn("Gagal getCountFromServer tab badge:", countErr);
     }
 
-    const snaps = await getDocs(q);
+    // 2. Query active barcodes collection
+    const qActive = query(
+      colRef,
+      where("category", "==", catUpper),
+      where("location", "in", locVariants)
+    );
+
+    const activeSnaps = await getDocs(qActive);
+
     const items = [];
-    snaps.forEach((doc) => {
+    activeSnaps.forEach((docSnap) => {
+      const data = docSnap.data();
+      const cleanBc = (data.barcode || docSnap.id).trim().toUpperCase();
       items.push({
-        id: doc.id,
-        ...doc.data()
+        id: docSnap.id,
+        barcode: cleanBc,
+        detailType: data.detailType ? String(data.detailType).trim().toUpperCase() : null,
+        category: catUpper,
+        location: loc,
+        lastUpdated: data.lastUpdated || null,
       });
     });
-
     items.sort((a, b) => (a.barcode || "").localeCompare(b.barcode || ""));
 
-    allBarcodes.value = items;
+    categoryBarcodes.value = items;
     currentPage.value = 1;
 
-    barcodeCache.value[cacheKey] = {
-      lastUpdated: currentLastUpdated,
-      quantity: currentQty,
-      items: items
-    };
+    writeBarcodeCache(cacheKey, items);
   } catch (e) {
     showError("Gagal memuat list barcode", e.message);
   } finally {
@@ -644,29 +895,144 @@ async function loadBarcodesForTab(force = false) {
   }
 }
 
-function handleBarcodeSearch() {
+async function handleBarcodeSearch() {
   currentPage.value = 1;
+  crossSearchFeedback.value = null;
+
+  const queryVal = barcodeSearchQuery.value.trim().toUpperCase();
+  if (!queryVal) return;
+
+  // 1. Check if barcode exists in the loaded category (across all colors/subtypes)
+  const matchInCategory = categoryBarcodes.value.find((b) => 
+    b.barcode && b.barcode.toUpperCase().includes(queryVal)
+  );
+
+  if (matchInCategory) {
+    if (activeModalTab.value !== "SEMUA") {
+      activeModalTab.value = "SEMUA";
+    }
+    return;
+  }
+
+  // 2. Direct diagnosis lookup in Firestore for this exact barcode
+  searchingGlobal.value = true;
+  try {
+    let snap = await getDoc(doc(db, "floors", props.activeFloor, "barcodes", queryVal));
+    let isFromHistory = false;
+
+    // Check lowercase active document
+    if (!snap.exists()) {
+      snap = await getDoc(doc(db, "floors", props.activeFloor, "barcodes", queryVal.toLowerCase()));
+    }
+
+    // Check barcodesHistory (both uppercase and lowercase)
+    if (!snap.exists()) {
+      snap = await getDoc(doc(db, "floors", props.activeFloor, "barcodesHistory", queryVal));
+      if (!snap.exists()) {
+        snap = await getDoc(doc(db, "floors", props.activeFloor, "barcodesHistory", queryVal.toLowerCase()));
+      }
+      if (snap.exists()) {
+        isFromHistory = true;
+      }
+    }
+
+    if (snap.exists()) {
+      const data = snap.data();
+      const actualCat = (data.category || "").trim().toUpperCase();
+      const actualLoc = (data.location || "").trim();
+      const locLabel = SUB_DOC_LABELS[actualLoc] || actualLoc;
+      const isDisplay = actualLoc === "barang-display" || actualLoc === "display" || !!data.in_display;
+      const currentLocIsDisplay = props.location === "barang-display" || props.location === "display";
+
+      if (actualCat === props.mainCat.trim().toUpperCase() && (actualLoc === props.location || (isDisplay && currentLocIsDisplay))) {
+        // If it was trapped in barcodesHistory, restore it to active barcodes immediately
+        if (isFromHistory) {
+          const restoreBatch = writeBatch(db);
+          const targetDoc = doc(db, "floors", props.activeFloor, "barcodes", queryVal);
+          restoreBatch.set(targetDoc, {
+            ...data,
+            barcode: queryVal,
+            location: props.location,
+            in_display: currentLocIsDisplay,
+            in_mutasi: false,
+            lastUpdated: serverTimestamp()
+          }, { merge: true });
+          restoreBatch.delete(snap.ref);
+          restoreBatch.commit().catch(console.warn);
+        }
+
+        const newItem = {
+          id: queryVal,
+          barcode: (data.barcode || queryVal).trim().toUpperCase(),
+          detailType: data.detailType ? String(data.detailType).trim().toUpperCase() : null,
+          category: props.mainCat,
+          location: props.location,
+          lastUpdated: data.lastUpdated || null,
+        };
+
+        if (!categoryBarcodes.value.some(b => b.barcode === newItem.barcode)) {
+          categoryBarcodes.value.unshift(newItem);
+        }
+        activeModalTab.value = "SEMUA";
+        crossSearchFeedback.value = {
+          found: true,
+          message: isFromHistory 
+            ? `Barcode <strong>${queryVal}</strong> berhasil dipulihkan dari arsip lama ke Display dan ditampilkan!`
+            : `Barcode <strong>${queryVal}</strong> berhasil ditemukan dan ditampilkan!`
+        };
+      } else if (actualCat !== props.mainCat.trim().toUpperCase()) {
+        // Inform user that barcode is under a different category
+        crossSearchFeedback.value = {
+          found: true,
+          message: `Barcode <strong>${queryVal}</strong> ada di lokasi <strong>${locLabel}</strong>, tetapi terdaftar pada kategori <strong>${actualCat}</strong> (bukan ${props.mainCat}). Silakan buka modal rincian pada kategori ${actualCat}.`
+        };
+      } else {
+        crossSearchFeedback.value = {
+          found: true,
+          message: `Barcode <strong>${queryVal}</strong> adalah kategori ${actualCat}, tetapi saat ini berada di lokasi <strong>${locLabel}</strong> (bukan ${props.locationLabel}).`
+        };
+      }
+    } else {
+      crossSearchFeedback.value = {
+        found: false,
+        message: `Barcode <strong>${queryVal}</strong> tidak terdaftar di database lantai ${props.activeFloor}.`
+      };
+    }
+  } catch (err) {
+    console.error("Gagal melakukan pencarian database barcode:", err);
+  } finally {
+    searchingGlobal.value = false;
+  }
 }
 
 function clearBarcodeSearch() {
   barcodeSearchQuery.value = "";
+  crossSearchFeedback.value = null;
   currentPage.value = 1;
 }
 
 async function copyAllBarcodes() {
-  const cat = props.mainCat;
-  const loc = props.location;
-
-  if (!cat || !loc) return;
-
-  if (allBarcodes.value.length === 0) {
+  if (currentTabBarcodes.value.length === 0 && (!tabCounts.value[activeModalTab.value] || tabCounts.value[activeModalTab.value] === 0)) {
     toast("Tidak ada barcode untuk disalin", "warning");
     return;
   }
 
   copyingAll.value = true;
   try {
-    const list = allBarcodes.value.map((b) => b.barcode).filter(Boolean);
+    let list = [];
+    if (activeModalTab.value !== "SEMUA" && activeModalTab.value !== "LAINNYA") {
+      try {
+        list = await fetchCategoryBarcodeStrings({
+          floorId: props.activeFloor,
+          category: props.mainCat,
+          location: props.location,
+          detailType: activeModalTab.value,
+        });
+      } catch {}
+    }
+    if (!list || list.length === 0) {
+      list = currentTabBarcodes.value.map((b) => b.barcode).filter(Boolean);
+    }
 
     if (list.length === 0) {
       toast("Tidak ada barcode untuk disalin", "warning");
@@ -675,11 +1041,80 @@ async function copyAllBarcodes() {
 
     const textToCopy = list.join("\n");
     await navigator.clipboard.writeText(textToCopy);
-    toast(`Berhasil menyalin ${list.length} barcode ke clipboard!`);
+    toast(`Berhasil menyalin ${list.length.toLocaleString("id-ID")} barcode ke clipboard!`);
   } catch (e) {
     showError("Gagal menyalin barcode", e.message);
   } finally {
     copyingAll.value = false;
+  }
+}
+
+async function copyAllCategoryBarcodes() {
+  if (categoryBarcodes.value.length === 0 && (!tabCounts.value["SEMUA"] || tabCounts.value["SEMUA"] === 0)) {
+    toast("Tidak ada barcode untuk disalin di kategori ini", "warning");
+    return;
+  }
+
+  copyingCategory.value = true;
+  try {
+    let list = [];
+    try {
+      list = await fetchCategoryBarcodeStrings({
+        floorId: props.activeFloor,
+        category: props.mainCat,
+        location: props.location,
+      });
+    } catch {
+      list = categoryBarcodes.value.map((b) => b.barcode).filter(Boolean);
+    }
+
+    if (!list || list.length === 0) {
+      list = categoryBarcodes.value.map((b) => b.barcode).filter(Boolean);
+    }
+
+    if (list.length === 0) {
+      toast("Tidak ada barcode untuk disalin", "warning");
+      return;
+    }
+
+    const textToCopy = list.join("\n");
+    await navigator.clipboard.writeText(textToCopy);
+    toast(`Berhasil menyalin seluruh ${list.length.toLocaleString("id-ID")} barcode ${props.mainCat} ke clipboard!`);
+  } catch (e) {
+    showError("Gagal menyalin seluruh barcode", e.message);
+  } finally {
+    copyingCategory.value = false;
+  }
+}
+
+async function handleSyncStockToTable() {
+  const result = await Swal.fire({
+    title: "Sinkronkan Jumlah ke Tabel Stok?",
+    html: `Apakah Anda yakin ingin menyamakan angka kolom jumlah di tabel stok <strong>${props.locationLabel || props.location}</strong> untuk kategori <strong>${props.mainCat}</strong> dengan total barcode fisik riil di sistem?`,
+    icon: "question",
+    showCancelButton: true,
+    confirmButtonText: "Ya, Sinkronkan",
+    cancelButtonText: "Batal",
+    confirmButtonColor: "#198754",
+  });
+
+  if (!result.isConfirmed) return;
+
+  syncingStock.value = true;
+  try {
+    const res = await syncStockCounterFromBarcodes(
+      props.activeFloor,
+      props.mainCat,
+      props.location,
+      auth.user?.username || auth.user?.displayName || "Supervisor"
+    );
+    toast(`Berhasil sinkronisasi stok ${props.mainCat}. Total barcode fisik: ${res.totalCount} pcs (sebelumnya: ${res.previousQty})`, "success");
+    emit("reverted");
+    await loadCategoryBarcodes(true);
+  } catch (err) {
+    showError("Gagal sinkronisasi stok ke tabel", err.message);
+  } finally {
+    syncingStock.value = false;
   }
 }
 
@@ -694,112 +1129,17 @@ function copySingleBarcode(code, index) {
   }, 2000);
 }
 
-async function handleRevertBarcode(barcodeId) {
-  let accessCode = "";
-
-  if (isSupervisor.value) {
-    // Supervisor: konfirmasi langsung tanpa password
-    const result = await confirm({
-      title: "Batalkan Mutasi Barcode?",
-      text: `Mengembalikan barcode ${barcodeId} ke lokasi sebelumnya, atau menghapusnya jika belum ada lokasi sebelumnya. Lanjutkan?`,
-      icon: "question",
-      showCancelButton: true,
-      confirmButtonText: "Ya, Batalkan",
-      cancelButtonText: "Batal"
-    });
-
-    if (!result.isConfirmed) return;
-  } else {
-    // Non-supervisor (staff / role lain): wajib memasukkan kode akses Tim Input
-    const { value: pin, isConfirmed } = await Swal.fire({
-      title: "Masukkan Password",
-      html: `
-        <div class="small text-muted mb-3 text-start">
-          Membatalkan barcode <strong class="text-primary font-monospace">${barcodeId}</strong> memerlukan verifikasi.
-        </div>
-      `,
-      input: "password",
-      inputPlaceholder: "Masukkan password...",
-      inputAttributes: {
-        autocomplete: "off",
-        autocapitalize: "off"
-      },
-      showCancelButton: true,
-      confirmButtonText: "Verifikasi",
-      cancelButtonText: "Batal",
-      confirmButtonColor: "#dc3545",
-      cancelButtonColor: "#6c757d",
-      showLoaderOnConfirm: true,
-      preConfirm: async (inputPin) => {
-        const cleanPin = String(inputPin || "").trim();
-        if (!cleanPin) {
-          Swal.showValidationMessage("Password wajib diisi!");
-          return false;
-        }
-        const isValid = await verifyInputBaruPassword(cleanPin, props.activeFloor);
-        if (!isValid) {
-          Swal.showValidationMessage("Password salah!");
-          return false;
-        }
-        return cleanPin;
-      }
-    });
-
-    if (!isConfirmed || !pin) return;
-    accessCode = pin;
-  }
-
-  revertingBarcode.value = barcodeId;
-  try {
-    await revertSingleBarcode({ barcodeId, floorId: props.activeFloor, accessCode });
-    toast(`Barcode ${barcodeId} berhasil dibatalkan/diubah.`);
-
-    // 1. Hapus barcode dari list tampilan lokal instan
-    allBarcodes.value = allBarcodes.value.filter((b) => b.barcode !== barcodeId);
-
-    // 2. Adjust currentPage if needed
-    if (currentPage.value > totalPages.value) {
-      currentPage.value = Math.max(1, totalPages.value);
-    }
-
-    // 3. Bersihkan cache lokal untuk page rincian barcode agar sinkron
-    const cat = props.mainCat;
-    const loc = props.location;
-    const subType = activeModalTab.value || null;
-    const cacheKey = `${cat}:${loc}:${subType || 'default'}`;
-    if (barcodeCache.value[cacheKey]) {
-      barcodeCache.value[cacheKey].items = allBarcodes.value;
-      barcodeCache.value[cacheKey].quantity = allBarcodes.value.length;
-    }
-
-    // 4. Emit event to parent to reload main stockData & sync database state
-    emit("reverted", { barcodeId, category: cat, location: loc, subType });
-
-  } catch (e) {
-    showError("Gagal membatalkan barcode", e.message);
-  } finally {
-    revertingBarcode.value = "";
-  }
-}
-
-// Watch location/category changes to reset and load fresh data
 watch(
   () => [props.location, props.mainCat],
   () => {
     barcodeSearchQuery.value = "";
-    barcodeCache.value = {};
+    crossSearchFeedback.value = null;
     currentPage.value = 1;
-    allBarcodes.value = [];
+    categoryBarcodes.value = [];
+    activeModalTab.value = "SEMUA";
 
-    if (modalTabs.value.length > 0) {
-      const firstWithStock = modalTabs.value.find(tab => getSubQty(tab.key) > 0);
-      activeModalTab.value = firstWithStock ? firstWithStock.key : modalTabs.value[0].key;
-    } else {
-      activeModalTab.value = "";
-    }
-
-    if (props.location && props.location !== "barang-display") {
-      loadBarcodesForTab();
+    if (props.location && props.mainCat) {
+      loadCategoryBarcodes();
     }
   },
   { immediate: true }
@@ -932,5 +1272,13 @@ watch(
 }
 .shadow-xs {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+.spin-icon {
+  animation: spin 0.8s linear infinite;
+  display: inline-block;
 }
 </style>

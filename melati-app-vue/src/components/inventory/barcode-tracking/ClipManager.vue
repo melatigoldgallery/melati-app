@@ -444,6 +444,7 @@ import {
 import {
   getDynamicColorTypes,
   getDynamicHalaTypes,
+  invalidateBarcodeCache,
 } from "@/services/inventory-service";
 import { playScanFeedback } from "@/services/audio-service";
 
@@ -627,12 +628,12 @@ const belumPostingKey = computed(() => {
 });
 
 const sudahPostingKey = computed(() => {
-  if (!props.tableRows) return "admin";
+  if (!props.tableRows) return "sudah-posting";
   let row = props.tableRows.find(r => r.key === "sudah-posting" || r.key === "sudah_posting");
   if (row) return row.key;
   row = props.tableRows.find(r => r.label && r.label.toLowerCase().includes("sudah posting"));
   if (row) return row.key;
-  return "admin";
+  return "sudah-posting";
 });
 
 function getCardLabel(catId) {
@@ -854,6 +855,7 @@ function triggerBarcodeVerification(barcodesArray) {
               }
             });
             barcodeStatuses.value = { ...statuses };
+            invalidateBarcodeCache(auth.activeFloor, targetCategory, [belumPostingKey.value]);
 
             toast(`${mismatchedBarcodes.length} barcode otomatis disinkronkan ke jenis ${getClipBadgeLabel(selectedClip.value)}.`);
             triggerParentReload();
@@ -923,7 +925,8 @@ async function syncCurrentClipBarcodes() {
 const locationLabelMap = computed(() => {
   const map = {
     posting: "Belum Posting",
-    admin: "Sudah Posting",
+    "sudah-posting": "Sudah Posting",
+    admin: "Admin",
     brankas: "Stok Brankas",
     "barang-display": "Display",
     laku: "Terjual",
@@ -931,11 +934,7 @@ const locationLabelMap = computed(() => {
   };
   if (props.tableRows) {
     props.tableRows.forEach((r) => {
-      if (r.key === "admin") {
-        map[r.key] = "Sudah Posting";
-      } else if (r.key === "posting") {
-        map[r.key] = "Belum Posting";
-      } else {
+      if (r.key && r.label) {
         map[r.key] = r.label;
       }
     });
@@ -1211,7 +1210,7 @@ function triggerParentReload() {
   window.dispatchEvent(new CustomEvent("melati-stock-reload"));
 }
 
-// Action: Move barcodes in clip from Belum Posting (posting) -> Sudah Posting (admin)
+// Action: Move barcodes in clip from Belum Posting (posting) -> Sudah Posting (sudah-posting)
 async function executeMoveData() {
   if (!selectedClip.value) return;
   if (!selectedClip.value.barcodes || selectedClip.value.barcodes.length === 0) {
@@ -1294,9 +1293,12 @@ async function executeMoveData() {
         notes: notesInput.value?.trim() || `Mutasi klip ${selectedClip.value.code}`,
         floorId: auth.activeFloor,
         category: category,
+        defaultDetailType: targetDetailType,
         allowCategoryOverride: true,
       });
     }
+
+    invalidateBarcodeCache(auth.activeFloor, category, [belumPostingKey.value, sudahPostingKey.value]);
 
     toast(`Data klip ${selectedClip.value.code} berhasil dipindahkan.`);
 

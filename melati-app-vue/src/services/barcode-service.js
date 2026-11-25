@@ -110,4 +110,10 @@ export async function revertMutationLog({ logId, floorId, accessCode = "" }) {
   return res.data;
 }
 
+export async function fetchCategoryBarcodeStrings({ floorId, category, location, detailType }) {
+  const callable = httpsCallable(functions, "getCategoryBarcodeStrings");
+  const res = await callable({ floorId, category, location, detailType });
+  return res.data?.barcodes || [];
+}
+
 // Force reload cache
