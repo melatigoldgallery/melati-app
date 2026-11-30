@@ -5,18 +5,6 @@ import { db } from "@/config/firebase";
 import { floorCollection } from "./floor-scope";
 import { resolveCategoryFromPrefix } from "./mutasi-service";
 
-export const PREFIX_TO_CATEGORY = {
-  C: "CINCIN",
-  K: "KALUNG",
-  L: "LIONTIN",
-  A: "ANTING",
-  G: "GELANG",
-  S: "GIWANG",
-  Z: "HALA & SDW",
-  V: "HALA & SDW",
-  B: "BERLIAN",
-};
-
 export function parseBarcodes(text) {
   if (!text) return [];
   return text.split(/[\s\n,;]+/).map(b => b.trim().toUpperCase()).filter(Boolean);
@@ -108,12 +96,6 @@ export async function revertMutationLog({ logId, floorId, accessCode = "" }) {
   const callable = httpsCallable(functions, "revertMutationLog");
   const res = await callable({ logId, floorId, accessCode });
   return res.data;
-}
-
-export async function fetchCategoryBarcodeStrings({ floorId, category, location, detailType }) {
-  const callable = httpsCallable(functions, "getCategoryBarcodeStrings");
-  const res = await callable({ floorId, category, location, detailType });
-  return res.data?.barcodes || [];
 }
 
 // Force reload cache

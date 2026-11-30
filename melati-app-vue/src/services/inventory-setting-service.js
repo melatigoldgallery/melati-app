@@ -318,13 +318,17 @@ export function normalizeInventorySettings(raw = {}, floorId = "") {
 export async function ensureInventorySettings(floorId = "") {
   const docRef = getSettingsDoc(floorId);
   const snap = await getDoc(docRef);
-  if (snap.exists()) return;
+  if (snap.exists()) {
+    return normalizeInventorySettings(snap.data(), floorId);
+  }
 
-  await setDoc(docRef, {
+  const defaults = {
     ...buildDefaultInventorySettings(floorId),
     lastUpdated: new Date().toISOString(),
     updatedBy: auth.currentUser?.email || "System (Initial)",
-  });
+  };
+  await setDoc(docRef, defaults);
+  return normalizeInventorySettings(defaults, floorId);
 }
 
 export async function fetchInventorySettings(floorId = "") {

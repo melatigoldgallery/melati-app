@@ -42,36 +42,6 @@ export const CATEGORY_DEFINITIONS = {
   BERLIAN: { label: "Berlian", prefixes: ["BL", "B"], detailMode: "default" },
 };
 
-export const JENIS_BARANG = {
-  C: "Cincin",
-  K: "Kalung",
-  L: "Liontin",
-  A: "Anting",
-  G: "Gelang",
-  S: "Giwang",
-  Z: "HALA & SDW",
-  V: "HALA & SDW",
-  KM: "Kalung",
-  KP: "Kalung",
-  KB: "Kalung",
-  GM: "Gelang",
-  GP: "Gelang",
-  GB: "Gelang",
-  CP: "Cincin",
-  CM: "Cincin",
-  CB: "Cincin",
-  LP: "Liontin",
-  LM: "Liontin",
-  AP: "Anting",
-  AM: "Anting",
-  SP: "Giwang",
-  SM: "Giwang",
-  HL: "HALA & SDW",
-  KL: "Kendari & Emas Bali",
-  BL: "Berlian",
-  B: "Berlian",
-};
-
 /**
  * Mengambil definisi kategori yang diperkaya secara dinamis dengan custom cards dari Pengaturan Manajemen Stok
  */
@@ -293,12 +263,6 @@ export async function syncActiveMutasiKodeToBarcodes(floorId = "") {
   } catch (err) {
     console.error("[syncActiveMutasiKodeToBarcodes Error]:", err);
   }
-}
-
-// Coba deteksi prefix jenis barang dari nama produk jika kode tidak memiliki prefix yang valid
-function detectPrefixFromNama(nama) {
-  const resolved = resolveCategoryFromPrefix("", nama);
-  return resolved.jenisPrefix !== "LAIN" ? resolved.jenisPrefix : null;
 }
 
 const kodeDataCache = new Map();
@@ -720,18 +684,31 @@ export function filterKodeData(data, jenisFilter, searchText) {
   });
 }
 
+export function getCachedKodeData(floorId = "") {
+  const today = getLocalDateString();
+  const cacheKey = buildCacheKey(today, floorId);
+  if (!isCacheValid(cacheKey)) return null;
+
+  const cached = getFromCache(cacheKey);
+  if (!cached) return null;
+
+  const data = cloneData(cached.data);
+  sortKodeData(data);
+  return {
+    data,
+    source: cached.source || "mutasiKode",
+  };
+}
+
 export async function fetchKodeData({ forceRefresh = false, floorId = "" } = {}) {
   const today = getLocalDateString();
   const cacheKey = buildCacheKey(today, floorId);
 
-  if (!forceRefresh && isCacheValid(cacheKey)) {
-    const cached = getFromCache(cacheKey);
+  if (!forceRefresh) {
+    const cached = getCachedKodeData(floorId);
     if (cached) {
-      const data = cloneData(cached.data);
-      sortKodeData(data);
       return {
-        data,
-        source: cached.source,
+        ...cached,
         fromCache: true,
       };
     }
@@ -881,27 +858,32 @@ function handleMutasiKodeChanges(baseData, changes) {
 
 export function setupRealtimeListener({ source, initialData, onUpdate, onError, floorId = "" }) {
   const currentData = cloneData(initialData || { active: [], mutated: [] });
+  let activeSource = source || "mutasiKode";
+  let isFirstSnapshot = true;
+  let unsubscribed = false;
 
   const todayCacheKey = buildCacheKey(getLocalDateString(), floorId);
   const runUpdate = () => {
+    if (unsubscribed) return;
     sortKodeData(currentData);
-    saveToCache(currentData, source, todayCacheKey);
-    onUpdate(cloneData(currentData));
+    saveToCache(currentData, activeSource, todayCacheKey);
+    onUpdate(cloneData(currentData), activeSource);
   };
 
-  if (source === "penjualanAksesoris") {
+  if (activeSource === "penjualanAksesoris") {
     const penjualanQuery = query(
       floorCollection(db, "penjualanAksesoris", floorId),
       where("jenisPenjualan", "==", "manual"),
       orderBy("timestamp", "desc"),
     );
 
-    return onSnapshot(
+    const unsub = onSnapshot(
       penjualanQuery,
       (snapshot) => {
         if (snapshot.metadata.hasPendingWrites) return;
 
-        if (currentData.active.length === 0 && currentData.mutated.length === 0) {
+        if (isFirstSnapshot) {
+          isFirstSnapshot = false;
           const processed = processPenjualanData(snapshot.docs);
           currentData.active = processed.active;
           currentData.mutated = processed.mutated;
@@ -912,18 +894,53 @@ export function setupRealtimeListener({ source, initialData, onUpdate, onError, 
       },
       (error) => onError?.(error),
     );
+    return () => {
+      unsubscribed = true;
+      unsub();
+    };
   }
 
   const mutasiQuery = query(floorCollection(db, "mutasiKode", floorId), orderBy("timestamp", "desc"));
-  return onSnapshot(
+  const unsub = onSnapshot(
     mutasiQuery,
-    (snapshot) => {
+    async (snapshot) => {
       if (snapshot.metadata.hasPendingWrites) return;
 
-      if (currentData.active.length === 0 && currentData.mutated.length === 0) {
+      if (isFirstSnapshot) {
+        isFirstSnapshot = false;
+        if (snapshot.empty) {
+          try {
+            const fallback = await loadFromPenjualanAksesoris(floorId);
+            if (unsubscribed) return;
+            if (fallback) {
+              currentData.active = fallback.data.active;
+              currentData.mutated = fallback.data.mutated;
+              activeSource = fallback.source;
+            } else {
+              currentData.active = [];
+              currentData.mutated = [];
+              activeSource = "mutasiKode";
+            }
+          } catch (err) {
+            if (!unsubscribed) onError?.(err);
+            return;
+          }
+        } else {
+          const processed = processMutasiKodeData(snapshot.docs);
+          currentData.active = processed.active;
+          currentData.mutated = processed.mutated;
+          activeSource = "mutasiKode";
+        }
+        runUpdate();
+        return;
+      }
+
+      if (activeSource !== "mutasiKode") {
+        if (snapshot.empty) return;
         const processed = processMutasiKodeData(snapshot.docs);
         currentData.active = processed.active;
         currentData.mutated = processed.mutated;
+        activeSource = "mutasiKode";
       } else {
         handleMutasiKodeChanges(currentData, snapshot.docChanges());
       }
@@ -931,6 +948,10 @@ export function setupRealtimeListener({ source, initialData, onUpdate, onError, 
     },
     (error) => onError?.(error),
   );
+  return () => {
+    unsubscribed = true;
+    unsub();
+  };
 }
 
 export async function mutateSelectedKodes({

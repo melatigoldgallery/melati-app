@@ -82,6 +82,10 @@ export function parseBarcodeCategoryAndType(code, fallbackCategory = "") {
   return { mainCat, subType };
 }
 
+export function isRevertOrigin(origin, destination) {
+  return Boolean(origin && origin !== destination && origin !== "sistem_baru");
+}
+
 export async function executeMutationLogic(t, dbFloorRef, barcodes, destination, petugas, notes, origin = "any", defaultDetailType = "", defaultCategory = "", allowCategoryOverride = false, bypassLockCheck = false, logCollection = "", allowNewBarcode = false) {
   destination = getCanonicalLocationKey(destination);
   if (origin && origin !== "any") origin = getCanonicalLocationKey(origin);
@@ -92,7 +96,7 @@ export async function executeMutationLogic(t, dbFloorRef, barcodes, destination,
   // Step 1: Read all barcode documents inside the transaction
   const barcodeSnaps = await Promise.all(barcodeRefs.map(ref => t.get(ref)));
 
-  if (destination === "barang-display" && !allowNewBarcode) {
+  if (!allowNewBarcode && logCollection !== "desktopSyncLogs") {
     const missingIds = barcodeIds.filter((_, idx) => !barcodeSnaps[idx].exists);
     if (missingIds.length > 0) {
       throw new HttpsError(

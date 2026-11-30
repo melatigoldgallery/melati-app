@@ -310,12 +310,11 @@
 
 <script setup>
 import { ref, computed, watch } from "vue";
-import { collection, query, where, getDocs, doc, getDoc, writeBatch, serverTimestamp, getCountFromServer } from "firebase/firestore";
+import { collection, query, where, getDocs, doc, getDoc, writeBatch, serverTimestamp } from "firebase/firestore";
 import { db } from "@/config/firebase";
 import { useAlert } from "@/composables/useAlert";
 import { useAuthStore } from "@/stores/auth";
 import Swal from "sweetalert2";
-import { fetchCategoryBarcodeStrings } from "@/services/barcode-service";
 import {
   getCardDetailMode,
   verifyInputBaruPassword,
@@ -356,7 +355,6 @@ const pageSize = ref(15);
 const loadingBarcodes = ref(false);
 const searchingGlobal = ref(false);
 const syncingStock = ref(false);
-const tabCounts = ref({});
 const activeModalTab = ref("SEMUA");
 const barcodeCache = ref({});
 const copyingAll = ref(false);
@@ -410,6 +408,14 @@ function buildCacheKey(cat, loc) {
   return `${floor}:${String(cat).toUpperCase()}:${loc}:CAT_ALL`;
 }
 
+function isCacheEntryFresh(entry, serverLastUpdated, expectedQty) {
+  if (!entry || !Array.isArray(entry.items)) return false;
+  if (serverLastUpdated && entry.serverLastUpdated) {
+    return entry.serverLastUpdated === serverLastUpdated;
+  }
+  return expectedQty === undefined || expectedQty === null || entry.items.length === parseInt(expectedQty, 10);
+}
+
 function readBarcodeCache(cacheKey) {
   const canonicalLoc = getCanonicalLocationKey(props.location);
   const stockItem = props.stockData?.[canonicalLoc]?.[props.mainCat] || props.stockData?.[props.location]?.[props.mainCat];
@@ -418,29 +424,21 @@ function readBarcodeCache(cacheKey) {
 
   const mem = barcodeCache.value[cacheKey];
   if (mem && Array.isArray(mem.items)) {
-    if (serverLastUpdated && mem.serverLastUpdated && mem.serverLastUpdated !== serverLastUpdated) {
-      delete barcodeCache.value[cacheKey];
-    } else if (expectedQty !== undefined && expectedQty !== null && mem.items.length !== parseInt(expectedQty, 10)) {
-      delete barcodeCache.value[cacheKey];
-    } else {
+    if (isCacheEntryFresh(mem, serverLastUpdated, expectedQty)) {
       return mem.items;
     }
+    delete barcodeCache.value[cacheKey];
   }
   try {
     const raw = sessionStorage.getItem(`${SESSION_CACHE_PREFIX}:${cacheKey}`);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (parsed && Array.isArray(parsed.items)) {
-      if (serverLastUpdated && parsed.serverLastUpdated && parsed.serverLastUpdated !== serverLastUpdated) {
-        sessionStorage.removeItem(`${SESSION_CACHE_PREFIX}:${cacheKey}`);
-        return null;
+      if (isCacheEntryFresh(parsed, serverLastUpdated, expectedQty)) {
+        barcodeCache.value[cacheKey] = parsed;
+        return parsed.items;
       }
-      if (expectedQty !== undefined && expectedQty !== null && parsed.items.length !== parseInt(expectedQty, 10)) {
-        sessionStorage.removeItem(`${SESSION_CACHE_PREFIX}:${cacheKey}`);
-        return null;
-      }
-      barcodeCache.value[cacheKey] = parsed;
-      return parsed.items;
+      sessionStorage.removeItem(`${SESSION_CACHE_PREFIX}:${cacheKey}`);
     }
   } catch {}
   return null;
@@ -546,10 +544,6 @@ function getDetailTypeLabel(detailType) {
 }
 
 function getTabItemCount(tabKey) {
-  if (tabCounts.value[tabKey] !== undefined) {
-    return tabCounts.value[tabKey];
-  }
-
   if (tabKey === "SEMUA") {
     return categoryBarcodes.value.length;
   }
@@ -798,16 +792,6 @@ async function loadCategoryBarcodes(force = false) {
     if (cachedItems) {
       categoryBarcodes.value = cachedItems;
       currentPage.value = 1;
-      const counts = { SEMUA: cachedItems.length };
-      const baseTabs = modalTabs.value.filter(t => !t.isFallback && t.key !== "SEMUA");
-      let subSum = 0;
-      baseTabs.forEach(t => {
-        const c = cachedItems.filter(b => (b.detailType ? String(b.detailType).trim().toUpperCase() : "") === t.key).length;
-        counts[t.key] = c;
-        subSum += c;
-      });
-      counts["LAINNYA"] = Math.max(0, cachedItems.length - subSum);
-      tabCounts.value = counts;
       return;
     }
   }
@@ -819,46 +803,6 @@ async function loadCategoryBarcodes(force = false) {
     const catUpper = String(cat).trim().toUpperCase();
     const locVariants = getCanonicalLocationVariants(loc);
     const colRef = collection(db, "floors", props.activeFloor, "barcodes");
-
-    // 1. Fetch exact aggregation count using getCountFromServer (1-8 reads total)
-    try {
-      const qTotal = query(
-        colRef,
-        where("category", "==", catUpper),
-        where("location", "in", locVariants)
-      );
-      const totalSnap = await getCountFromServer(qTotal);
-      const totalCount = totalSnap.data().count;
-      const counts = { SEMUA: totalCount };
-
-      const baseTabs = modalTabs.value.filter(t => !t.isFallback && t.key !== "SEMUA");
-      if (baseTabs.length > 0) {
-        const subPromises = baseTabs.map(async (t) => {
-          try {
-            const qSub = query(
-              colRef,
-              where("category", "==", catUpper),
-              where("location", "in", locVariants),
-              where("detailType", "==", t.key)
-            );
-            const subSnap = await getCountFromServer(qSub);
-            return { key: t.key, count: subSnap.data().count };
-          } catch {
-            return { key: t.key, count: 0 };
-          }
-        });
-        const subResults = await Promise.all(subPromises);
-        let subSum = 0;
-        subResults.forEach(r => {
-          counts[r.key] = r.count;
-          subSum += r.count;
-        });
-        counts["LAINNYA"] = Math.max(0, totalCount - subSum);
-      }
-      tabCounts.value = counts;
-    } catch (countErr) {
-      console.warn("Gagal getCountFromServer tab badge:", countErr);
-    }
 
     // 2. Query active barcodes collection
     const qActive = query(
@@ -1011,80 +955,40 @@ function clearBarcodeSearch() {
   currentPage.value = 1;
 }
 
-async function copyAllBarcodes() {
-  if (currentTabBarcodes.value.length === 0 && (!tabCounts.value[activeModalTab.value] || tabCounts.value[activeModalTab.value] === 0)) {
-    toast("Tidak ada barcode untuk disalin", "warning");
+async function copyBarcodeList(items, loadingRef, emptyMsg, buildSuccessMsg) {
+  const list = items.map((b) => b.barcode).filter(Boolean);
+  if (list.length === 0) {
+    toast(emptyMsg, "warning");
     return;
   }
 
-  copyingAll.value = true;
+  loadingRef.value = true;
   try {
-    let list = [];
-    if (activeModalTab.value !== "SEMUA" && activeModalTab.value !== "LAINNYA") {
-      try {
-        list = await fetchCategoryBarcodeStrings({
-          floorId: props.activeFloor,
-          category: props.mainCat,
-          location: props.location,
-          detailType: activeModalTab.value,
-        });
-      } catch {}
-    }
-    if (!list || list.length === 0) {
-      list = currentTabBarcodes.value.map((b) => b.barcode).filter(Boolean);
-    }
-
-    if (list.length === 0) {
-      toast("Tidak ada barcode untuk disalin", "warning");
-      return;
-    }
-
-    const textToCopy = list.join("\n");
-    await navigator.clipboard.writeText(textToCopy);
-    toast(`Berhasil menyalin ${list.length.toLocaleString("id-ID")} barcode ke clipboard!`);
+    await navigator.clipboard.writeText(list.join("\n"));
+    toast(buildSuccessMsg(list.length));
   } catch (e) {
     showError("Gagal menyalin barcode", e.message);
   } finally {
-    copyingAll.value = false;
+    loadingRef.value = false;
   }
 }
 
+async function copyAllBarcodes() {
+  await copyBarcodeList(
+    currentTabBarcodes.value,
+    copyingAll,
+    "Tidak ada barcode untuk disalin",
+    (count) => `Berhasil menyalin ${count.toLocaleString("id-ID")} barcode ke clipboard!`,
+  );
+}
+
 async function copyAllCategoryBarcodes() {
-  if (categoryBarcodes.value.length === 0 && (!tabCounts.value["SEMUA"] || tabCounts.value["SEMUA"] === 0)) {
-    toast("Tidak ada barcode untuk disalin di kategori ini", "warning");
-    return;
-  }
-
-  copyingCategory.value = true;
-  try {
-    let list = [];
-    try {
-      list = await fetchCategoryBarcodeStrings({
-        floorId: props.activeFloor,
-        category: props.mainCat,
-        location: props.location,
-      });
-    } catch {
-      list = categoryBarcodes.value.map((b) => b.barcode).filter(Boolean);
-    }
-
-    if (!list || list.length === 0) {
-      list = categoryBarcodes.value.map((b) => b.barcode).filter(Boolean);
-    }
-
-    if (list.length === 0) {
-      toast("Tidak ada barcode untuk disalin", "warning");
-      return;
-    }
-
-    const textToCopy = list.join("\n");
-    await navigator.clipboard.writeText(textToCopy);
-    toast(`Berhasil menyalin seluruh ${list.length.toLocaleString("id-ID")} barcode ${props.mainCat} ke clipboard!`);
-  } catch (e) {
-    showError("Gagal menyalin seluruh barcode", e.message);
-  } finally {
-    copyingCategory.value = false;
-  }
+  await copyBarcodeList(
+    categoryBarcodes.value,
+    copyingCategory,
+    "Tidak ada barcode untuk disalin di kategori ini",
+    (count) => `Berhasil menyalin seluruh ${count.toLocaleString("id-ID")} barcode ${props.mainCat} ke clipboard!`,
+  );
 }
 
 async function handleSyncStockToTable() {

@@ -437,7 +437,6 @@ import {
   parseBarcodes,
   executeBarcodeMutation,
   checkBarcodesStatus,
-  parseBarcodeDetails,
   deleteSingleBarcode,
 } from "@/services/barcode-service";
 
@@ -1035,6 +1034,7 @@ async function addBarcodesToClip() {
           defaultDetailType: targetDetailType,
           category: category,
           allowCategoryOverride: true,
+          allowNewBarcode: true,
         });
       } else {
         // Deteksi Otomatis: Group barcodes by their fallback detail type
@@ -1056,6 +1056,7 @@ async function addBarcodesToClip() {
             defaultDetailType: type,
             category: category,
             allowCategoryOverride: true,
+            allowNewBarcode: true,
           });
         }
       }
@@ -1295,6 +1296,7 @@ async function executeMoveData() {
         category: category,
         defaultDetailType: targetDetailType,
         allowCategoryOverride: true,
+        allowNewBarcode: true,
       });
     }
 

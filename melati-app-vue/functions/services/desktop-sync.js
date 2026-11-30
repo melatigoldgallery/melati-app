@@ -154,7 +154,7 @@ export const syncDesktopSales = onRequest(
             resolved: true,
             resolvedAt: admin.firestore.FieldValue.serverTimestamp(),
             resolvedBy: "Auto-Sync Desktop",
-            resolutionNote: `Terjual di Desktop saat tercatat di lokasi ${currentLocation}. Otomatis dimutasi ke Laku.`
+            resolutionNote: `Terjual di Desktop saat tercatat di lokasi ${currentLocation}. Barcode otomatis update ke Laku.`
           }, { merge: true });
         });
         await batch.commit();

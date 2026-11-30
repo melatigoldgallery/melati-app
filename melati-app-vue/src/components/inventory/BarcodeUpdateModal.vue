@@ -289,26 +289,104 @@ const unregisteredBarcodes = computed(() => {
   return checkedBarcodesList.value.filter(item => !item.exists).map(item => item.barcode);
 });
 
-// Reset modal state when triggered with a new location/category
-watch(
-  () => [props.subDoc, props.mainCat, props.isQuickScan],
-  () => {
-    barcodes.value = "";
-    destination.value = props.isQuickScan ? "" : (props.subDoc || "");
-    petugas.value = "";
-    keterangan.value = "";
-    detailType.value = "";
-    barcodeStatus.value = null;
-    hasNewBarcode.value = false;
-    checkedBarcodesList.value = [];
-    detectedMainCat.value = "";
-    isInputBaruMode.value = false;
-    inputBaruPin.value = "";
-    showPin.value = false;
-  }
-);
+const statusByBarcode = new Map();
 
-// Watcher barcode scanners (debounce 600ms)
+function resetModalState() {
+  if (checkTimeout) clearTimeout(checkTimeout);
+  statusByBarcode.clear();
+  barcodes.value = "";
+  destination.value = props.isQuickScan ? "" : (props.subDoc || "");
+  petugas.value = "";
+  keterangan.value = "";
+  detailType.value = "";
+  barcodeStatus.value = null;
+  hasNewBarcode.value = false;
+  checkedBarcodesList.value = [];
+  detectedMainCat.value = "";
+  isInputBaruMode.value = false;
+  inputBaruPin.value = "";
+  showPin.value = false;
+}
+
+// Reset modal state when triggered with a new location/category or floor change
+watch(() => [props.subDoc, props.mainCat, props.isQuickScan, props.activeFloor], resetModalState);
+
+function evaluateCheckedResults(parsed, { showToasts = true } = {}) {
+  const results = parsed.map((bc) => statusByBarcode.get(bc)).filter(Boolean);
+  checkedBarcodesList.value = results;
+  hasNewBarcode.value = results.some((item) => !item.exists);
+
+  let activeCategory = props.mainCat;
+  if (props.isQuickScan) {
+    const categories = results.map((item) =>
+      item.exists && item.category ? item.category : parseBarcodeDetails(item.barcode).mainCat
+    );
+    const uniqueCategories = [...new Set(categories.filter(Boolean))];
+    if (uniqueCategories.length > 1) {
+      if (showToasts) {
+        toast(`Gagal: Barcode berasal dari kategori berbeda (${uniqueCategories.join(", ")}). Harus dalam kategori yang sama!`, "warning");
+      }
+      barcodeStatus.value = `Gagal: Campuran kategori (${uniqueCategories.join(", ")}).`;
+      detectedMainCat.value = "";
+      return;
+    }
+    detectedMainCat.value = uniqueCategories[0] || "";
+    activeCategory = detectedMainCat.value;
+  }
+
+  const dest = destination.value;
+  if (dest) {
+    const alreadyInDest = results.find((item) => {
+      if (!item.exists || item.location !== dest) return false;
+      if (detailType.value && item.detailType !== detailType.value) return false;
+      return true;
+    });
+    if (alreadyInDest) {
+      if (showToasts) {
+        toast(`Barcode ${alreadyInDest.barcode} sudah berada di lokasi tujuan (${getTypeLabel(activeCategory, alreadyInDest.location)})`, "warning");
+      }
+      barcodeStatus.value = `Gagal: Barcode ${alreadyInDest.barcode} sudah berada di lokasi tujuan.`;
+      return;
+    }
+  }
+
+  if (!props.isQuickScan && activeCategory) {
+    const mismatchedItem = results.find((item) => item.exists && item.category && item.category !== activeCategory);
+    if (mismatchedItem) {
+      if (showToasts) {
+        toast(`Barcode ${mismatchedItem.barcode} tidak sesuai dengan jenis (${activeCategory}). Barcode ini terdaftar sebagai ${mismatchedItem.category}!`, "warning");
+        barcodes.value = parsed.filter((bc) => bc !== mismatchedItem.barcode).join("\n");
+      } else {
+        barcodeStatus.value = `Gagal: Barcode ${mismatchedItem.barcode} bukan jenis ${activeCategory}.`;
+      }
+      return;
+    }
+  }
+
+  if (!detailType.value && parsed.length > 0 && activeCategory) {
+    const detected = getFallbackDetailType(activeCategory, parsed[0]);
+    if (detected) detailType.value = detected;
+  }
+
+  if (!isInputBaruMode.value && unregisteredBarcodes.value.length > 0) {
+    barcodeStatus.value = `Gagal: Ada ${unregisteredBarcodes.value.length} barcode belum terdaftar di sistem.`;
+  } else {
+    barcodeStatus.value = `Valid: Ready to update ${parsed.length} barcode.`;
+  }
+}
+
+async function ensureBarcodesChecked(parsed, { showToasts = true } = {}) {
+  const missing = parsed.filter((bc) => !statusByBarcode.has(bc));
+  if (missing.length > 0) {
+    const res = await checkBarcodesStatus(missing, props.activeFloor);
+    if (res && Array.isArray(res.results)) {
+      res.results.forEach((item) => statusByBarcode.set(item.barcode, item));
+    }
+  }
+  evaluateCheckedResults(parsed, { showToasts });
+}
+
+// Watcher barcode scanners (debounce 600ms, checks only unchecked barcodes)
 let checkTimeout = null;
 watch(
   () => barcodes.value,
@@ -325,100 +403,23 @@ watch(
 
     barcodeStatus.value = "Memeriksa status barcode...";
     checkTimeout = setTimeout(async () => {
-      // 1. Deteksi duplikat input client-side
       const seen = new Set();
       const duplicates = [];
       parsed.forEach((bc) => {
-        if (seen.has(bc)) {
-          duplicates.push(bc);
-        } else {
-          seen.add(bc);
-        }
+        if (seen.has(bc)) duplicates.push(bc);
+        else seen.add(bc);
       });
 
       if (duplicates.length > 0) {
         toast(`Barcode ${duplicates[0]} sudah discan!`, "warning");
-        const uniqueParsed = [...seen];
-        barcodes.value = uniqueParsed.join("\n") + "\n";
+        barcodes.value = [...seen].join("\n") + "\n";
         return;
       }
 
-      // 2. Cek status database
       checkingBarcodes.value = true;
       try {
-        const res = await checkBarcodesStatus(parsed, props.activeFloor);
-        if (res && Array.isArray(res.results)) {
-          checkedBarcodesList.value = res.results;
-          hasNewBarcode.value = res.results.some(item => !item.exists);
-
-          let activeCategory = props.mainCat;
-
-          if (props.isQuickScan) {
-            // Resolve mainCat for each barcode
-            const categories = res.results.map(item => {
-              if (item.exists && item.category) return item.category;
-              const parsedDetails = parseBarcodeDetails(item.barcode);
-              return parsedDetails.mainCat;
-            });
-            const uniqueCategories = [...new Set(categories.filter(Boolean))];
-
-            if (uniqueCategories.length > 1) {
-              toast(`Gagal: Barcode berasal dari kategori berbeda (${uniqueCategories.join(", ")}). Harus dalam kategori yang sama!`, "warning");
-              barcodeStatus.value = `Gagal: Campuran kategori (${uniqueCategories.join(", ")}).`;
-              detectedMainCat.value = "";
-              return;
-            } else if (uniqueCategories.length === 1) {
-              detectedMainCat.value = uniqueCategories[0];
-              activeCategory = uniqueCategories[0];
-            } else {
-              detectedMainCat.value = "";
-              activeCategory = "";
-            }
-          }
-
-          // 3. Deteksi jika sudah ada di lokasi tujuan
-          const dest = destination.value;
-          if (dest) {
-            const alreadyInDest = res.results.find(item => {
-              if (!item.exists || item.location !== dest) return false;
-              if (detailType.value && item.detailType !== detailType.value) {
-                return false;
-              }
-              return true;
-            });
-            if (alreadyInDest) {
-              toast(`Barcode ${alreadyInDest.barcode} sudah berada di lokasi tujuan (${getTypeLabel(activeCategory, alreadyInDest.location)})`, "warning");
-              barcodeStatus.value = `Gagal: Barcode ${alreadyInDest.barcode} sudah berada di lokasi tujuan.`;
-              return;
-            }
-          }
-
-          // 4. Deteksi ketidakcocokan kategori
-          if (!props.isQuickScan && activeCategory) {
-            const mismatchedItem = res.results.find(item => item.exists && item.category && item.category !== activeCategory);
-            if (mismatchedItem) {
-              toast(`Barcode ${mismatchedItem.barcode} tidak sesuai dengan jenis (${activeCategory}). Barcode ini terdaftar sebagai ${mismatchedItem.category}!`, "warning");
-              const cleanParsed = parsed.filter(bc => bc !== mismatchedItem.barcode);
-              barcodes.value = cleanParsed.join("\n");
-              return;
-            }
-          }
-
-          // 5. Auto-default classification
-          if (!detailType.value && parsed.length > 0 && activeCategory) {
-            const detected = getFallbackDetailType(activeCategory, parsed[0]);
-            if (detected) {
-              detailType.value = detected;
-            }
-          }
-          if (!isInputBaruMode.value && unregisteredBarcodes.value.length > 0) {
-            barcodeStatus.value = `Gagal: Ada ${unregisteredBarcodes.value.length} barcode belum terdaftar di sistem.`;
-          } else {
-            barcodeStatus.value = `Valid: Ready to update ${parsed.length} barcode.`;
-          }
-        }
+        await ensureBarcodesChecked(parsed, { showToasts: true });
       } catch (err) {
-        hasNewBarcode.value = true;
         barcodeStatus.value = `Gagal memeriksa database: ${err.message}`;
       } finally {
         checkingBarcodes.value = false;
@@ -427,14 +428,10 @@ watch(
   }
 );
 
-watch(isInputBaruMode, () => {
+watch([isInputBaruMode, destination, detailType], () => {
   const parsed = parseBarcodes(barcodes.value);
-  if (parsed.length > 0 && checkedBarcodesList.value.length > 0) {
-    if (!isInputBaruMode.value && unregisteredBarcodes.value.length > 0) {
-      barcodeStatus.value = `Gagal: Ada ${unregisteredBarcodes.value.length} barcode belum terdaftar di sistem. Mode Pindah Barang hanya untuk barang yang sudah ada di stok.`;
-    } else {
-      barcodeStatus.value = `Valid: Ready to update ${parsed.length} barcode.`;
-    }
+  if (parsed.length > 0 && parsed.every((bc) => statusByBarcode.has(bc))) {
+    evaluateCheckedResults(parsed, { showToasts: false });
   }
 });
 
@@ -459,16 +456,37 @@ async function submitBarcodeUpdate() {
     playScanFeedback({ success: false, errorMessage: "Pindah barang gagal, barcode kosong" });
     return toast("Barcode tidak boleh kosong", "warning");
   }
-  
-  if (currentDetailOptions.value.length > 0 && hasNewBarcode.value && !detailType.value) {
-    playScanFeedback({ success: false, errorMessage: "Pindah barang gagal, klasifikasi belum dipilih" });
-    return toast("Klasifikasi warna/jenis wajib dipilih", "warning");
-  }
 
-  const barcodesArray = parseBarcodes(barcodes.value);
+  const barcodesArray = [...new Set(parseBarcodes(barcodes.value))];
   if (barcodesArray.length === 0) {
     playScanFeedback({ success: false, errorMessage: "Pindah barang gagal, tidak ada barcode valid" });
     return toast("Tidak ada barcode yang valid", "warning");
+  }
+
+  if (checkTimeout) clearTimeout(checkTimeout);
+  if (barcodesArray.some((bc) => !statusByBarcode.has(bc))) {
+    checkingBarcodes.value = true;
+    barcodeStatus.value = "Memeriksa status barcode...";
+    try {
+      await ensureBarcodesChecked(barcodesArray, { showToasts: false });
+    } catch (err) {
+      playScanFeedback({ success: false, errorMessage: "Gagal memeriksa status barcode" });
+      showError("Gagal memeriksa database barcode", err.message);
+      barcodeStatus.value = `Gagal memeriksa database: ${err.message}`;
+      return;
+    } finally {
+      checkingBarcodes.value = false;
+    }
+  }
+
+  if (checkedBarcodesList.value.length < barcodesArray.length) {
+    playScanFeedback({ success: false, errorMessage: "Status barcode belum terverifikasi" });
+    return toast("Status barcode belum terverifikasi. Coba lagi.", "warning");
+  }
+
+  if (currentDetailOptions.value.length > 0 && hasNewBarcode.value && !detailType.value) {
+    playScanFeedback({ success: false, errorMessage: "Pindah barang gagal, klasifikasi belum dipilih" });
+    return toast("Klasifikasi warna/jenis wajib dipilih", "warning");
   }
 
   const activeCategory = props.isQuickScan ? detectedMainCat.value : props.mainCat;
@@ -557,6 +575,7 @@ async function submitBarcodeUpdate() {
     });
 
     invalidateBarcodeCache(props.activeFloor, activeCategory, [props.subDoc, destination.value]);
+    statusByBarcode.clear();
     emit("success");
     // Close modal dynamically
     const el = document.getElementById("barcodeUpdateModal");
@@ -572,20 +591,7 @@ async function submitBarcodeUpdate() {
   }
 }
 
-const handleModalHidden = () => {
-  barcodes.value = "";
-  destination.value = props.isQuickScan ? "" : (props.subDoc || "");
-  petugas.value = "";
-  keterangan.value = "";
-  detailType.value = "";
-  barcodeStatus.value = null;
-  hasNewBarcode.value = false;
-  checkedBarcodesList.value = [];
-  detectedMainCat.value = "";
-  isInputBaruMode.value = false;
-  inputBaruPin.value = "";
-  showPin.value = false;
-};
+const handleModalHidden = resetModalState;
 
 onMounted(() => {
   if (modalRef.value) {

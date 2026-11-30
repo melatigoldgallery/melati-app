@@ -25,7 +25,7 @@ import { resolveCategoryFromPrefix } from "./mutasi-service";
 import { db } from "@/config/firebase";
 import { useWITA } from "@/composables/useWITA";
 import { floorCollection, floorDoc } from "./floor-scope";
-import { getCachedSettings, fetchInventorySettings } from "./inventory-setting-service";
+import { getCachedSettings } from "./inventory-setting-service";
 import { verifyStoredSecret } from "@/utils/security";
 
 // ── Constants ─────────────────────────────────────────────────────────────
@@ -200,54 +200,24 @@ export async function fetchAllStockData(floorId = "") {
   return result;
 }
 
-function parseTimestamp(val) {
-  if (!val) return 0;
-  if (typeof val.toDate === "function") return val.toDate().getTime();
-  if (val.seconds !== undefined) return val.seconds * 1000;
-  if (val instanceof Date) return val.getTime();
-  const parsed = Date.parse(val);
-  return isNaN(parsed) ? 0 : parsed;
-}
-
-export function mergeStockByLatest(localData = {}, incomingData = {}) {
-  const merged = { ...localData };
-  Object.keys(incomingData || {}).forEach((docId) => {
-    const incomingDoc = incomingData[docId] || {};
-    const localDoc = merged[docId] || {};
-    const nextDoc = { ...localDoc };
-
-    Object.keys(incomingDoc).forEach((mainCat) => {
-      const incomingNode = incomingDoc[mainCat];
-      const localNode = localDoc[mainCat];
-      if (!localNode) {
-        nextDoc[mainCat] = incomingNode;
-        return;
-      }
-      if (!incomingNode) {
-        nextDoc[mainCat] = localNode;
-        return;
-      }
-
-      const localTs = parseTimestamp(localNode.lastUpdated);
-      const incomingTs = parseTimestamp(incomingNode.lastUpdated);
-      nextDoc[mainCat] = incomingTs >= localTs ? incomingNode : localNode;
-    });
-
-    merged[docId] = nextDoc;
-  });
-
-  return merged;
-}
-
-export function subscribeStocksRealtime(onData, floorId = "") {
+export function subscribeStocksRealtime(onData, floorId = "", onError) {
   const ref = floorCollection(db, "stocks", floorId);
-  return onSnapshot(ref, (snap) => {
-    const incoming = {};
-    snap.forEach((d) => {
-      incoming[d.id] = d.data() || {};
-    });
-    onData(incoming);
-  });
+  return onSnapshot(
+    ref,
+    (snap) => {
+      const incoming = {};
+      snap.forEach((d) => {
+        incoming[d.id] = d.data() || {};
+      });
+      ALL_SUB_DOCS.forEach((id) => {
+        if (!incoming[id]) incoming[id] = {};
+      });
+      onData(incoming);
+    },
+    (error) => {
+      if (typeof onError === "function") onError(error);
+    },
+  );
 }
 
 export async function fetchStaffOptions({ force = false, floorId = "" } = {}) {
@@ -696,90 +666,6 @@ export function getStockStatus(fisik, komputer) {
   return { label: `Lebih ${fisik - komputer}`, cls: "warning" };
 }
 
-// ── Daily Stock Reports ───────────────────────────────────────────────────
-
-/**
- * Fetch saved daily stock report for a date.
- * @param {string} dateStr - YYYY-MM-DD
- * @returns {{ source: 'saved'|'none', data: Object|null }}
- */
-export async function fetchDailyReport(dateStr, floorId = "") {
-  const ref = floorDoc(db, "daily_stock_reports", dateStr, floorId);
-  const snap = await getDoc(ref);
-  if (snap.exists()) return { source: "saved", data: snap.data() };
-  return { source: "none", data: null };
-}
-
-/**
- * Save a daily stock snapshot computed from live stockData - Floor-Scoped.
- * @param {string} dateStr  - YYYY-MM-DD
- * @param {Object} stockData - result of fetchAllStockData()
- * @param {string} [floorId] - Floor ID; uses active floor if not provided
- * @param {Object} [settingsObj] - Already fetched settings object to avoid Firestore read
- */
-export async function saveDailyReport(dateStr, stockData, floorId = "", settingsObj = null) {
-  const settings = settingsObj || await fetchInventorySettings(floorId);
-
-  const mainCategories = settings && Array.isArray(settings.cards)
-    ? settings.cards.filter((c) => c.enabled).map((c) => c.id)
-    : MAIN_CATEGORIES;
-
-  const subCategories = settings && Array.isArray(settings.tableRows)
-    ? settings.tableRows.filter((r) => r.enabled)
-    : SUB_CATEGORIES;
-
-  const subLabelMap = {};
-  if (settings && Array.isArray(settings.tableRows)) {
-    settings.tableRows.forEach((r) => {
-      subLabelMap[r.key] = r.label;
-    });
-  } else {
-    const defaultLabels = {
-      brankas: "Stok Brankas",
-      posting: "Belum Posting",
-      "barang-display": "Display",
-      "barang-rusak": "Rusak",
-      "batu-lepas": "Batu Lepas",
-      manual: "Manual",
-      admin: "Admin",
-      DP: "DP",
-      lainnya: "Lainnya",
-    };
-    Object.assign(subLabelMap, defaultLabels);
-  }
-
-  const getCardDetailMode = (id) => {
-    const card = settings?.cards?.find((c) => c.id === id);
-    return card?.detailMode || "default";
-  };
-
-  const items = {};
-  const breakdown = {};
-
-  mainCategories.forEach((mainCat) => {
-    const fisik = calcFisikTotal(stockData, mainCat, subCategories, getCardDetailMode(mainCat));
-    const komputer = parseInt(stockData["stok-komputer"]?.[mainCat]?.quantity, 10) || 0;
-    const { label: status } = getStockStatus(fisik, komputer);
-    items[mainCat] = { total: fisik, komputer, status };
-    breakdown[mainCat] = {};
-    subCategories.forEach((sub) => {
-      const item = stockData[sub.key]?.[mainCat];
-      breakdown[mainCat][subLabelMap[sub.key] || sub.key] = {
-        quantity: item?.quantity || 0,
-        details: item?.details || null,
-      };
-    });
-  });
-
-  const ref = floorDoc(db, "daily_stock_reports", dateStr, floorId);
-  await setDoc(ref, {
-    date: dateStr,
-    createdAt: Timestamp.now(),
-    items,
-    breakdown,
-  });
-}
-
 export async function cleanupDeletedDetailTypes({
   deletedColors = [],
   deletedHalas = [],
@@ -844,7 +730,7 @@ export async function cleanupDeletedDetailTypes({
   }
 }
 
-export async function fetchBarcodeDiscrepancies({ floorId = "", resolved = false }) {
+export async function fetchBarcodeDiscrepancies({ floorId = "", resolved = false } = {}) {
   const colRef = floorCollection(db, "barcodeDiscrepancies", floorId);
   const q = query(
     colRef,
@@ -854,8 +740,8 @@ export async function fetchBarcodeDiscrepancies({ floorId = "", resolved = false
   const results = [];
   snaps.forEach((docSnap) => {
     const data = docSnap.data();
-    if (data.resolved === resolved) {
-      results.push(data);
+    if (resolved === null || Boolean(data.resolved) === resolved) {
+      results.push({ ...data, id: docSnap.id });
     }
   });
   return results;
@@ -873,7 +759,7 @@ export async function resolveBarcodeDiscrepancy({
     // 1. Ambil dokumen discrepancy
     const discRef = floorDoc(db, "barcodeDiscrepancies", discrepancyId, floorId);
     const discSnap = await transaction.get(discRef);
-    if (!discSnap.exists) {
+    if (!discSnap.exists()) {
       throw new Error("Dokumen selisih tidak ditemukan.");
     }
     const discData = discSnap.data();
@@ -887,7 +773,7 @@ export async function resolveBarcodeDiscrepancy({
     // 2. Ambil dokumen barcode
     const barcodeRef = floorDoc(db, "barcodes", barcodeId, floorId);
     const barcodeSnap = await transaction.get(barcodeRef);
-    if (!barcodeSnap.exists) {
+    if (!barcodeSnap.exists()) {
       throw new Error(`Barcode ${barcodeId} tidak ditemukan di database.`);
     }
     const barcodeData = barcodeSnap.data();
@@ -895,7 +781,7 @@ export async function resolveBarcodeDiscrepancy({
     // 3. Ambil dokumen stok untuk webLocation
     const stockRef = floorDoc(db, "stocks", webLocation, floorId);
     const stockSnap = await transaction.get(stockRef);
-    const stockData = stockSnap.exists ? stockSnap.data() : {};
+    const stockData = stockSnap.exists() ? stockSnap.data() : {};
 
     const category = barcodeData.category;
     const detailType = barcodeData.detailType || "";
@@ -1036,107 +922,6 @@ export async function fetchDailySyncStatsByDate(floorId, dateId) {
     throw e;
   }
   return null;
-}
-
-export async function repairStockItem(floorId, subDoc, mainCat, correctQty, correctDetails = null) {
-  try {
-    const ref = floorDoc(db, "stocks", subDoc, floorId);
-    const updated = {
-      quantity: correctQty,
-      lastUpdated: new Date().toISOString(),
-    };
-    if (correctDetails !== null) {
-      updated.details = correctDetails;
-    }
-    await setDoc(ref, { [mainCat]: updated }, { merge: true });
-    console.log(`[Auto-Heal Success] Updated stocks/${subDoc} for ${mainCat} to quantity ${correctQty}`);
-  } catch (err) {
-    console.error(`[Auto-Heal Error] Failed to update stocks/${subDoc} for ${mainCat}:`, err);
-  }
-}
-
-export async function verifyAndHealTabStocks(floorId, mainCat, currentStockData) {
-  if (!floorId || !mainCat) return;
-
-  const detailMode = getCardDetailMode(mainCat);
-  const hasDetails = detailMode === "color" || detailMode === "hala";
-  const subTypes = detailMode === "color" ? getDynamicColorTypes() : (detailMode === "hala" ? getDynamicHalaTypes() : []);
-  const physicalLocations = ["brankas", "posting", "barang-rusak", "batu-lepas", "manual", "admin", "DP", "lainnya"];
-
-  console.log(`[Verification] Starting background check for category: ${mainCat} on floor: ${floorId}`);
-
-  for (const loc of physicalLocations) {
-    try {
-      const existingNode = currentStockData[loc]?.[mainCat];
-      const existingQty = existingNode ? (parseInt(existingNode.quantity, 10) || 0) : 0;
-      const existingDetails = existingNode?.details || {};
-
-      if (!hasDetails) {
-        // Simple category: Cincin, Anting, etc.
-        const q = query(
-          collection(db, "floors", floorId, "barcodes"),
-          where("category", "==", mainCat),
-          where("location", "==", loc)
-        );
-        const countSnap = await getCountFromServer(q);
-        const serverCount = countSnap.data().count;
-
-        if (serverCount !== existingQty) {
-          console.warn(`[Discrepancy Detected] Location: ${loc}, Category: ${mainCat}. Stocks doc: ${existingQty}, Barcodes: ${serverCount}. Healing...`);
-          await repairStockItem(floorId, loc, mainCat, serverCount);
-        }
-      } else {
-        // Typed category: Kalung, Liontin, Hala, etc.
-        const serverDetails = {};
-        let totalServerCount = 0;
-        let detailsChanged = false;
-
-        for (const type of subTypes) {
-          const q = query(
-            collection(db, "floors", floorId, "barcodes"),
-            where("category", "==", mainCat),
-            where("location", "==", loc),
-            where("detailType", "==", type)
-          );
-          const countSnap = await getCountFromServer(q);
-          const serverCount = countSnap.data().count;
-
-          serverDetails[type] = serverCount;
-          totalServerCount += serverCount;
-
-          if (serverCount !== (parseInt(existingDetails[type], 10) || 0)) {
-            detailsChanged = true;
-          }
-        }
-
-        // Cek apakah ada barcode tanpa detailType yang belum terhitung
-        const totalQ = query(
-          collection(db, "floors", floorId, "barcodes"),
-          where("category", "==", mainCat),
-          where("location", "==", loc)
-        );
-        const totalCountSnap = await getCountFromServer(totalQ);
-        const actualTotalCount = totalCountSnap.data().count;
-
-        if (actualTotalCount > totalServerCount) {
-          const fallbackType = detailMode === "color" ? "PUTIH" : "KA";
-          const diff = actualTotalCount - totalServerCount;
-          serverDetails[fallbackType] = (serverDetails[fallbackType] || 0) + diff;
-          totalServerCount = actualTotalCount;
-          detailsChanged = true;
-        }
-
-        const qtyChanged = totalServerCount !== existingQty;
-
-        if (qtyChanged || detailsChanged) {
-          console.warn(`[Discrepancy Detected] Location: ${loc}, Category: ${mainCat}. Stocks doc: ${existingQty}, Barcodes: ${totalServerCount}. Details changed: ${detailsChanged}. Healing...`);
-          await repairStockItem(floorId, loc, mainCat, totalServerCount, serverDetails);
-        }
-      }
-    } catch (e) {
-      console.error(`[Verification Error] Failed checking location ${loc} for ${mainCat}:`, e);
-    }
-  }
 }
 
 /**

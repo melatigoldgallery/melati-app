@@ -42,7 +42,7 @@
 
           <button 
             class="btn-refresh-custom" 
-            @click="loadData" 
+            @click="loadData()" 
             :disabled="loading"
           >
             <i class="bi bi-arrow-clockwise" :class="{ 'spinner-spin': loading }"></i>
@@ -349,9 +349,9 @@
                         </tr>
                       </thead>
                       <tbody>
-                        <tr v-for="(item, idx) in paginatedSyncItems" :key="item.id || idx" class="data-row">
+                        <tr v-for="(item, idx) in syncPager.state.items" :key="item.id || idx" class="data-row">
                           <td class="ps-3 fw-semibold text-muted small">
-                            {{ (statsPage - 1) * statsPerPage + idx + 1 }}
+                            {{ (syncPager.state.page - 1) * syncPager.perPage + idx + 1 }}
                           </td>
                           <td class="small text-muted">
                             {{ formatDate(item.timestamp) }}
@@ -410,50 +410,6 @@
                       </tbody>
                     </table>
                   </div>
-
-                  <!-- Pagination Controls -->
-                  <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mt-3 px-1">
-                    <div class="d-flex align-items-center gap-3 flex-wrap">
-                      <span class="text-muted small">
-                        Menampilkan {{ filteredSyncItems.length > 0 ? (statsPage - 1) * statsPerPage + 1 : 0 }} - {{ Math.min(statsPage * statsPerPage, filteredSyncItems.length) }} dari {{ filteredSyncItems.length }} data
-                      </span>
-                      <div class="d-flex align-items-center gap-2">
-                        <span class="text-muted small text-nowrap">Baris per halaman:</span>
-                        <select 
-                          v-model="statsPerPage" 
-                          class="form-select form-select-sm border shadow-sm" 
-                          style="width: 75px; height: 31px; padding-top: 2px; padding-bottom: 2px;"
-                        >
-                          <option :value="10">10</option>
-                          <option :value="25">25</option>
-                          <option :value="50">50</option>
-                          <option :value="100">100</option>
-                        </select>
-                      </div>
-                    </div>
-                    <nav aria-label="Page navigation" v-if="totalStatsPages > 1">
-                      <ul class="pagination pagination-sm mb-0">
-                        <li class="page-item" :class="{ disabled: statsPage === 1 }">
-                          <button class="page-link" @click="statsPage--" aria-label="Previous">
-                            <span aria-hidden="true">&laquo;</span>
-                          </button>
-                        </li>
-                        <li 
-                          v-for="page in totalStatsPages" 
-                          :key="page" 
-                          class="page-item" 
-                          :class="{ active: statsPage === page }"
-                        >
-                          <button class="page-link" @click="statsPage = page">{{ page }}</button>
-                        </li>
-                        <li class="page-item" :class="{ disabled: statsPage === totalStatsPages }">
-                          <button class="page-link" @click="statsPage++" aria-label="Next">
-                            <span aria-hidden="true">&raquo;</span>
-                          </button>
-                        </li>
-                      </ul>
-                    </nav>
-                  </div>
                 </div>
               </div>
             </template>
@@ -479,11 +435,18 @@
               </button>
             </div>
             <div v-if="filteredList.length === 0" class="text-center py-5 px-3">
-              <div class="empty-state-icon bg-light-success text-success rounded-circle mx-auto mb-3 d-flex align-items-center justify-content-center" style="width: 60px; height: 60px;">
-                <i class="bi bi-check-lg fs-3"></i>
-              </div>
-              <h6 class="fw-semibold text-dark mb-1">Tidak Ada Selisih!</h6>
-              <p class="text-muted small mb-0">Semua penjualan desktop app tercatat cocok dengan data web app.</p>
+              <template v-if="searchQuery.trim()">
+                <i class="bi bi-search fs-3 text-muted mb-2 d-block"></i>
+                <h6 class="fw-semibold text-dark">Data tidak ditemukan</h6>
+                <p class="text-muted small mb-0">Coba gunakan kata kunci pencarian yang lain.</p>
+              </template>
+              <template v-else>
+                <div class="empty-state-icon bg-light-success text-success rounded-circle mx-auto mb-3 d-flex align-items-center justify-content-center" style="width: 60px; height: 60px;">
+                  <i class="bi bi-check-lg fs-3"></i>
+                </div>
+                <h6 class="fw-semibold text-dark mb-1">Tidak Ada Selisih!</h6>
+                <p class="text-muted small mb-0">Semua penjualan desktop app tercatat cocok dengan data web app.</p>
+              </template>
             </div>
 
             <div v-else class="table-responsive">
@@ -502,7 +465,7 @@
                   </tr>
                 </thead>
                 <tbody>
-                  <tr v-for="item in filteredList" :key="item.id" class="data-row">
+                  <tr v-for="item in discrepancyPager.state.items" :key="item.id || item.barcode" class="data-row">
                     <!-- Detected At -->
                     <td class="ps-3 text-muted small">
                       {{ formatDate(item.detectedAt) }}
@@ -564,6 +527,71 @@
                 </tbody>
               </table>
             </div>
+          </div>
+
+          <!-- Shared Pagination Controls -->
+          <div
+            v-if="activePagination"
+            class="d-flex flex-wrap align-items-center justify-content-between gap-3 px-3 py-3 border-top bg-light-subtle"
+          >
+            <div class="d-flex align-items-center gap-3 flex-wrap">
+              <span class="text-muted small">
+                Menampilkan {{ activePagination.state.rangeStart }} - {{ activePagination.state.rangeEnd }} dari {{ activePagination.state.totalItems }} data
+              </span>
+              <div class="d-flex align-items-center gap-2">
+                <span class="text-muted small text-nowrap">Baris per halaman:</span>
+                <select
+                  :value="activePagination.perPage"
+                  @change="activePagination.setPerPage($event.target.value)"
+                  class="form-select form-select-sm border shadow-sm"
+                  style="width: 75px; height: 31px; padding-top: 2px; padding-bottom: 2px;"
+                >
+                  <option v-for="opt in [10, 25, 50, 100]" :key="opt" :value="opt">{{ opt }}</option>
+                </select>
+              </div>
+            </div>
+            <nav aria-label="Page navigation" v-if="activePagination.state.totalPages > 1">
+              <ul class="pagination pagination-sm mb-0">
+                <li class="page-item" :class="{ disabled: activePagination.state.page === 1 }">
+                  <button
+                    type="button"
+                    class="page-link"
+                    :disabled="activePagination.state.page === 1"
+                    @click="activePagination.goToPage(activePagination.state.page - 1)"
+                    aria-label="Previous"
+                  >
+                    <span aria-hidden="true">&laquo;</span>
+                  </button>
+                </li>
+                <li
+                  v-for="(page, pIdx) in activePagination.visiblePages"
+                  :key="`${page}-${pIdx}`"
+                  class="page-item"
+                  :class="{ active: activePagination.state.page === page, disabled: page === '...' }"
+                >
+                  <span v-if="page === '...'" class="page-link">...</span>
+                  <button
+                    v-else
+                    type="button"
+                    class="page-link"
+                    @click="activePagination.goToPage(page)"
+                  >
+                    {{ page }}
+                  </button>
+                </li>
+                <li class="page-item" :class="{ disabled: activePagination.state.page === activePagination.state.totalPages }">
+                  <button
+                    type="button"
+                    class="page-link"
+                    :disabled="activePagination.state.page === activePagination.state.totalPages"
+                    @click="activePagination.goToPage(activePagination.state.page + 1)"
+                    aria-label="Next"
+                  >
+                    <span aria-hidden="true">&raquo;</span>
+                  </button>
+                </li>
+              </ul>
+            </nav>
           </div>
         </template>
       </div>
@@ -652,7 +680,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted, computed, watch } from "vue";
+import { ref, reactive, onMounted, onUnmounted, computed, watch } from "vue";
 import { useAuthStore } from "@/stores/auth";
 import { useAlert } from "@/composables/useAlert";
 import { fetchBarcodeDiscrepancies, resolveBarcodeDiscrepancy, fetchBarcodeCategory, fetchDailySyncStatsByDate, fetchStaffOptions, resolveSingleIgnoredSyncBarcode, resolveAllBarcodeDiscrepancies } from "@/services/inventory-service";
@@ -661,6 +689,7 @@ import {
   readSettingsCache,
   subscribeInventorySettings,
 } from "@/services/inventory-setting-service";
+import { clampPage, getVisiblePages, paginateItems } from "@/utils/pagination";
 import Swal from "sweetalert2";
 import { Modal } from "bootstrap";
 
@@ -695,31 +724,21 @@ const isSupervisor = computed(() => {
   return ["supervisor", "admin"].includes(auth.userRole?.toLowerCase());
 });
 
-// Load statistics count
-const unresolvedCount = computed(() => unresolvedList.value.length);
-const resolvedCount = computed(() => resolvedList.value.length);
+function getTimestampMs(val) {
+  if (!val) return 0;
+  const ms = val.toMillis ? val.toMillis() : new Date(val).getTime();
+  return Number.isFinite(ms) ? ms : 0;
+}
 
 const allDiscrepanciesList = computed(() => {
-  return [...unresolvedList.value, ...resolvedList.value].sort((a, b) => {
-    const tA = a.detectedAt?.toMillis ? a.detectedAt.toMillis() : new Date(a.detectedAt || 0).getTime();
-    const tB = b.detectedAt?.toMillis ? b.detectedAt.toMillis() : new Date(b.detectedAt || 0).getTime();
-    return tB - tA;
-  });
+  return [...unresolvedList.value, ...resolvedList.value].sort(
+    (a, b) => getTimestampMs(b.detectedAt) - getTimestampMs(a.detectedAt)
+  );
 });
 
-const todayCount = computed(() => {
-  const todayStr = new Date().toDateString();
-  return allDiscrepanciesList.value.filter(item => {
-    let d;
-    if (item.detectedAt?.toDate) d = item.detectedAt.toDate();
-    else d = new Date(item.detectedAt);
-    return d.toDateString() === todayStr;
-  }).length;
-});
-
-const currentList = computed(() => {
-  return allDiscrepanciesList.value;
-});
+function matchesSearch(fields, q) {
+  return fields.some((val) => val != null && String(val).toLowerCase().includes(q));
+}
 
 const selectedSales = ref(null);
 
@@ -978,12 +997,10 @@ async function handleExportEvaluationExcel() {
 }
 
 const filteredList = computed(() => {
-  if (!searchQuery.value) return currentList.value;
   const q = searchQuery.value.trim().toLowerCase();
-  return currentList.value.filter(item => 
-    (item.barcode && item.barcode.toLowerCase().includes(q)) ||
-    (item.invoice_no && item.invoice_no.toLowerCase().includes(q)) ||
-    (item.namaSales && item.namaSales.toLowerCase().includes(q))
+  if (!q) return allDiscrepanciesList.value;
+  return allDiscrepanciesList.value.filter(item =>
+    matchesSearch([item.barcode, item.invoice_no, item.namaSales], q)
   );
 });
 
@@ -1030,29 +1047,22 @@ async function loadData({ silent = false } = {}) {
   if (!silent) loading.value = true;
   try {
     const floorId = auth.activeFloor;
-    const unresolvedPromise = fetchBarcodeDiscrepancies({ floorId, resolved: false });
-    const resolvedPromise = fetchBarcodeDiscrepancies({ floorId, resolved: true });
-    
-    const [unresolved, resolved] = await Promise.all([unresolvedPromise, resolvedPromise]);
-    
+    const allDocs = await fetchBarcodeDiscrepancies({ floorId, resolved: null });
+
     // Fetch categories in parallel
-    const allItems = [...unresolved, ...resolved];
-    const uniqueBarcodes = [...new Set(allItems.map(i => i.barcode).filter(Boolean))];
-    
+    const uniqueBarcodes = [...new Set(allDocs.map(i => i.barcode).filter(Boolean))];
     const categoryMap = {};
     await Promise.all(uniqueBarcodes.map(async (barcode) => {
       categoryMap[barcode] = await fetchBarcodeCategory(floorId, barcode);
     }));
-    
-    unresolved.forEach(item => {
-      item.category = categoryMap[item.barcode] || "-";
+
+    allDocs.forEach(item => {
+      const fetched = categoryMap[item.barcode];
+      item.category = (fetched && fetched !== "-") ? fetched : (item.category || "-");
     });
-    resolved.forEach(item => {
-      item.category = categoryMap[item.barcode] || "-";
-    });
-    
-    unresolvedList.value = unresolved;
-    resolvedList.value = resolved;
+
+    unresolvedList.value = allDocs.filter(item => !item.resolved);
+    resolvedList.value = allDocs.filter(item => Boolean(item.resolved));
   } catch (e) {
     showError("Gagal memuat data selisih", e.message);
   } finally {
@@ -1227,44 +1237,73 @@ async function handleResolve(item) {
   }
 }
 
+function createPagination(itemsRef, initialPerPage = 10) {
+  const page = ref(1);
+  const perPage = ref(initialPerPage);
+  const state = computed(() => paginateItems(itemsRef.value, page.value, perPage.value));
+  const visiblePages = computed(() => getVisiblePages(state.value.page, state.value.totalPages));
+
+  watch(perPage, () => {
+    page.value = 1;
+  });
+
+  watch(
+    () => state.value.totalPages,
+    (max) => {
+      if (page.value > max) page.value = max;
+    }
+  );
+
+  function goToPage(nextPage) {
+    page.value = clampPage(nextPage, state.value.totalPages);
+  }
+
+  function setPerPage(nextPerPage) {
+    perPage.value = Number(nextPerPage) || initialPerPage;
+    page.value = 1;
+  }
+
+  return reactive({ page, perPage, state, visiblePages, goToPage, setPerPage });
+}
+
 const selectedDate = ref(new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Makassar" }));
 const syncStatsLoading = ref(false);
 const syncStatsData = ref(null);
-const statsPage = ref(1);
-const statsPerPage = ref(10);
 
 const filteredSyncItems = computed(() => {
   if (!syncStatsData.value || !Array.isArray(syncStatsData.value.items)) return [];
   const q = searchQuery.value.trim().toLowerCase();
   const items = syncStatsData.value.items;
   if (!q) return items;
-  return items.filter(item => 
-    (item.barcode && item.barcode.toLowerCase().includes(q)) ||
-    (item.invoice_no && item.invoice_no.toLowerCase().includes(q)) ||
-    (item.salesName && item.salesName.toLowerCase().includes(q)) ||
-    (item.dihapus_oleh && item.dihapus_oleh.toLowerCase().includes(q))
+  return items.filter(item =>
+    matchesSearch([item.barcode, item.invoice_no, item.salesName, item.dihapus_oleh], q)
   );
 });
 
-const paginatedSyncItems = computed(() => {
-  const start = (statsPage.value - 1) * statsPerPage.value;
-  return filteredSyncItems.value.slice(start, start + statsPerPage.value);
-});
+const discrepancyPager = createPagination(filteredList, 10);
+const syncPager = createPagination(filteredSyncItems, 10);
 
-const totalStatsPages = computed(() => {
-  return Math.ceil(filteredSyncItems.value.length / statsPerPage.value) || 1;
-});
-
-// Reset page back to 1 if per page size changes
-watch(statsPerPage, () => {
-  statsPage.value = 1;
+const activePagination = computed(() => {
+  if (loading.value) return null;
+  if (currentTab.value === "discrepancies" && filteredList.value.length > 0) {
+    return discrepancyPager;
+  }
+  if (
+    currentTab.value === "syncStats" &&
+    !syncStatsLoading.value &&
+    syncStatsData.value &&
+    filteredSyncItems.value.length > 0
+  ) {
+    return syncPager;
+  }
+  return null;
 });
 
 async function loadSyncStats() {
   if (!auth.activeFloor || !selectedDate.value) return;
   syncStatsLoading.value = true;
   syncStatsData.value = null;
-  statsPage.value = 1;
+  syncPager.page = 1;
   try {
     const floorId = auth.activeFloor;
     const res = await fetchDailySyncStatsByDate(floorId, selectedDate.value);
@@ -1280,9 +1319,8 @@ async function loadSyncStats() {
 }
 
 watch(searchQuery, () => {
-  if (currentTab.value === 'syncStats') {
-    statsPage.value = 1;
-  }
+  discrepancyPager.page = 1;
+  syncPager.page = 1;
 });
 
 let unsubscribeSettings = null;
@@ -1309,6 +1347,7 @@ function setupSettingsListener(floorId) {
 }
 
 watch(() => auth.activeFloor, (newFloor) => {
+  discrepancyPager.page = 1;
   loadData();
   setupSettingsListener(newFloor);
   if (currentTab.value === 'syncStats') {

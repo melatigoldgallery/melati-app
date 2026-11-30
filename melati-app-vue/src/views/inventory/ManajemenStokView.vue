@@ -346,8 +346,6 @@
           </div>
         </div>
 
-        <!-- Section Panduan & Alur Kerja Pelacakan Stok (Barcode Tracking) -->
-        <StockGuideBoard v-if="isBarcodeEnabled" class="d-none" />
       </div>
 
       <!-- Lacak Barang (Riwayat Pindah Data) Content -->
@@ -471,7 +469,6 @@ import { useAlert } from "@/composables/useAlert";
 import { useAuthStore } from "@/stores/auth";
 
 // Sub-components
-import StockGuideBoard from "@/components/inventory/StockGuideBoard.vue";
 import StockUpdateModal from "@/components/inventory/StockUpdateModal.vue";
 import KomputerUpdateModal from "@/components/inventory/KomputerUpdateModal.vue";
 import BarcodeUpdateModal from "@/components/inventory/BarcodeUpdateModal.vue";
@@ -491,17 +488,14 @@ import {
   calcFisikTotal,
   fetchAllStockData,
   getStockStatus,
-  mergeStockByLatest,
   subscribeStocksRealtime,
   fetchStaffOptions,
   updateKomputerStock,
   updateStockItem,
   getCardDetailMode,
-  subscribeBarcodeDiscrepancies,
 } from "@/services/inventory-service";
 import {
   ensureInventorySettings,
-  fetchInventorySettings,
   normalizeInventorySettings,
   subscribeInventorySettings,
   readSettingsCache,
@@ -607,7 +601,6 @@ const modalMap = new Map();
 
 let unsubRealtime = null;
 let unsubSettings = null;
-let unsubDiscrepancies = null;
 
 const mainTab = ref("agregat"); // "agregat" or "lacakFisik"
 
@@ -890,7 +883,7 @@ async function syncFloorScopedState() {
   if (cacheData) {
     stockData.value = cacheData;
     loading.value = false;
-  } else if (!stockData.value || Object.keys(stockData.value).length === 0) {
+  } else {
     loading.value = true;
   }
 
@@ -898,20 +891,17 @@ async function syncFloorScopedState() {
     applyDisplaySettings(cachedSettings);
   }
 
+  setupRealtimeListener();
+  setupDisplaySettingsRealtime();
+
   try {
     await Promise.all([
-      loadDisplaySettings(),
+      !cachedSettings ? loadDisplaySettings() : Promise.resolve(),
       loadStaffOptions(),
-      !cacheData ? loadData({ force: true, silent: true }) : Promise.resolve(),
     ]);
   } catch (err) {
     console.error("[syncFloorScopedState error]:", err);
-  } finally {
-    loading.value = false;
   }
-
-  setupRealtimeListener();
-  setupDisplaySettingsRealtime();
 }
 
 function ensureActiveTab() {
@@ -932,8 +922,7 @@ function applyDisplaySettings(payload = {}) {
 
 async function loadDisplaySettings() {
   try {
-    await ensureInventorySettings(auth.activeFloor);
-    const settings = await fetchInventorySettings(auth.activeFloor);
+    const settings = await ensureInventorySettings(auth.activeFloor);
     applyDisplaySettings(settings);
   } catch (e) {
     showError("Gagal memuat setting manajemen stok", e.message);
@@ -1107,7 +1096,6 @@ async function submitStockUpdate({ quantity: qty, details: dets, petugas, ketera
         details: dets,
       });
     }
-    await loadData({ force: true, silent: true });
     closeModal("stockUpdateModal");
     toast("Stok berhasil diperbarui");
   } catch (e) {
@@ -1128,7 +1116,6 @@ async function submitKomputerUpdate({ quantity: qty, details: dets }) {
       detailType: !isDefault ? komputerForm.value.detailMode : "",
       floorId: auth.activeFloor,
     });
-    await loadData({ force: true, silent: true });
     closeModal("komputerUpdateModal");
     toast("Stok komputer diperbarui");
   } catch (e) {
@@ -1139,7 +1126,9 @@ async function submitKomputerUpdate({ quantity: qty, details: dets }) {
 }
 
 async function handleBarcodeUpdateSuccess() {
-  await loadData({ force: true, silent: true });
+  if (!unsubRealtime) {
+    await loadData({ force: true, silent: true });
+  }
 }
 
 async function handleRevertSuccess({ category, location, subType }) {
@@ -1169,18 +1158,22 @@ async function handleRevertSuccess({ category, location, subType }) {
       [category]: nextItem,
     },
   };
-
-  // Sync state from server
-  await loadData({ force: true, silent: true });
 }
 
 function setupRealtimeListener() {
   if (unsubRealtime) unsubRealtime();
-  unsubRealtime = subscribeStocksRealtime((incoming) => {
-    stockData.value = mergeStockByLatest(stockData.value, incoming);
-    writeCache(stockData.value);
-    loading.value = false;
-  }, auth.activeFloor);
+  unsubRealtime = subscribeStocksRealtime(
+    (incoming) => {
+      stockData.value = incoming;
+      writeCache(stockData.value);
+      loading.value = false;
+    },
+    auth.activeFloor,
+    (err) => {
+      loading.value = false;
+      showError("Gagal menyinkronkan data stok", err?.message || "Terjadi kesalahan");
+    },
+  );
 }
 
 function handleStorageSync(event) {
@@ -1190,12 +1183,14 @@ function handleStorageSync(event) {
     const parsed = JSON.parse(event.newValue);
     if (!parsed?.data) return;
     if (parsed.floorId && parsed.floorId !== getCacheFloorId()) return;
-    stockData.value = mergeStockByLatest(stockData.value, parsed.data);
+    stockData.value = parsed.data;
   } catch {}
 }
 
 async function handleStockReload() {
-  await loadData({ force: true, silent: true });
+  if (!unsubRealtime) {
+    await loadData({ force: true, silent: true });
+  }
 }
 
 onMounted(async () => {
@@ -1215,7 +1210,6 @@ watch(
 onUnmounted(() => {
   if (unsubRealtime) unsubRealtime();
   if (unsubSettings) unsubSettings();
-  if (unsubDiscrepancies) unsubDiscrepancies();
   window.removeEventListener("storage", handleStorageSync);
   window.removeEventListener("melati-stock-reload", handleStockReload);
 });

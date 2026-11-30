@@ -554,7 +554,7 @@ import {
   clearOldCache,
   deleteSelectedKodes,
   exportToExcel,
-  fetchKodeData,
+  getCachedKodeData,
   filterKodeData,
   getCurrentDateDDMMYYYY,
   getTodayCacheInfo,
@@ -671,33 +671,44 @@ async function loadData(forceRefresh = false) {
   try {
     await fetchInventorySettings(activeFloor.value);
     await syncActiveMutasiKodeToBarcodes(activeFloor.value);
-    const result = await fetchKodeData({ forceRefresh, floorId: activeFloor.value });
-    kodeData.value = result.data;
-    currentDataSource.value = result.source;
-    updateCacheBadge();
-    setupListener();
+
+    if (!forceRefresh) {
+      const cached = getCachedKodeData(activeFloor.value);
+      if (cached) {
+        kodeData.value = cached.data;
+        currentDataSource.value = cached.source;
+        updateCacheBadge();
+        loading.value = false;
+      }
+    }
+
+    setupListener(forceRefresh ? "mutasiKode" : currentDataSource.value);
   } catch (e) {
-    showError("Gagal memuat data kode", e?.message || "Terjadi kesalahan");
-  } finally {
     loading.value = false;
+    showError("Gagal memuat data kode", e?.message || "Terjadi kesalahan");
   }
 }
 
-function setupListener() {
+function setupListener(sourceOverride = currentDataSource.value) {
   if (unsubscribeListener) {
     unsubscribeListener();
     unsubscribeListener = null;
   }
 
   unsubscribeListener = setupRealtimeListener({
-    source: currentDataSource.value,
+    source: sourceOverride,
     initialData: kodeData.value,
     floorId: activeFloor.value,
-    onUpdate: (newData) => {
+    onUpdate: (newData, resolvedSource) => {
       kodeData.value = newData;
+      if (resolvedSource) {
+        currentDataSource.value = resolvedSource;
+      }
       updateCacheBadge();
+      loading.value = false;
     },
     onError: () => {
+      loading.value = false;
       setTimeout(() => {
         loadData(true);
       }, 5000);
@@ -791,7 +802,9 @@ async function saveMutasi() {
 
     mutasiModal?.hide();
     selectedActiveIds.value = new Set();
-    await loadData(true);
+    if (currentDataSource.value !== "mutasiKode") {
+      setupListener("mutasiKode");
+    }
     success(`${selectedItems.length} kode berhasil dimutasi`);
   } catch (e) {
     showError("Gagal memutasi kode", e?.message || "Terjadi kesalahan");
@@ -827,7 +840,6 @@ async function confirmRestoreSelected() {
     const operatorName = auth.user?.username || auth.user?.nama || "Staff";
     await restoreSelectedKodes(selectedItems, activeFloor.value, operatorName);
     selectedMutatedIds.value = new Set();
-    await loadData(true);
     success(`${selectedItems.length} kode berhasil dikembalikan`);
   } catch (e) {
     showError("Gagal mengembalikan kode", e?.message || "Terjadi kesalahan");
@@ -881,7 +893,6 @@ async function submitValidasiDelete() {
     validasiModal?.hide();
     selectedMutatedIds.value = new Set();
     pendingDeleteItems.value = [];
-    await loadData(true);
     success("Kode berhasil dihapus");
   } catch (e) {
     validasiError.value = e?.message || "Terjadi kesalahan saat menghapus data";

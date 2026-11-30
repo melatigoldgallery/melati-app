@@ -4,7 +4,7 @@ import { logger } from "firebase-functions";
 import { db, admin, SNAPSHOT_FLOORS } from "../config.js";
 import { resolveCallerRole, verifyPasswordHash } from "../helpers/auth-helpers.js";
 import { toWitaParts, formatYmd } from "../helpers/date-helpers.js";
-import { parseBarcodeCategoryAndType, executeMutationLogic, getCanonicalLocationVariants } from "../helpers/barcode-helpers.js";
+import { executeMutationLogic, isRevertOrigin } from "../helpers/barcode-helpers.js";
 
 export const checkBarcodesStatus = onCall(
   { region: "asia-southeast2", memory: "512MiB", cors: true },
@@ -18,6 +18,9 @@ export const checkBarcodesStatus = onCall(
     }
 
     const uniqueBarcodes = [...new Set(barcodes.map(b => (typeof b === 'string' ? b : b.barcode || '').trim().toUpperCase()))].filter(Boolean);
+    if (uniqueBarcodes.length === 0) {
+      return { results: [] };
+    }
     const barcodeRefs = uniqueBarcodes.map(bc => db.collection("floors").doc(floorId).collection("barcodes").doc(bc));
 
     const snaps = await db.getAll(...barcodeRefs);
@@ -112,173 +115,6 @@ export const executeBarcodeMutation = onCall(
   }
 );
 
-export const submitBarcodeMoveRequest = onCall(
-  { region: "asia-southeast2", memory: "256MiB", cors: true },
-  async (request) => {
-    const role = await resolveCallerRole(request);
-    if (!role) throw new HttpsError("unauthenticated", "Akses ditolak.");
-
-    const { 
-      floorId = "L1", 
-      barcodes = [], 
-      origin = "any",
-      destination, 
-      pemindah, 
-      notes = "",
-      defaultDetailType = "",
-      category = "",
-      allowCategoryOverride = false
-    } = request.data || {};
-
-    if (!Array.isArray(barcodes) || barcodes.length === 0) {
-      throw new HttpsError("invalid-argument", "Daftar barcode kosong.");
-    }
-    if (!destination || !pemindah) {
-      throw new HttpsError("invalid-argument", "Lokasi tujuan dan petugas wajib diisi.");
-    }
-
-    const dbFloorRef = db.collection("floors").doc(floorId);
-    
-    const uniqueBarcodes = [...new Set(barcodes.map(b => (typeof b === 'string' ? b : b.barcode || '').trim().toUpperCase()))].filter(Boolean);
-    const barcodeRefs = uniqueBarcodes.map(bc => dbFloorRef.collection("barcodes").doc(bc));
-
-    const snaps = await db.getAll(...barcodeRefs);
-
-    const missingIndices = [];
-    snaps.forEach((snap, idx) => {
-      if (!snap.exists) {
-        missingIndices.push(idx);
-      }
-    });
-
-    let historySnaps = [];
-    if (missingIndices.length > 0) {
-      const historyRefs = missingIndices.map(idx => 
-        dbFloorRef.collection("barcodesHistory").doc(uniqueBarcodes[idx])
-      );
-      historySnaps = await db.getAll(...historyRefs);
-    }
-
-    let historySnapIdx = 0;
-    const finalBarcodes = [];
-    
-    snaps.forEach((snap, i) => {
-      const bc = uniqueBarcodes[i];
-      if (snap.exists) {
-        const data = snap.data();
-        if (data.in_mutasi) {
-          throw new HttpsError("failed-precondition", `Barcode ${bc} terkunci (sudah laku/mutasi).`);
-        }
-        finalBarcodes.push({
-          barcode: bc,
-          category: allowCategoryOverride ? (category || data.category) : data.category,
-          detailType: allowCategoryOverride ? (defaultDetailType || data.detailType || null) : data.detailType,
-          origin: data.location || destination
-        });
-      } else {
-        const histSnap = historySnaps[historySnapIdx++];
-        if (histSnap && histSnap.exists) {
-          const data = histSnap.data();
-          finalBarcodes.push({
-            barcode: bc,
-            category: data.category,
-            detailType: data.detailType || null,
-            origin: data.location || destination
-          });
-        } else {
-          const parsed = parseBarcodeCategoryAndType(bc);
-          finalBarcodes.push({
-            barcode: bc,
-            category: category || parsed.mainCat,
-            detailType: defaultDetailType || parsed.subType || null,
-            origin: destination // Base registration
-          });
-        }
-      }
-    });
-
-    const resolvedOrigins = [...new Set(finalBarcodes.map(b => b.origin))];
-    const requestOrigin = resolvedOrigins.length === 1 ? resolvedOrigins[0] : "any";
-
-    const reqRef = dbFloorRef.collection("barcodeMoveRequests").doc();
-    await reqRef.set({
-      id: reqRef.id,
-      pemindah,
-      origin: requestOrigin,
-      destination,
-      barcodes: finalBarcodes,
-      status: "pending",
-      notes,
-      defaultDetailType,
-      allowCategoryOverride,
-      createdAt: admin.firestore.FieldValue.serverTimestamp(),
-      processedAt: null,
-      processedBy: ""
-    });
-
-    return { success: true, requestId: reqRef.id };
-  }
-);
-
-export const processBarcodeMoveRequest = onCall(
-  { region: "asia-southeast2", memory: "512MiB", cors: true },
-  async (request) => {
-    const role = await resolveCallerRole(request);
-    if (!["supervisor", "admin", "input"].includes(role)) {
-      throw new HttpsError("permission-denied", "Akses ditolak. Membutuhkan izin supervisor atau input.");
-    }
-
-    const { 
-      floorId = "L1", 
-      requestId, 
-      status, 
-      processor 
-    } = request.data || {};
-
-    if (!requestId || !["approved", "rejected"].includes(status)) {
-      throw new HttpsError("invalid-argument", "Parameter tidak valid.");
-    }
-
-    const dbFloorRef = db.collection("floors").doc(floorId);
-    const reqRef = dbFloorRef.collection("barcodeMoveRequests").doc(requestId);
-
-    await db.runTransaction(async (t) => {
-      const reqSnap = await t.get(reqRef);
-      if (!reqSnap.exists) {
-        throw new HttpsError("not-found", "Request tidak ditemukan.");
-      }
-      
-      const reqData = reqSnap.data();
-      if (reqData.status !== "pending") {
-        throw new HttpsError("failed-precondition", "Request sudah diproses.");
-      }
-
-      if (status === "approved") {
-        await executeMutationLogic(
-          t, 
-          dbFloorRef, 
-          reqData.barcodes, 
-          reqData.destination, 
-          reqData.pemindah, 
-          reqData.notes || "Approved via queue", 
-          reqData.origin || "any",
-          reqData.defaultDetailType || "",
-          "",
-          reqData.allowCategoryOverride || false
-        );
-      }
-
-      t.update(reqRef, {
-        status,
-        processedAt: admin.firestore.FieldValue.serverTimestamp(),
-        processedBy: processor || "System"
-      });
-    });
-
-    return { success: true };
-  }
-);
-
 async function performBarcodeArchiving(floorId, daysThreshold = 30) {
   const dbFloorRef = db.collection("floors").doc(floorId);
   const thresholdDate = new Date(Date.now() - daysThreshold * 24 * 60 * 60 * 1000);
@@ -335,27 +171,6 @@ export const scheduledArchiveInactiveBarcodes = onSchedule(
         logger.error(`Error archiving barcodes for floor ${floorId}:`, err);
       }
     }
-  }
-);
-
-export const manualArchiveInactiveBarcodes = onCall(
-  { region: "asia-southeast2", memory: "512MiB" },
-  async (request) => {
-    const role = await resolveCallerRole(request);
-    if (!["admin", "supervisor"].includes(role)) {
-      throw new HttpsError("permission-denied", "Hanya admin/supervisor yang dapat menjalankan pembersihan arsip.");
-    }
-
-    const floorId = String(request.data?.floorId || "L1").trim().toUpperCase();
-    const days = parseInt(request.data?.days, 10);
-    const thresholdDays = isNaN(days) ? 30 : days;
-
-    if (!["L1", "L2"].includes(floorId)) {
-      throw new HttpsError("invalid-argument", "floorId tidak valid.");
-    }
-
-    const count = await performBarcodeArchiving(floorId, thresholdDays);
-    return { ok: true, archivedCount: count };
   }
 );
 
@@ -555,7 +370,7 @@ export const revertSingleBarcode = onCall(
       foundOrigin = bcEntry ? bcEntry.origin : (latestLog.data.origin || null);
     }
 
-    const isRevert = foundOrigin && foundOrigin !== currentLoc;
+    const isRevert = isRevertOrigin(foundOrigin, currentLoc);
     const petugasName = role === "admin" ? "Admin" : "Supervisor";
 
     await db.runTransaction(async (t) => {
@@ -767,7 +582,7 @@ export const revertMutationLog = onCall(
       // Collect target locations for stocks update
       const targetLocations = new Set([destination]);
       barcodes.forEach(b => {
-        if (b.origin) targetLocations.add(b.origin);
+        if (isRevertOrigin(b.origin, destination)) targetLocations.add(b.origin);
       });
 
       const stockLocationList = Array.from(targetLocations);
@@ -782,7 +597,7 @@ export const revertMutationLog = onCall(
       // Calculate stock adjustments
       // We are REVERTING, so we do the opposite of the mutation:
       // - Decrement 'destination' by 1 for each barcode
-      // - If origin !== destination, increment 'origin' by 1 for each barcode
+      // - If origin is a real previous location (!== destination, !== 'sistem_baru'), increment 'origin' by 1
       const changes = {};
       const addChange = (loc, cat, type, diff) => {
         if (!changes[loc]) changes[loc] = {};
@@ -800,7 +615,7 @@ export const revertMutationLog = onCall(
         const category = b.category;
         const detailType = b.detailType;
 
-        if (origin !== destination) {
+        if (isRevertOrigin(origin, destination)) {
           addChange(destination, category, detailType, -1);
           addChange(origin, category, detailType, 1);
           
@@ -916,34 +731,5 @@ export const revertMutationLog = onCall(
     });
 
     return { success: true };
-  }
-);
-
-export const getCategoryBarcodeStrings = onCall(
-  { region: "asia-southeast2", memory: "512MiB", cors: true },
-  async (request) => {
-    const role = await resolveCallerRole(request);
-    if (!role) throw new HttpsError("unauthenticated", "Akses ditolak.");
-
-    const { floorId = "L1", category, location, detailType } = request.data || {};
-    if (!category || !location) {
-      throw new HttpsError("invalid-argument", "Category and location are required.");
-    }
-
-    const locVariants = getCanonicalLocationVariants(location);
-    const catUpper = String(category).trim().toUpperCase();
-
-    let queryRef = db.collection("floors").doc(floorId).collection("barcodes")
-      .where("category", "==", catUpper)
-      .where("location", "in", locVariants);
-
-    if (detailType && detailType !== "SEMUA") {
-      queryRef = queryRef.where("detailType", "==", String(detailType).trim().toUpperCase());
-    }
-
-    const snaps = await queryRef.select("barcode").get();
-    const barcodes = snaps.docs.map(d => (d.data().barcode || d.id).trim().toUpperCase());
-    barcodes.sort((a, b) => a.localeCompare(b));
-    return { barcodes };
   }
 );

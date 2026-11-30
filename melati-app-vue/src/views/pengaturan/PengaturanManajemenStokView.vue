@@ -583,7 +583,6 @@ import { floorCollection } from "@/services/floor-scope";
 import {
   buildDefaultInventorySettings,
   ensureInventorySettings,
-  fetchInventorySettings,
   normalizeInventorySettings,
   saveInventorySettings,
 } from "@/services/inventory-setting-service";
@@ -896,8 +895,7 @@ const usersList = ref([]);
 async function loadSettings() {
   loading.value = true;
   try {
-    await ensureInventorySettings(auth.activeFloor);
-    const data = await fetchInventorySettings(auth.activeFloor);
+    const data = await ensureInventorySettings(auth.activeFloor);
     applySettings(data);
     stockData.value = await fetchAllStockData(auth.activeFloor);
     
