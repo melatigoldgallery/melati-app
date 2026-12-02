@@ -1,7 +1,28 @@
+import crypto from "node:crypto";
 import { onRequest } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions";
 import { db, admin } from "../config.js";
 import { executeMutationLogic } from "../helpers/barcode-helpers.js";
+
+export function verifySyncApiKey(req, res, contextLabel = "sync") {
+  const expectedKey = String(process.env.SYNC_API_KEY || "").trim();
+  if (!expectedKey) {
+    logger.error(`Server misconfigured for ${contextLabel}: SYNC_API_KEY is not set`);
+    res.status(500).send("Server Misconfigured: SYNC_API_KEY missing");
+    return false;
+  }
+
+  const providedKey = String(req?.headers?.["x-api-key"] || "").trim();
+  const expectedBuf = Buffer.from(expectedKey, "utf8");
+  const providedBuf = Buffer.from(providedKey, "utf8");
+  if (providedBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(providedBuf, expectedBuf)) {
+    logger.warn(`Unauthorized ${contextLabel} request - invalid API key`);
+    res.status(403).send("Forbidden: Invalid API Key");
+    return false;
+  }
+
+  return true;
+}
 
 export const parseDateSafe = (dateStr) => {
   if (!dateStr) return new Date();
@@ -23,13 +44,7 @@ export const syncDesktopSales = onRequest(
   { region: "asia-southeast2", memory: "512MiB" },
   async (req, res) => {
     // 1. Validasi API Key
-    const apiKey = req.headers["x-api-key"] || req.query.apiKey;
-    const EXPECTED_API_KEY = "MelatiSecretToken123";
-    if (apiKey !== EXPECTED_API_KEY) {
-      logger.warn("Unauthorized sync request - invalid API key");
-      res.status(403).send("Forbidden: Invalid API Key");
-      return;
-    }
+    if (!verifySyncApiKey(req, res, "syncDesktopSales")) return;
 
     // 2. Parse payload
     const { store_id, sales_data = [] } = req.body || {};
@@ -141,11 +156,14 @@ export const syncDesktopSales = onRequest(
       if (discrepancyBarcodes.length > 0) {
         const batch = db.batch();
         discrepancyBarcodes.forEach(({ item, currentLocation }) => {
-          const discId = `DISC_${item.barcode}_${item.desktop_item_id}`;
+          const bc = String(item.barcode || "").trim().toUpperCase();
+          const state = barcodeStateMap[bc];
+          const discId = `DISC_${bc}_${item.desktop_item_id}`;
           const discRef = dbFloorRef.collection("barcodeDiscrepancies").doc(discId);
           batch.set(discRef, {
             id: discId,
-            barcode: item.barcode,
+            barcode: bc,
+            category: state?.category || "",
             invoice_no: item.invoice_no,
             tanggalPenjualan: admin.firestore.Timestamp.fromDate(parseDateSafe(item.tanggal_penjualan)),
             namaSales: item.nama_sales,
@@ -249,13 +267,7 @@ export const syncDesktopVoid = onRequest(
   { region: "asia-southeast2", memory: "512MiB" },
   async (req, res) => {
     // 1. Validasi API Key
-    const apiKey = req.headers["x-api-key"] || req.query.apiKey;
-    const EXPECTED_API_KEY = "MelatiSecretToken123";
-    if (apiKey !== EXPECTED_API_KEY) {
-      logger.warn("Unauthorized sync void request - invalid API key");
-      res.status(403).send("Forbidden: Invalid API Key");
-      return;
-    }
+    if (!verifySyncApiKey(req, res, "syncDesktopVoid")) return;
 
     // 2. Parse payload
     const { store_id, void_data = [] } = req.body || {};

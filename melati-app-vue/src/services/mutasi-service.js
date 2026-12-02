@@ -952,6 +952,17 @@ export function setupRealtimeListener({ source, initialData, onUpdate, onError, 
   };
 }
 
+function markRecentDeletedClient(t, floorId, deletedBarcodes) {
+  const unique = [...new Set(deletedBarcodes.map((b) => String(b || "").trim().toUpperCase()).filter(Boolean))];
+  if (unique.length === 0) return;
+  const nowMs = Date.now();
+  const recentDeleted = {};
+  unique.forEach((bc) => {
+    recentDeleted[bc] = nowMs;
+  });
+  t.set(floorDoc(db, "meta", "catalogIndex", floorId), { recentDeleted }, { merge: true });
+}
+
 export async function mutateSelectedKodes({
   selectedItems,
   currentDataSource,
@@ -992,6 +1003,7 @@ export async function mutateSelectedKodes({
     });
 
     // 2. Update dokumen mutasiKode (isMutated: true) dan hapus dari koleksi barcodes
+    const deletedBarcodes = [];
     for (const item of selectedItems) {
       const mutasiHistory = {
         tanggal: tanggalMutasi,
@@ -1036,8 +1048,10 @@ export async function mutateSelectedKodes({
         const cleanBarcode = String(item.kode).trim().toUpperCase();
         const barcodeRef = floorDoc(db, "barcodes", cleanBarcode, floorId);
         t.delete(barcodeRef);
+        deletedBarcodes.push(cleanBarcode);
       }
     }
+    markRecentDeletedClient(t, floorId, deletedBarcodes);
   });
 }
 
@@ -1144,6 +1158,7 @@ export async function deleteSelectedKodes(selectedItems, floorId = "", petugas =
     });
 
     // 2. Delete mutasiKode and barcodes documents in the same transaction
+    const deletedBarcodes = [];
     for (const item of selectedItems) {
       const floorRef = floorDoc(db, "mutasiKode", item.id, floorId);
       t.delete(floorRef);
@@ -1152,8 +1167,10 @@ export async function deleteSelectedKodes(selectedItems, floorId = "", petugas =
         const cleanBarcode = String(item.kode).trim().toUpperCase();
         const barcodeRef = floorDoc(db, "barcodes", cleanBarcode, floorId);
         t.delete(barcodeRef);
+        deletedBarcodes.push(cleanBarcode);
       }
     }
+    markRecentDeletedClient(t, floorId, deletedBarcodes);
   });
 }
 export function exportToExcel(data, filename, sheetName, currentDataSource) {

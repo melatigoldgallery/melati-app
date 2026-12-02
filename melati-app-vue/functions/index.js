@@ -15,7 +15,7 @@ export {
   executeBarcodeMutation,
   scheduledArchiveInactiveBarcodes,
   deleteSingleBarcode,
-  revertSingleBarcode,
+  deleteBarcodesBatch,
   revertMutationLog,
 } from "./services/barcodes.js";
 

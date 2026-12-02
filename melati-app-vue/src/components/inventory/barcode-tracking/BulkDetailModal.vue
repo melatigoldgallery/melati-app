@@ -1,7 +1,7 @@
 <template>
   <Teleport to="body">
     <div class="modal fade" id="bulkDetailModal" tabindex="-1" aria-hidden="true" ref="modalRef">
-    <div class="modal-dialog modal-dialog-centered modal-lg">
+    <div class="modal-dialog modal-dialog-centered modal-xl">
       <div class="modal-content border-0 shadow-lg rounded-4 overflow-hidden">
         <div class="modal-header py-3 bg-primary text-white border-0 d-flex justify-content-between align-items-center">
           <h6 class="modal-title fw-bold mb-0">
@@ -34,26 +34,70 @@
               <div class="col-4" v-if="selectedLog.notes"><strong>Catatan:</strong> {{ selectedLog.notes }}</div>
             </div>
 
-            <div class="table-responsive border border-light rounded-4 shadow-sm bg-white custom-scrollbar" style="max-height: 350px; overflow-y: auto;">
-              <table class="table table-sm table-hover align-middle mb-0" style="font-size: 0.85rem;">
+            <div v-if="canViewCatalogDetails && resolvingDetails" class="d-flex align-items-center gap-2 text-primary small mb-2">
+              <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
+              <span>Memuat rincian barang...</span>
+            </div>
+
+            <div class="table-responsive border border-light rounded-4 shadow-sm bg-white custom-scrollbar" style="max-height: 360px; overflow-y: auto;">
+              <table class="table table-sm table-hover align-middle mb-0" style="font-size: 0.84rem;">
                 <thead class="table-secondary">
                   <tr>
-                    <th class="ps-3" style="width: 60px;">No</th>
+                    <th class="ps-3" style="width: 48px;">No</th>
+                    <th v-if="canViewCatalogDetails" class="text-center" style="width: 54px;">Foto</th>
                     <th>Barcode</th>
+                    <th v-if="canViewCatalogDetails">Nama Barang</th>
+                    <th v-if="canViewCatalogDetails" class="text-end">Berat EK</th>
+                    <th v-if="canViewCatalogDetails" class="text-end">Kadar</th>
+                    <th v-if="canViewCatalogDetails">Size</th>
                     <th>Detail/Warna</th>
                     <th class="pe-3">Asal</th>
                   </tr>
                 </thead>
                 <tbody>
-                  <tr v-for="(item, idx) in paginatedDetailBarcodes" :key="item.barcode">
+                  <tr
+                    v-for="(item, idx) in enrichedPaginatedBarcodes"
+                    :key="item.barcode"
+                    class="bulk-detail-row"
+                    :style="canViewCatalogDetails ? 'cursor: pointer;' : ''"
+                    @click="canViewCatalogDetails && openPreview(item)"
+                  >
                     <td class="ps-3 text-muted">{{ (detailPage - 1) * detailPageSize + idx + 1 }}</td>
-                    <td class="monospace fw-bold text-primary">{{ item.barcode }}</td>
+                    <td v-if="canViewCatalogDetails" class="text-center">
+                      <img
+                        v-if="item.photoUrl && !brokenPhotos[item.barcode]"
+                        :src="item.photoUrl"
+                        :alt="item.detail.n || item.barcode"
+                        loading="lazy"
+                        decoding="async"
+                        class="rounded border bulk-thumb"
+                        @error="brokenPhotos[item.barcode] = true"
+                      />
+                      <div
+                        v-else
+                        class="bulk-thumb-placeholder rounded border bg-light text-muted d-inline-flex align-items-center justify-content-center"
+                        :title="item.isArchived ? 'Foto diarsipkan' : item.isInactive ? 'Foto disembunyikan' : 'Tanpa Foto'"
+                      >
+                        <i class="bi bi-image"></i>
+                      </div>
+                    </td>
+                    <td class="monospace fw-bold text-primary text-nowrap">{{ item.barcode }}</td>
+                    <td v-if="canViewCatalogDetails">
+                      <div class="fw-semibold text-dark">{{ item.detail.n || "-" }}</div>
+                      <small v-if="item.isArchived" class="text-muted" style="font-size: 0.7rem;">Arsip</small>
+                      <small v-else-if="!item.detail.hasDetail" class="text-muted" style="font-size: 0.7rem;">
+                        Detail belum tersinkron
+                      </small>
+                    </td>
+                    <td v-if="canViewCatalogDetails" class="text-end fw-semibold text-nowrap">{{ formatWeight(item.detail.b) }}</td>
+                    <td v-if="canViewCatalogDetails" class="text-end fw-semibold text-nowrap">{{ formatKadar(item.detail.k) }}</td>
+                    <td v-if="canViewCatalogDetails" class="text-nowrap">{{ item.detail.s || "-" }}</td>
                     <td>
                       <span class="badge bg-light text-dark border">
                         {{ item.detailType || '-' }}
                       </span>
                     </td>
-                    <td class="pe-3 text-muted">{{ getSubDocLabel(item.origin === selectedLog.destination ? 'sistem_baru' : item.origin) }}</td>
+                    <td class="pe-3 text-muted text-nowrap">{{ getSubDocLabel(item.origin === selectedLog.destination ? 'sistem_baru' : item.origin) }}</td>
                   </tr>
                 </tbody>
               </table>
@@ -83,18 +127,48 @@
         </div>
       </div>
     </div>
+    <BarcodePhotoPreviewModal v-if="canViewCatalogDetails" :item="previewItem" @close="previewItem = null" />
   </div>
   </Teleport>
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from "vue";
+import { ref, computed, reactive, watch, onMounted } from "vue";
 import { Modal } from "bootstrap";
+import { useAuthStore } from "@/stores/auth";
+import { formatLocationLabel } from "@/services/inventory-setting-service";
+import {
+  catalogRevision,
+  getCatalogDetailAny,
+  getCatalogLocationEntry,
+  isActiveLocation,
+  resolveBarcodePhotoUrl,
+  resolveCatalogDetailsForBarcodes,
+  syncCatalogIndex,
+} from "@/services/catalog-index-service";
+import { formatKadar, formatWeight, normalizeDetailRecord, toMillisSafe } from "@/utils/catalog-search";
+import BarcodePhotoPreviewModal from "@/components/inventory/BarcodePhotoPreviewModal.vue";
+
+const props = defineProps({
+  activeFloor: { type: String, default: "" },
+  canViewDetails: { type: Boolean, default: false },
+});
+
+const auth = useAuthStore();
+const effectiveFloor = computed(() => props.activeFloor || auth.activeFloor);
+const canViewCatalogDetails = computed(() => {
+  const role = String(auth.userRole || "").trim().toLowerCase();
+  const username = String(auth.user?.username || auth.user?.displayName || "").trim().toLowerCase();
+  return props.canViewDetails || role === "supervisor" || username === "supervisor";
+});
 
 const selectedLog = ref(null);
 const detailPage = ref(1);
 const detailPageSize = 10;
 const copiedAll = ref(false);
+const resolvingDetails = ref(false);
+const previewItem = ref(null);
+const brokenPhotos = reactive({});
 const modalRef = ref(null);
 let modalInstance = null;
 
@@ -109,23 +183,86 @@ const paginatedDetailBarcodes = computed(() => {
   return selectedLog.value.barcodes.slice(start, start + detailPageSize);
 });
 
-function getSubDocLabel(key) {
-  if (!key) return "-";
-  const map = {
-    'brankas': 'Stok Brankas',
-    'posting': 'Belum Posting',
-    'barang-display': 'Display',
-    'barang-rusak': 'Rusak',
-    'batu-lepas': 'Batu Lepas',
-    'manual': 'Manual',
-    'admin': 'Admin',
-    'DP': 'DP',
-    'lainnya': 'Lainnya',
-    'mutasi': 'Mutasi',
-    'laku': 'Terjual',
-    'sistem_baru': 'Awal Input'
+const isInactiveDestination = computed(() =>
+  ["laku", "mutasi"].includes(String(selectedLog.value?.destination || "").trim().toLowerCase())
+);
+
+const enrichedPaginatedBarcodes = computed(() => {
+  catalogRevision.value;
+  const floor = effectiveFloor.value;
+  const canView = canViewCatalogDetails.value;
+  return paginatedDetailBarcodes.value.map((item) => {
+    const rawDetail = canView ? getCatalogDetailAny(floor, item.barcode) : null;
+    const detail = normalizeDetailRecord(rawDetail);
+    const locEntry = canView ? getCatalogLocationEntry(floor, item.barcode) : null;
+    const currentLoc = locEntry ? locEntry[0] : (isInactiveDestination.value ? selectedLog.value?.destination : "");
+    const isArchived = Boolean(rawDetail?.isArchived);
+    const isInactive = isInactiveDestination.value || isArchived || (currentLoc ? !isActiveLocation(currentLoc) : false);
+    const photoUrl = !canView || isInactive ? "" : resolveBarcodePhotoUrl(floor, item.barcode, detail, currentLoc);
+    return {
+      ...item,
+      category: item.category || locEntry?.[1] || selectedLog.value?.category || "",
+      detail,
+      currentLoc,
+      isArchived,
+      isInactive,
+      photoUrl,
+    };
+  });
+});
+
+async function resolveCurrentPageDetails() {
+  if (!canViewCatalogDetails.value) return;
+  const log = selectedLog.value;
+  const floor = effectiveFloor.value;
+  const pageItems = paginatedDetailBarcodes.value;
+  if (!log || !floor || pageItems.length === 0) return;
+
+  resolvingDetails.value = true;
+  try {
+    await syncCatalogIndex(floor).catch(() => {});
+    const logMs = toMillisSafe(log.timestamp);
+    const isRecentActive = !isInactiveDestination.value && logMs > 0 && Date.now() - logMs < 15 * 60 * 1000;
+    await resolveCatalogDetailsForBarcodes(
+      floor,
+      pageItems.map((it) => it.barcode),
+      {
+        hintTimestamps: log.timestamp ? [log.timestamp] : [],
+        skipArchiveIfLikelyNew: isRecentActive,
+        isInactiveLog: isInactiveDestination.value,
+      }
+    );
+  } finally {
+    resolvingDetails.value = false;
+  }
+}
+
+watch(
+  () => [selectedLog.value?.id, selectedLog.value?.timestamp, detailPage.value],
+  () => {
+    if (selectedLog.value) {
+      resolveCurrentPageDetails();
+    }
+  }
+);
+
+function openPreview(item) {
+  if (!canViewCatalogDetails.value) return;
+  const loc = item.currentLoc || selectedLog.value?.destination || "";
+  previewItem.value = {
+    barcode: item.barcode,
+    category: item.category || selectedLog.value?.category || "",
+    location: loc,
+    locationLabel: getSubDocLabel(loc),
+    isInactive: item.isInactive,
+    isArchived: item.isArchived,
+    photoUrl: item.photoUrl,
+    ...item.detail,
   };
-  return map[key] || key;
+}
+
+function getSubDocLabel(key) {
+  return formatLocationLabel(key);
 }
 
 function formatDate(value) {
@@ -159,12 +296,14 @@ async function copyAllBarcodes() {
 function show(log) {
   const origin = log.origin === log.destination ? "sistem_baru" : log.origin;
   const normalizedBarcodes = (log.barcodes || []).map(b => {
-    const barcodeStr = typeof b === "string" ? b : (b.barcode || "");
+    const barcodeStr = String(typeof b === "string" ? b : (b.barcode || "")).trim().toUpperCase();
     const detailType = typeof b === "object" ? (b.detailType || "") : "";
+    const category = typeof b === "object" ? (b.category || log.category || "") : (log.category || "");
     const barcodeOrigin = typeof b === "object" ? (b.origin || origin || "sistem_baru") : (origin || "sistem_baru");
     return {
       barcode: barcodeStr,
       detailType,
+      category,
       origin: barcodeOrigin === log.destination ? "sistem_baru" : barcodeOrigin
     };
   });
@@ -176,6 +315,8 @@ function show(log) {
   };
   detailPage.value = 1;
   copiedAll.value = false;
+  previewItem.value = null;
+  Object.keys(brokenPhotos).forEach((k) => delete brokenPhotos[k]);
 
   if (!modalInstance && modalRef.value) {
     modalInstance = Modal.getOrCreateInstance(modalRef.value);
@@ -221,6 +362,20 @@ defineExpose({
 }
 .monospace {
   font-family: var(--bs-font-monospace), monospace;
+}
+.bulk-thumb {
+  width: 36px;
+  height: 36px;
+  object-fit: cover;
+  background-color: #f8fafc;
+}
+.bulk-thumb-placeholder {
+  width: 36px;
+  height: 36px;
+  font-size: 0.9rem;
+}
+.bulk-detail-row:hover {
+  background-color: rgba(13, 110, 253, 0.04) !important;
 }
 .custom-scrollbar::-webkit-scrollbar {
   width: 6px;

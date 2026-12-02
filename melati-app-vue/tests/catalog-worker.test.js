@@ -18,6 +18,8 @@ const {
   pruneInactiveStateItems,
   fetchWebUpdatedBarcodes,
   refreshLocBaseSnapshot,
+  syncArchiveShards,
+  runBackfillArchive,
   EDIT_SCAN_INTERVAL_MS,
 } = require("../sync-agent/sync-catalog-details.cjs");
 const sharp = require("../sync-agent/node_modules/sharp");
@@ -176,9 +178,11 @@ test("pruneInactiveStateItems removes sold/archived items and guards against emp
   assert.equal(pruneInactiveStateItems(state, new Set()), 0);
   assert.equal(Object.keys(state.items).length, 3);
 
-  const removed = pruneInactiveStateItems(state, new Set(["CM-ACTIVE"]));
+  const prunedOut = {};
+  const removed = pruneInactiveStateItems(state, new Set(["CM-ACTIVE"]), prunedOut);
   assert.equal(removed, 2);
   assert.deepEqual(Object.keys(state.items), ["CM-ACTIVE"]);
+  assert.deepEqual(Object.keys(prunedOut).sort(), ["CM-SOLD", "LM-ARCHIVED"]);
 });
 
 test("fetchWebUpdatedBarcodes orders by lastUpdated and paginates beyond pageSize", async () => {
@@ -323,9 +327,216 @@ test("refreshLocBaseSnapshot folds barcode deltas into loc-base.json.gz and upda
   assert.equal(res.totalActiveLocations, 1);
   assert.equal(res.deltaApplied, 2);
   const unpacked = JSON.parse(zlib.gunzipSync(savedBuffer).toString("utf8"));
-  assert.deepEqual(unpacked.items, { "CM-NEW": ["barang-display", "CINCIN", null] });
+  assert.deepEqual(unpacked.items, { "CM-NEW": ["barang-display", "CINCIN", null, 6] });
   assert.equal(mergedMeta.totalActiveLocations, 1);
   assert.ok(mergedMeta.locAt.toMillis() >= 4000);
+});
+
+test("syncArchiveShards builds monthly gzip shards, suppresses zero-change uploads, and strips restored active items", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "melati-arch-test-"));
+  try {
+    const uploads = [];
+    const metaWrites = [];
+    const firebaseCtx = {
+      bucket: {
+        file: (filePath) => ({
+          async save(buf) {
+            uploads.push({ filePath, buf: Buffer.from(buf) });
+          },
+        }),
+      },
+      db: {
+        collection: () => ({
+          doc: () => ({
+            collection: () => ({
+              doc: () => ({
+                async set(payload) {
+                  metaWrites.push(payload);
+                },
+              }),
+            }),
+          }),
+        }),
+      },
+    };
+
+    const opts = { targetFloor: "L1", dryRun: false };
+    const prunedByMonth = {
+      "2026-12": {
+        "KP-1": { pv: 2, pt: "abc", d: { n: "KALUNG A", b: 2.1, ep: 0, k: 37.5, s: "42cm", sm: 42, sx: 42, p: "UBS", nr: "101" } },
+      },
+    };
+    const tNow = Date.UTC(2026, 11, 2, 10, 0, 0); // 2026-12 in WITA
+
+    const res1 = await syncArchiveShards({
+      opts,
+      prunedByMonth,
+      activeBarcodeSet: new Set(["ACTIVE-1"]),
+      firebaseCtx,
+      stateDir: tmpDir,
+      nowMs: tNow,
+    });
+    assert.deepEqual(res1.uploadedMonths, ["2026-12"]);
+    assert.equal(uploads.length, 1);
+    assert.equal(metaWrites.length, 1);
+
+    const parsedGz = JSON.parse(zlib.gunzipSync(uploads[0].buf).toString("utf8"));
+    assert.equal(parsedGz.month, "2026-12");
+    assert.deepEqual(parsedGz.items["KP-1"], {
+      n: "KALUNG A",
+      b: 2.1,
+      ep: 0,
+      k: 37.5,
+      s: "42cm",
+      p: "UBS",
+      nr: "101",
+    });
+    assert.equal(parsedGz.items["KP-1"].pv, undefined);
+
+    // Repeat with same item -> zero-change suppression (0 uploads, 0 Firestore writes)
+    const res2 = await syncArchiveShards({
+      opts,
+      prunedByMonth,
+      activeBarcodeSet: new Set(["ACTIVE-1"]),
+      firebaseCtx,
+      stateDir: tmpDir,
+      nowMs: tNow + 60000,
+    });
+    assert.deepEqual(res2.uploadedMonths, []);
+    assert.equal(uploads.length, 1);
+    assert.equal(metaWrites.length, 1);
+
+    // Void/restore KP-1 back to active -> removes KP-1 from 2026-12 shard
+    const res3 = await syncArchiveShards({
+      opts,
+      prunedByMonth: {},
+      activeBarcodeSet: new Set(["ACTIVE-1", "KP-1"]),
+      firebaseCtx,
+      stateDir: tmpDir,
+      nowMs: tNow + 120000,
+    });
+    assert.deepEqual(res3.uploadedMonths, ["2026-12"]);
+    assert.equal(res3.removedFromArchive, 1);
+    const parsedAfterVoid = JSON.parse(zlib.gunzipSync(uploads[1].buf).toString("utf8"));
+    assert.deepEqual(parsedAfterVoid.items, {});
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("runBackfillArchive groups inactive/history items by WITA month without WebP processing", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "melati-backfill-arch-"));
+  try {
+    const tNov = Date.UTC(2026, 10, 15, 5, 0, 0);
+    const tOct = Date.UTC(2026, 9, 20, 5, 0, 0);
+    const uploads = new Map();
+    let metaPayload = null;
+
+    const makeSnap = (rows) => ({
+      empty: rows.length === 0,
+      size: rows.length,
+      docs: rows.map((r) => ({
+        id: r.id,
+        data: () => ({ location: r.loc, lastUpdated: { toMillis: () => r.ms } }),
+      })),
+    });
+
+    const mockDb = {
+      collection: () => ({
+        doc: () => ({
+          collection: (colName) => {
+            if (colName === "meta") {
+              return {
+                doc: () => ({
+                  async set(payload) {
+                    metaPayload = payload;
+                  },
+                }),
+              };
+            }
+            const rows =
+              colName === "barcodes"
+                ? [
+                    { id: "KP-NOV", loc: "laku", ms: tNov },
+                    { id: "KP-ACTIVE-SKIP", loc: "laku", ms: tNov },
+                  ]
+                : [{ id: "CM-OCT", loc: "laku", ms: tOct }];
+            const chain = {
+              where: () => chain,
+              select: () => chain,
+              limit: () => chain,
+              startAfter: () => chain,
+              async get() {
+                return makeSnap(rows);
+              },
+            };
+            return chain;
+          },
+        }),
+      }),
+    };
+
+    const mockConn = {
+      async execute(sql) {
+        if (sql.startsWith("SHOW INDEX")) return [[{ Key_name: "idx_id_barang" }]];
+        return [[
+          {
+            Primary: 10,
+            "ID Barang": "KP-NOV",
+            Keterangan: "KALUNG NOV",
+            "Berat EK": 2.5,
+            "Berat EP": 0,
+            "Persen Kadar": 37.5,
+            Pabrik: "UBS 42CM",
+            "No Nota Reg": "901",
+            AlamatFoto: "\\\\M3200\\missing\\1.png",
+          },
+          {
+            Primary: 11,
+            "ID Barang": "CM-OCT",
+            Keterangan: "CINCIN OCT",
+            "Berat EK": 1.2,
+            "Berat EP": 0,
+            "Persen Kadar": 33.33,
+            Pabrik: "LG 14",
+            "No Nota Reg": "902",
+            AlamatFoto: "\\\\M3200\\missing\\2.png",
+          },
+        ]];
+      },
+    };
+
+    const firebaseCtx = {
+      db: mockDb,
+      bucket: {
+        file: (p) => ({
+          async save(buf) {
+            uploads.set(p, Buffer.from(buf));
+          },
+        }),
+      },
+    };
+
+    const state = { items: { "KP-ACTIVE-SKIP": { pr: 99 } } };
+    const res = await runBackfillArchive(
+      mockConn,
+      state,
+      { targetFloor: "L1", dryRun: false, limit: 0 },
+      firebaseCtx,
+      { stateDir: tmpDir }
+    );
+
+    assert.equal(res.matchedCount, 2);
+    assert.deepEqual(res.uploadedMonths.sort(), ["2026-10", "2026-11"]);
+    assert.ok(metaPayload?.archiveShards?.["2026-10"]);
+    assert.ok(metaPayload?.archiveShards?.["2026-11"]);
+
+    const novPayload = JSON.parse(zlib.gunzipSync(uploads.get("floors/L1/catalog/details-archive-2026-11.json.gz")).toString("utf8"));
+    assert.equal(novPayload.items["KP-NOV"].n, "KALUNG NOV");
+    assert.equal(novPayload.items["KP-ACTIVE-SKIP"], undefined);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 
 test("buildPhotoCandidatePaths skips raw UNC fallback when existing localDirs are supplied", () => {

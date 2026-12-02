@@ -4,6 +4,26 @@ const path = require('path');
 const axios = require('axios');
 const mysql = require('mysql2/promise');
 
+function loadLocalEnv() {
+    for (const candidate of [path.join(__dirname, '.env'), path.join(__dirname, '..', '.env')]) {
+        if (!fs.existsSync(candidate)) continue;
+        const lines = fs.readFileSync(candidate, 'utf8').split(/\r?\n/);
+        for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed || trimmed.startsWith('#')) continue;
+            const eqIdx = trimmed.indexOf('=');
+            if (eqIdx <= 0) continue;
+            const key = trimmed.slice(0, eqIdx).trim();
+            const val = trimmed.slice(eqIdx + 1).trim().replace(/^["']|["']$/g, '');
+            if (key && process.env[key] === undefined) {
+                process.env[key] = val;
+            }
+        }
+    }
+}
+
+loadLocalEnv();
+
 const args = process.argv.slice(2);
 const targetFloor = (args[0] || 'L2').toUpperCase(); // default L2
 const isDryRun = args.includes('--dry-run');
@@ -15,7 +35,11 @@ const STORE_ID = targetFloor === 'L2' ? 'MELATI-ATAS' : 'MELATI-BAWAH';
 const PROJECT_ID = 'sistem-antrian-76aa8';
 const BASE_URL = process.env.SYNC_API_BASE_URL || `https://asia-southeast2-${PROJECT_ID}.cloudfunctions.net`;
 const WEBHOOK_SALES_URL = `${BASE_URL}/syncDesktopSales`;
-const SYNC_API_KEY = 'MelatiSecretToken123';
+const SYNC_API_KEY = String(process.env.SYNC_API_KEY || '').trim();
+if (!SYNC_API_KEY) {
+    console.error('[FATAL] SYNC_API_KEY belum diset di environment atau file .env!');
+    process.exit(1);
+}
 
 const DB_CONFIG = {
     host: '192.168.18.180',

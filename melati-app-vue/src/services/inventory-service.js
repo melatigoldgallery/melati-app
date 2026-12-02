@@ -25,8 +25,16 @@ import { resolveCategoryFromPrefix } from "./mutasi-service";
 import { db } from "@/config/firebase";
 import { useWITA } from "@/composables/useWITA";
 import { floorCollection, floorDoc } from "./floor-scope";
+import { markCatalogLocDirty } from "./catalog-index-service";
 import { getCachedSettings } from "./inventory-setting-service";
 import { verifyStoredSecret } from "@/utils/security";
+import {
+  applyCategoryDecrementUpdate,
+} from "../utils/catalog-search";
+import {
+  runSyncStockCounter,
+  planDiscrepancyLakuMoves,
+} from "../utils/inventory-ops";
 
 // ── Constants ─────────────────────────────────────────────────────────────
 
@@ -730,17 +738,44 @@ export async function cleanupDeletedDetailTypes({
   }
 }
 
-export async function fetchBarcodeDiscrepancies({ floorId = "", resolved = false } = {}) {
+export async function fetchBarcodeDiscrepancies({ floorId = "", resolved = false, maxResults = 100 } = {}) {
   const colRef = floorCollection(db, "barcodeDiscrepancies", floorId);
-  const q = query(
-    colRef,
-    orderBy("detectedAt", "desc")
-  );
-  const snaps = await getDocs(q);
+
+  if (resolved === false) {
+    const qUnresolved = query(colRef, where("resolved", "==", false));
+    const snaps = await getDocs(qUnresolved);
+    const list = [];
+    snaps.forEach((docSnap) => {
+      list.push({ ...docSnap.data(), id: docSnap.id });
+    });
+    return list.sort((a, b) => (b.detectedAt?.toMillis?.() || 0) - (a.detectedAt?.toMillis?.() || 0));
+  }
+
+  const safeLimit = Math.max(1, parseInt(maxResults, 10) || 100);
+  const recentQuery = query(colRef, orderBy("detectedAt", "desc"), limit(safeLimit));
+
+  if (resolved === null) {
+    const [unresolvedSnaps, recentSnaps] = await Promise.all([
+      getDocs(query(colRef, where("resolved", "==", false))),
+      getDocs(recentQuery),
+    ]);
+    const byId = new Map();
+    recentSnaps.forEach((docSnap) => {
+      byId.set(docSnap.id, { ...docSnap.data(), id: docSnap.id });
+    });
+    unresolvedSnaps.forEach((docSnap) => {
+      byId.set(docSnap.id, { ...docSnap.data(), id: docSnap.id });
+    });
+    return Array.from(byId.values()).sort(
+      (a, b) => (b.detectedAt?.toMillis?.() || 0) - (a.detectedAt?.toMillis?.() || 0)
+    );
+  }
+
+  const snaps = await getDocs(recentQuery);
   const results = [];
   snaps.forEach((docSnap) => {
     const data = docSnap.data();
-    if (resolved === null || Boolean(data.resolved) === resolved) {
+    if (Boolean(data.resolved) === resolved) {
       results.push({ ...data, id: docSnap.id });
     }
   });
@@ -940,8 +975,84 @@ export async function verifyInputBaruPassword(inputPassword, floorId = "") {
 }
 
 
+function recordStockResolutionInTx(transaction, floorId, originCatMap, { currentUser, keterangan, destination = "laku", stockSnapsByLoc }) {
+  const dateStr = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Makassar" });
+  const dailyLogs = [];
+  const nowIso = new Date().toISOString();
+
+  for (const [locKey, catMap] of Object.entries(originCatMap)) {
+    const stockSnap = stockSnapsByLoc[locKey];
+    const currentStockData = stockSnap?.exists() ? stockSnap.data() || {} : {};
+    const stockPatch = {};
+
+    for (const [cat, delta] of Object.entries(catMap)) {
+      const existingCat = currentStockData[cat] || { quantity: 0, lastUpdated: null, history: [], details: {} };
+      const note = typeof keterangan === "function" ? keterangan(delta, locKey, cat) : keterangan;
+      const { currentQty, newQty, updatedCategory } = applyCategoryDecrementUpdate(existingCat, {
+        count: delta.count,
+        detailCounts: delta.details,
+        petugas: currentUser,
+        keterangan: note,
+        origin: locKey,
+        destination,
+        timestampIso: nowIso,
+      });
+      stockPatch[cat] = updatedCategory;
+      dailyLogs.push({
+        timestamp: Timestamp.now(),
+        jenis: cat,
+        lokasi: locKey,
+        action: "kurangi",
+        before: currentQty,
+        after: newQty,
+        quantity: delta.count,
+        userName: currentUser,
+        keterangan: note,
+      });
+    }
+
+    if (Object.keys(stockPatch).length > 0) {
+      transaction.set(floorDoc(db, "stocks", locKey, floorId), stockPatch, { merge: true });
+    }
+  }
+
+  if (dailyLogs.length > 0) {
+    transaction.set(
+      floorDoc(db, "dailyStockLogs", dateStr, floorId),
+      { date: dateStr, logs: arrayUnion(...dailyLogs) },
+      { merge: true }
+    );
+  }
+}
+
+function recordMutationLogInTx(transaction, floorId, movedBarcodes, { pemindah, notes, destination = "laku" }) {
+  if (!Array.isArray(movedBarcodes) || movedBarcodes.length === 0) return;
+  const logRef = doc(floorCollection(db, "barcodeMutationLogs", floorId));
+  const ids = movedBarcodes.map((m) => m.barcode);
+  const first = movedBarcodes[0];
+  transaction.set(logRef, {
+    id: logRef.id,
+    barcodeIds: ids,
+    barcodes: movedBarcodes.map((m) => ({
+      barcode: m.barcode,
+      category: m.category,
+      detailType: m.detailType || null,
+      origin: m.origin,
+    })),
+    barcode: ids.length === 1 ? ids[0] : `GABUNGAN (${ids.length} BARANG)`,
+    category: ids.length === 1 ? first.category : "CAMPURAN",
+    detailType: ids.length === 1 ? first.detailType || null : null,
+    origin: first.origin,
+    destination,
+    pemindah,
+    status: "approved",
+    notes,
+    timestamp: Timestamp.now(),
+  });
+}
+
 /**
- * Menyelesaikan 1 barcode spesifik dari syncDailyStats.
+ * Menyelesaikan 1 barcode spesifik dari syncDailyStats secara atomik.
  */
 export async function resolveSingleSyncItem(floorId, item, dateId, currentUser = "Supervisor") {
   if (!floorId || !item?.barcode) throw new Error("Floor ID dan Barcode wajib diisi.");
@@ -949,131 +1060,126 @@ export async function resolveSingleSyncItem(floorId, item, dateId, currentUser =
   const bc = String(item.barcode).trim().toUpperCase();
   const activeRef = floorDoc(db, "barcodes", bc, floorId);
   const histRef = floorDoc(db, "barcodesHistory", bc, floorId);
+  const statsRef = dateId ? floorDoc(db, "syncDailyStats", dateId, floorId) : null;
 
-  let snap = await getDoc(activeRef);
-  let isHistory = false;
-  if (!snap.exists()) {
-    snap = await getDoc(histRef);
-    if (snap.exists()) isHistory = true;
-  }
+  const qDisc = query(
+    floorCollection(db, "barcodeDiscrepancies", floorId),
+    where("barcode", "==", bc),
+    where("resolved", "==", false)
+  );
+  const discQuerySnap = await getDocs(qDisc);
+  const discRefs = discQuerySnap.docs.map((d) => d.ref);
 
-  const barcodeData = snap.exists() ? snap.data() : {};
-  const cat = (barcodeData.category || resolveCategoryFromPrefix(bc).mainCat || "CINCIN").toUpperCase();
-  const detailType = barcodeData.detailType || null;
-  const webLoc = String(item.webLocation || barcodeData.location || "barang-display").trim();
+  await runTransaction(db, async (transaction) => {
+    const [activeSnap, histSnap, statsSnap, ...discSnaps] = await Promise.all([
+      transaction.get(activeRef),
+      transaction.get(histRef),
+      statsRef ? transaction.get(statsRef) : Promise.resolve(null),
+      ...discRefs.map((ref) => transaction.get(ref)),
+    ]);
 
-  const batch = writeBatch(db);
-  batch.set(activeRef, {
-    ...barcodeData,
-    barcode: bc,
-    category: cat,
-    detailType,
-    location: "laku",
-    in_display: false,
-    in_mutasi: true,
-    lastUpdated: serverTimestamp()
-  }, { merge: true });
+    const isHistory = !activeSnap.exists() && histSnap.exists();
+    const barcodeData = activeSnap.exists() ? activeSnap.data() : histSnap.exists() ? histSnap.data() : {};
+    const cat = (barcodeData.category || resolveCategoryFromPrefix(bc).mainCat || "CINCIN").toUpperCase();
+    const detailType = barcodeData.detailType || null;
+    const rawOrigin = String(barcodeData.location || item.webLocation || "barang-display").trim();
+    const canonicalOrigin = getCanonicalLocationKey(rawOrigin);
+    const shouldMoveToLaku = getCanonicalLocationKey(barcodeData.location || "") !== "laku";
 
-  if (isHistory) batch.delete(histRef);
+    const stockRef = canonicalOrigin && canonicalOrigin !== "laku"
+      ? floorDoc(db, "stocks", canonicalOrigin, floorId)
+      : null;
+    const stockSnap = stockRef && shouldMoveToLaku ? await transaction.get(stockRef) : null;
 
-  // Potong stok di lokasi asal web (posting, barang-display, brankas, dll)
-  if (webLoc && webLoc !== "laku") {
-    const stockRef = floorDoc(db, "stocks", webLoc, floorId);
-    const stockSnap = await getDoc(stockRef);
-    if (stockSnap.exists()) {
-      const stockData = stockSnap.data() || {};
-      const existingCat = stockData[cat] || { quantity: 0, details: {}, history: [] };
-      const currentQty = parseInt(existingCat.quantity, 10) || 0;
-      const newQty = Math.max(0, currentQty - 1);
-      const updatedCat = {
-        quantity: newQty,
-        lastUpdated: new Date().toISOString(),
-        history: Array.isArray(existingCat.history) ? [...existingCat.history] : [],
-        details: { ...(existingCat.details || {}) }
-      };
-      if (detailType && updatedCat.details[detailType]) {
-        updatedCat.details[detailType] = Math.max(0, parseInt(updatedCat.details[detailType], 10) - 1);
+    if (shouldMoveToLaku) {
+      transaction.set(
+        activeRef,
+        {
+          ...barcodeData,
+          barcode: bc,
+          category: cat,
+          detailType,
+          location: "laku",
+          in_display: false,
+          in_mutasi: true,
+          lastUpdated: serverTimestamp(),
+        },
+        { merge: true }
+      );
+      if (isHistory) transaction.delete(histRef);
+
+      if (stockSnap?.exists()) {
+        const detailCounts = detailType ? { [detailType]: 1 } : {};
+        recordStockResolutionInTx(
+          transaction,
+          floorId,
+          { [canonicalOrigin]: { [cat]: { count: 1, details: detailCounts } } },
+          {
+            currentUser,
+            keterangan: `Resolusi Sinkronisasi Desktop: ${bc} (Faktur: ${item.invoice_no || "-"})`,
+            stockSnapsByLoc: { [canonicalOrigin]: stockSnap },
+          }
+        );
       }
-      updatedCat.history.unshift({
-        date: new Date().toISOString(),
-        action: "Kurangi",
-        quantity: 1,
-        oldQuantity: currentQty,
-        newQuantity: newQty,
-        petugas: currentUser,
-        keterangan: `Resolusi Sinkronisasi Desktop: ${bc} (Faktur: ${item.invoice_no || "-"})`,
-        origin: webLoc,
-        destination: "laku"
-      });
-      batch.set(stockRef, { ...stockData, [cat]: updatedCat }, { merge: true });
-    }
-  }
 
-  // Update record di syncDailyStats
-  if (dateId) {
-    const statsRef = floorDoc(db, "syncDailyStats", dateId, floorId);
-    const statsSnap = await getDoc(statsRef);
-    if (statsSnap.exists()) {
+      recordMutationLogInTx(
+        transaction,
+        floorId,
+        [{ barcode: bc, category: cat, detailType, origin: canonicalOrigin || "barang-display" }],
+        {
+          pemindah: currentUser,
+          notes: `Resolusi Sinkronisasi Desktop: ${bc} (Faktur: ${item.invoice_no || "-"})`,
+        }
+      );
+    }
+
+    if (statsSnap?.exists()) {
       const statsData = statsSnap.data() || {};
       const items = [...(statsData.items || [])];
-      const targetItem = items.find(it => it.barcode === bc && (it.status === "ignored" || it.status === "discrepancy"));
+      const targetItem = items.find(
+        (it) => it.barcode === bc && (it.status === "ignored" || it.status === "discrepancy")
+      );
       if (targetItem) {
         const oldStatus = targetItem.status;
         targetItem.status = "matched";
         targetItem.resolvedAt = new Date().toISOString();
         targetItem.resolvedBy = currentUser;
-        
+
         const curIgnored = parseInt(statsData.salesIgnored, 10) || 0;
         const curDisc = parseInt(statsData.salesDiscrepancy, 10) || 0;
         const curMatched = parseInt(statsData.salesMatched, 10) || 0;
 
-        batch.update(statsRef, {
+        transaction.update(statsRef, {
           items,
           salesIgnored: oldStatus === "ignored" ? Math.max(0, curIgnored - 1) : curIgnored,
           salesDiscrepancy: oldStatus === "discrepancy" ? Math.max(0, curDisc - 1) : curDisc,
-          salesMatched: curMatched + 1
+          salesMatched: curMatched + 1,
         });
       }
     }
-  }
 
-  // Selesaikan dokumen discrepancy jika ada
-  try {
-    const qDisc = query(
-      floorCollection(db, "barcodeDiscrepancies", floorId),
-      where("barcode", "==", bc),
-      where("resolved", "==", false)
-    );
-    const discSnap = await getDocs(qDisc);
-    discSnap.forEach(d => {
-      batch.update(floorDoc(db, "barcodeDiscrepancies", d.id, floorId), {
-        resolved: true,
-        resolvedAt: serverTimestamp(),
-        resolvedBy: currentUser,
-        resolutionNote: "Penjualan Kasir Desktop (Otomatis Laku)"
-      });
+    discSnaps.forEach((dSnap) => {
+      if (dSnap.exists() && !dSnap.data()?.resolved) {
+        transaction.update(dSnap.ref, {
+          resolved: true,
+          resolvedAt: serverTimestamp(),
+          resolvedBy: currentUser,
+          resolutionNote: "Penjualan Kasir Desktop (Otomatis Laku)",
+        });
+      }
     });
-  } catch {}
+  });
 
-  // Clear cache di browser
-  try {
-    if (typeof sessionStorage !== "undefined") {
-      Object.keys(sessionStorage).forEach((k) => {
-        if (k.startsWith("melati-bc")) sessionStorage.removeItem(k);
-      });
-    }
-  } catch {}
-
-  await batch.commit();
+  markCatalogLocDirty(floorId);
   return { success: true };
 }
 
 export const resolveSingleIgnoredSyncBarcode = resolveSingleSyncItem;
 
-
 /**
- * Menyelesaikan SEMUA dokumen selisih barcode (barcodeDiscrepancies) yang belum selesai (unresolved),
- * memindahkan barcode ke lokasi 'laku' (terjual), memotong stok di lokasi web asalnya, dan menandai selisih sebagai resolved.
+ * Menyelesaikan SEMUA dokumen selisih barcode (barcodeDiscrepancies) yang belum selesai (unresolved)
+ * secara atomik per chunk transaksi, memindahkan barcode ke 'laku', memotong stocks/{origin},
+ * mencatat barcodeMutationLogs & dailyStockLogs, serta memicu sync katalog.
  */
 export async function resolveAllBarcodeDiscrepancies(floorId, currentUser = "Supervisor") {
   if (!floorId) throw new Error("Floor ID is required.");
@@ -1086,166 +1192,114 @@ export async function resolveAllBarcodeDiscrepancies(floorId, currentUser = "Sup
     return { success: true, count: 0, message: "Tidak ada selisih stok yang belum selesai." };
   }
 
-  const discrepancies = [];
-  snap.forEach(docSnap => {
-    discrepancies.push({ id: docSnap.id, ...docSnap.data() });
-  });
+  const allDiscDocs = snap.docs;
+  const txChunkSize = 50;
+  let resolvedCount = 0;
 
-  const uniqueBarcodes = [...new Set(discrepancies.map(d => String(d.barcode).trim().toUpperCase()))];
-  const barcodeMap = new Map();
-  const readChunkSize = 80;
+  for (let i = 0; i < allDiscDocs.length; i += txChunkSize) {
+    const chunkDocs = allDiscDocs.slice(i, i + txChunkSize);
 
-  for (let i = 0; i < uniqueBarcodes.length; i += readChunkSize) {
-    const chunk = uniqueBarcodes.slice(i, i + readChunkSize);
-    const promises = chunk.map(async (bc) => {
-      const activeRef = floorDoc(db, "barcodes", bc, floorId);
-      let bcSnap = await getDoc(activeRef);
-      if (bcSnap.exists()) {
-        barcodeMap.set(bc, { id: bc, exists: true, isHistory: false, data: bcSnap.data() });
-        return;
-      }
-      const histRef = floorDoc(db, "barcodesHistory", bc, floorId);
-      bcSnap = await getDoc(histRef);
-      if (bcSnap.exists()) {
-        barcodeMap.set(bc, { id: bc, exists: true, isHistory: true, data: bcSnap.data() });
-        return;
-      }
-      barcodeMap.set(bc, { id: bc, exists: false });
-    });
-    await Promise.all(promises);
-  }
+    await runTransaction(db, async (transaction) => {
+      const discSnaps = await Promise.all(chunkDocs.map((d) => transaction.get(d.ref)));
+      const unresolvedDiscs = discSnaps
+        .filter((dSnap) => dSnap.exists() && !dSnap.data()?.resolved)
+        .map((dSnap) => ({ ref: dSnap.ref, ...(dSnap.data() || {}) }));
 
-  const stockDeltas = {};
-  const barcodesToLaku = [];
+      if (unresolvedDiscs.length === 0) return;
 
-  discrepancies.forEach(disc => {
-    const bc = String(disc.barcode).trim().toUpperCase();
-    const info = barcodeMap.get(bc);
-    const data = info?.data || {};
-    const loc = (data.location || disc.webLocation || "posting").trim();
-    const cat = (data.category || disc.category || resolveCategoryFromPrefix(bc).mainCat || "CINCIN").toUpperCase();
-    const detailType = data.detailType || null;
+      const uniqueBarcodes = [...new Set(unresolvedDiscs.map((d) => String(d.barcode || "").trim().toUpperCase()).filter(Boolean))];
+      const activeRefs = uniqueBarcodes.map((bc) => floorDoc(db, "barcodes", bc, floorId));
+      const histRefs = uniqueBarcodes.map((bc) => floorDoc(db, "barcodesHistory", bc, floorId));
 
-    if (loc !== "laku") {
-      barcodesToLaku.push({
-        barcode: bc,
-        category: cat,
-        detailType,
-        isHistory: !!info?.isHistory,
-        originalData: data
+      const [activeSnaps, histSnaps] = await Promise.all([
+        Promise.all(activeRefs.map((ref) => transaction.get(ref))),
+        Promise.all(histRefs.map((ref) => transaction.get(ref))),
+      ]);
+
+      const barcodeStatesByCode = {};
+      uniqueBarcodes.forEach((bc, idx) => {
+        const activeSnap = activeSnaps[idx];
+        const histSnap = histSnaps[idx];
+        const isHistory = !activeSnap.exists() && histSnap.exists();
+        const data = activeSnap.exists() ? activeSnap.data() : histSnap.exists() ? histSnap.data() : {};
+        barcodeStatesByCode[bc] = { isHistory, data };
       });
 
-      if (!stockDeltas[loc]) stockDeltas[loc] = {};
-      if (!stockDeltas[loc][cat]) stockDeltas[loc][cat] = { count: 0, details: {} };
-      stockDeltas[loc][cat].count += 1;
-      if (detailType) {
-        stockDeltas[loc][cat].details[detailType] = (stockDeltas[loc][cat].details[detailType] || 0) + 1;
-      }
-    }
-  });
+      const { moves, stockDeltas } = planDiscrepancyLakuMoves({
+        unresolvedDiscs,
+        barcodeStatesByCode,
+        canonicalizeLoc: getCanonicalLocationKey,
+        resolveFallbackCategory: (bc) => resolveCategoryFromPrefix(bc).mainCat,
+      });
 
-  // Mutasi status barcode ke 'laku'
-  const writeChunkSize = 200;
-  for (let i = 0; i < barcodesToLaku.length; i += writeChunkSize) {
-    const chunk = barcodesToLaku.slice(i, i + writeChunkSize);
-    const batch = writeBatch(db);
-    chunk.forEach(b => {
-      const activeRef = floorDoc(db, "barcodes", b.barcode, floorId);
-      batch.set(activeRef, {
-        ...b.originalData,
-        barcode: b.barcode,
-        category: b.category,
-        detailType: b.detailType || null,
-        location: "laku",
-        in_display: false,
-        in_mutasi: true,
-        lastUpdated: serverTimestamp()
-      }, { merge: true });
-
-      if (b.isHistory) {
-        const histRef = floorDoc(db, "barcodesHistory", b.barcode, floorId);
-        batch.delete(histRef);
-      }
-    });
-    await batch.commit();
-  }
-
-  // Potong stok di masing-masing lokasi web asal
-  for (const [locationKey, catMap] of Object.entries(stockDeltas)) {
-    const stockRef = floorDoc(db, "stocks", locationKey, floorId);
-    const stockSnap = await getDoc(stockRef);
-    if (stockSnap.exists()) {
-      const currentStockData = stockSnap.data() || {};
-      const updatedStockData = { ...currentStockData };
-
-      for (const [cat, delta] of Object.entries(catMap)) {
-        const existingCat = updatedStockData[cat] || { quantity: 0, lastUpdated: null, history: [] };
-        const currentQty = parseInt(existingCat.quantity, 10) || 0;
-        const newQty = Math.max(0, currentQty - delta.count);
-
-        const updatedCat = {
-          quantity: newQty,
-          lastUpdated: new Date().toISOString(),
-          history: Array.isArray(existingCat.history) ? [...existingCat.history] : [],
-          details: { ...(existingCat.details || {}) }
+      const barcodesToLaku = moves.map((move) => {
+        const idx = uniqueBarcodes.indexOf(move.barcode);
+        return {
+          ...move,
+          activeRef: activeRefs[idx],
+          histRef: histRefs[idx],
         };
+      });
 
-        for (const [type, typeCount] of Object.entries(delta.details)) {
-          const curTypeQty = parseInt(updatedCat.details[type], 10) || 0;
-          updatedCat.details[type] = Math.max(0, curTypeQty - typeCount);
+      const originLocs = Object.keys(stockDeltas);
+      const stockSnaps = await Promise.all(
+        originLocs.map((loc) => transaction.get(floorDoc(db, "stocks", loc, floorId)))
+      );
+      const stockSnapsByLoc = {};
+      originLocs.forEach((loc, idx) => {
+        stockSnapsByLoc[loc] = stockSnaps[idx];
+      });
+
+      barcodesToLaku.forEach((b) => {
+        transaction.set(
+          b.activeRef,
+          {
+            ...b.originalData,
+            barcode: b.barcode,
+            category: b.category,
+            detailType: b.detailType || null,
+            location: "laku",
+            in_display: false,
+            in_mutasi: true,
+            lastUpdated: serverTimestamp(),
+          },
+          { merge: true }
+        );
+        if (b.isHistory) {
+          transaction.delete(b.histRef);
         }
+      });
 
-        updatedCat.history.unshift({
-          date: new Date().toISOString(),
-          action: "Kurangi",
-          quantity: delta.count,
-          oldQuantity: currentQty,
-          newQuantity: newQty,
-          petugas: currentUser,
-          keterangan: `Penyelesaian Selisih Massal Desktop: Terjual (${delta.count} Barang)`,
-          origin: locationKey,
-          destination: "laku"
+      recordStockResolutionInTx(transaction, floorId, stockDeltas, {
+        currentUser,
+        keterangan: (delta) => `Penyelesaian Selisih Massal Desktop: Terjual (${delta.count} Barang)`,
+        stockSnapsByLoc,
+      });
+
+      recordMutationLogInTx(transaction, floorId, barcodesToLaku, {
+        pemindah: currentUser,
+        notes: `Penyelesaian Selisih Massal Desktop: Terjual (${barcodesToLaku.length} Barang)`,
+      });
+
+      unresolvedDiscs.forEach((disc) => {
+        transaction.update(disc.ref, {
+          resolved: true,
+          resolvedAt: serverTimestamp(),
+          resolvedBy: currentUser,
+          resolutionNote: "Penjualan Kasir Desktop (Otomatis Laku)",
         });
-
-        if (updatedCat.history.length > 25) {
-          updatedCat.history = updatedCat.history.slice(0, 25);
-        }
-
-        updatedStockData[cat] = updatedCat;
-      }
-      await setDoc(stockRef, updatedStockData, { merge: true });
-    }
-  }
-
-  // Tandai dokumen barcodeDiscrepancies sebagai resolved
-  for (let i = 0; i < discrepancies.length; i += writeChunkSize) {
-    const chunk = discrepancies.slice(i, i + writeChunkSize);
-    const batch = writeBatch(db);
-    chunk.forEach(disc => {
-      const discRef = floorDoc(db, "barcodeDiscrepancies", disc.id, floorId);
-      batch.update(discRef, {
-        resolved: true,
-        resolvedAt: serverTimestamp(),
-        resolvedBy: currentUser,
-        resolutionNote: "Penjualan Kasir Desktop (Otomatis Laku)"
       });
+
+      resolvedCount += unresolvedDiscs.length;
     });
-    await batch.commit();
   }
 
-  // Bersihkan cache rincian barcode di browser
-  try {
-    if (typeof sessionStorage !== "undefined") {
-      Object.keys(sessionStorage).forEach((k) => {
-        if (k.startsWith("melati-bc")) sessionStorage.removeItem(k);
-      });
-    }
-  } catch {}
+  markCatalogLocDirty(floorId);
 
   return {
     success: true,
-    count: discrepancies.length,
-    message: `Berhasil menyelesaikan ${discrepancies.length} selisih stok dan memindahkannya ke status Laku.`
+    count: resolvedCount,
+    message: `Berhasil menyelesaikan ${resolvedCount} selisih stok dan memindahkannya ke status Laku.`,
   };
 }
 
@@ -1276,32 +1330,10 @@ export function getCanonicalLocationKey(locKey) {
 }
 
 /**
- * Membersihkan sessionStorage dan cache memori terkait mutasi barcode.
+ * Menandai index katalog lokal perlu sinkronisasi ulang setelah mutasi/perubahan stok.
  */
-export function invalidateBarcodeCache(floorId = "", category = "", locations = []) {
-  try {
-    if (typeof sessionStorage === "undefined") return;
-    const floorUpper = String(floorId || "").trim().toUpperCase();
-    const catUpper = String(category || "").trim().toUpperCase();
-    const locList = (Array.isArray(locations) ? locations : [locations])
-      .filter(Boolean)
-      .map(l => String(l || "").trim().toLowerCase());
-
-    Object.keys(sessionStorage).forEach((k) => {
-      if (!k.startsWith("melati-bc")) return;
-      if (!floorUpper && !catUpper && locList.length === 0) {
-        sessionStorage.removeItem(k);
-        return;
-      }
-      if (floorUpper && !k.toUpperCase().includes(floorUpper)) return;
-      if (catUpper && !k.toUpperCase().includes(catUpper)) return;
-      if (locList.length > 0) {
-        const matchesLoc = locList.some(l => k.toLowerCase().includes(l));
-        if (!matchesLoc) return;
-      }
-      sessionStorage.removeItem(k);
-    });
-  } catch {}
+export function invalidateBarcodeCache(floorId = "") {
+  markCatalogLocDirty(floorId);
 }
 
 /**
@@ -1313,42 +1345,42 @@ export async function syncStockCounterFromBarcodes(floorId, mainCat, location, p
   const canonicalLoc = getCanonicalLocationKey(location);
   const locVariants = getCanonicalLocationVariants(location);
   const catUpper = String(mainCat).trim().toUpperCase();
-
   const colRef = floorCollection(db, "barcodes", floorId);
-  const qCount = query(
-    colRef,
-    where("category", "==", catUpper),
-    where("location", "in", locVariants)
-  );
-
-  const countSnap = await getCountFromServer(qCount);
-  const totalCount = countSnap.data().count;
-
   const stockDocRef = floorDoc(db, "stocks", canonicalLoc, floorId);
-  const stockSnap = await getDoc(stockDocRef);
-  const existingData = stockSnap.exists() ? stockSnap.data() : {};
-  const existingCat = existingData[mainCat] || {};
 
-  const history = Array.isArray(existingCat.history) ? [...existingCat.history] : [];
-  history.unshift({
-    quantity: totalCount,
-    diff: totalCount - (parseInt(existingCat.quantity, 10) || 0),
-    origin: canonicalLoc,
-    destination: canonicalLoc,
-    timestamp: new Date().toISOString(),
-    petugas: petugas,
-    notes: "Sinkronisasi fisik barcode supervisor (Count Aggregation)"
+  const detailMode = getCardDetailMode(mainCat);
+  const detailTypes = detailMode === "default" ? null : resolveDetailTypes(catUpper, detailMode);
+
+  return runSyncStockCounter({
+    mainCat,
+    canonicalLoc,
+    petugas,
+    detailTypes,
+    countTotal: async () => {
+      const qCount = query(
+        colRef,
+        where("category", "==", catUpper),
+        where("location", "in", locVariants)
+      );
+      const countSnap = await getCountFromServer(qCount);
+      return countSnap.data().count;
+    },
+    countDetailType: async (dt) => {
+      const qType = query(
+        colRef,
+        where("category", "==", catUpper),
+        where("detailType", "==", dt),
+        where("location", "in", locVariants)
+      );
+      const snap = await getCountFromServer(qType);
+      return snap.data().count;
+    },
+    readStockDoc: async () => {
+      const stockSnap = await getDoc(stockDocRef);
+      return stockSnap.exists() ? stockSnap.data() : {};
+    },
+    writeStockDoc: (updatedCat) => setDoc(stockDocRef, { [mainCat]: updatedCat }, { merge: true }),
+    deleteFieldSentinel: () => deleteField(),
+    onAfterSync: () => invalidateBarcodeCache(floorId),
   });
-
-  const updatedCat = {
-    ...existingCat,
-    quantity: totalCount,
-    lastUpdated: new Date().toISOString(),
-    history: history.slice(0, 50)
-  };
-
-  await setDoc(stockDocRef, { [mainCat]: updatedCat }, { merge: true });
-  invalidateBarcodeCache(floorId, mainCat, [canonicalLoc, location]);
-
-  return { totalCount, previousQty: existingCat.quantity || 0 };
 }

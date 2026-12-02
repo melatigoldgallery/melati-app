@@ -174,6 +174,7 @@ import {
   parseBarcodeDetails
 } from "@/services/barcode-service";
 import { getCardDetailMode, verifyInputBaruPassword, invalidateBarcodeCache } from "@/services/inventory-service";
+import { formatLocationLabel } from "@/services/inventory-setting-service";
 import { resolveCategoryFromPrefix } from "@/services/mutasi-service";
 import { playScanFeedback } from "@/services/audio-service";
 
@@ -207,13 +208,7 @@ function getCategoryLabel(catId) {
 }
 
 function getDestinationLabel(destKey) {
-  if (!destKey) return "";
-  if (destKey === "mutasi") return "Mutasi";
-  const foundRow = props.tableRows?.find(
-    (r) => String(r.key).toLowerCase() === String(destKey).toLowerCase()
-  );
-  if (foundRow && foundRow.label) return foundRow.label;
-  return destKey;
+  return destKey ? formatLocationLabel(destKey, props.tableRows) : "";
 }
 
 const barcodes = ref("");

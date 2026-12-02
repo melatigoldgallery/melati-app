@@ -684,6 +684,7 @@ import { ref, reactive, onMounted, onUnmounted, computed, watch } from "vue";
 import { useAuthStore } from "@/stores/auth";
 import { useAlert } from "@/composables/useAlert";
 import { fetchBarcodeDiscrepancies, resolveBarcodeDiscrepancy, fetchBarcodeCategory, fetchDailySyncStatsByDate, fetchStaffOptions, resolveSingleIgnoredSyncBarcode, resolveAllBarcodeDiscrepancies } from "@/services/inventory-service";
+import { syncCatalogIndex, getCatalogLocationEntry } from "@/services/catalog-index-service";
 import {
   formatLocationLabel,
   readSettingsCache,
@@ -1005,11 +1006,6 @@ const filteredList = computed(() => {
 });
 
 function getSubDocLabel(key) {
-  if (!key) return "-";
-  const clean = String(key).trim().toLowerCase();
-  if (clean === "sudah-posting" || clean === "sudah_posting" || clean === "sudah posting") {
-    return "Sudah Posting";
-  }
   return formatLocationLabel(key, effectiveTableRows.value);
 }
 
@@ -1047,18 +1043,45 @@ async function loadData({ silent = false } = {}) {
   if (!silent) loading.value = true;
   try {
     const floorId = auth.activeFloor;
-    const allDocs = await fetchBarcodeDiscrepancies({ floorId, resolved: null });
+    const allDocs = await fetchBarcodeDiscrepancies({ floorId, resolved: null, maxResults: 100 });
 
-    // Fetch categories in parallel
-    const uniqueBarcodes = [...new Set(allDocs.map(i => i.barcode).filter(Boolean))];
+    // Resolve missing categories from local catalog index first before hitting Firestore
+    const missingCatBarcodes = [
+      ...new Set(
+        allDocs
+          .filter((item) => item.barcode && (!item.category || item.category === "-"))
+          .map((item) => String(item.barcode).trim().toUpperCase())
+      ),
+    ];
+
     const categoryMap = {};
-    await Promise.all(uniqueBarcodes.map(async (barcode) => {
-      categoryMap[barcode] = await fetchBarcodeCategory(floorId, barcode);
-    }));
+    if (missingCatBarcodes.length > 0) {
+      await syncCatalogIndex(floorId, { syncDetails: false }).catch(() => {});
+      const unindexedBarcodes = [];
+      missingCatBarcodes.forEach((bc) => {
+        const entry = getCatalogLocationEntry(floorId, bc);
+        if (Array.isArray(entry) && entry[1]) {
+          categoryMap[bc] = String(entry[1]).trim().toUpperCase();
+        } else {
+          unindexedBarcodes.push(bc);
+        }
+      });
 
-    allDocs.forEach(item => {
-      const fetched = categoryMap[item.barcode];
-      item.category = (fetched && fetched !== "-") ? fetched : (item.category || "-");
+      if (unindexedBarcodes.length > 0) {
+        await Promise.all(
+          unindexedBarcodes.map(async (bc) => {
+            categoryMap[bc] = await fetchBarcodeCategory(floorId, bc);
+          })
+        );
+      }
+    }
+
+    allDocs.forEach((item) => {
+      if (!item.category || item.category === "-") {
+        const bc = String(item.barcode || "").trim().toUpperCase();
+        const resolvedCat = categoryMap[bc];
+        item.category = resolvedCat && resolvedCat !== "-" ? resolvedCat : "-";
+      }
     });
 
     unresolvedList.value = allDocs.filter(item => !item.resolved);

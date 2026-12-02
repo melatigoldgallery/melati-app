@@ -109,7 +109,7 @@
         </div>
       </div>
     </div>
-    <BulkDetailModal ref="bulkDetailModalRef" />
+    <BulkDetailModal ref="bulkDetailModalRef" :active-floor="props.activeFloor" :can-view-details="props.canViewDetails" />
   </div>
 </template>
 
@@ -118,6 +118,7 @@ import { ref, watch, computed } from "vue";
 import { collection, query, where, getDocs, limit, orderBy } from "firebase/firestore";
 import { db } from "@/config/firebase";
 import { getCardDetailMode } from "@/services/inventory-service";
+import { formatLocationLabel } from "@/services/inventory-setting-service";
 import BulkDetailModal from "@/components/inventory/barcode-tracking/BulkDetailModal.vue";
 
 const bulkDetailModalRef = ref(null);
@@ -129,6 +130,7 @@ const props = defineProps({
   colorLabels: { type: Object, default: () => ({}) },
   halaLabels: { type: Object, default: () => ({}) },
   activeFloor: { type: String, default: "" },
+  canViewDetails: { type: Boolean, default: false },
 });
 
 const mutationLogsCache = ref([]);
@@ -144,21 +146,7 @@ const filteredHistoryList = computed(() => {
 });
 
 function getSubDocLabel(key) {
-  const map = {
-    'brankas': 'Stok Brankas',
-    'posting': 'Belum Posting',
-    'barang-display': 'Display',
-    'barang-rusak': 'Rusak',
-    'batu-lepas': 'Batu Lepas',
-    'manual': 'Manual',
-    'admin': 'Admin',
-    'DP': 'DP',
-    'lainnya': 'Lainnya',
-    'mutasi': 'Mutasi',
-    'laku': 'Terjual',
-    'sistem_baru': 'Awal Input'
-  };
-  return map[key] || key;
+  return formatLocationLabel(key);
 }
 
 function getBarcodeKey(bc) {

@@ -231,8 +231,8 @@ export function buildDefaultInventorySettings(floorId = "") {
     colorTypes: [...DEFAULT_COLOR_TYPES],
     halaTypes: [...DEFAULT_HALA_TYPES],
     barcodeEnabled: normalizedFloor === "L2",
-    allowDisplayManualUpdate: false,
     discrepancyAccessUsers: [],
+    catalogAccessUsers: [],
     lastUpdated: null,
     updatedBy: "System",
   };
@@ -302,8 +302,8 @@ export function normalizeInventorySettings(raw = {}, floorId = "") {
         })).filter(h => h.key)
       : defaults.halaTypes,
     barcodeEnabled: raw.barcodeEnabled !== undefined ? !!raw.barcodeEnabled : defaults.barcodeEnabled,
-    allowDisplayManualUpdate: raw.allowDisplayManualUpdate !== undefined ? !!raw.allowDisplayManualUpdate : false,
     discrepancyAccessUsers: Array.isArray(raw.discrepancyAccessUsers) ? raw.discrepancyAccessUsers.map(String) : [],
+    catalogAccessUsers: Array.isArray(raw.catalogAccessUsers) ? raw.catalogAccessUsers.map(String) : [],
     lastUpdated: raw.lastUpdated || null,
     updatedBy: raw.updatedBy || "System",
   };
@@ -391,6 +391,9 @@ export function formatLocationLabel(key, tableRows = []) {
     laku: "Terjual",
     terjual: "Terjual",
     lainnya: "Lainnya",
+    sistem_baru: "Awal Input",
+    "sistem baru": "Awal Input",
+    any: "Mutasi Cepat",
   };
 
   // 1. Cek dari konfigurasi tableRows aktif lantai

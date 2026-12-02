@@ -438,6 +438,7 @@ import {
   executeBarcodeMutation,
   checkBarcodesStatus,
   deleteSingleBarcode,
+  deleteBarcodesBatch,
 } from "@/services/barcode-service";
 
 import {
@@ -445,6 +446,7 @@ import {
   getDynamicHalaTypes,
   invalidateBarcodeCache,
 } from "@/services/inventory-service";
+import { formatLocationLabel } from "@/services/inventory-setting-service";
 import { playScanFeedback } from "@/services/audio-service";
 
 const props = defineProps({
@@ -645,12 +647,7 @@ function getCardLabel(catId) {
 }
 
 function getDestinationLabel(destKey) {
-  if (!destKey) return "";
-  const found = props.tableRows?.find(
-    (r) => String(r.key).toLowerCase() === String(destKey).toLowerCase()
-  );
-  if (found && found.label) return found.label;
-  return destKey;
+  return destKey ? formatLocationLabel(destKey, props.tableRows) : "";
 }
 
 const filteredClips = computed(() => {
@@ -920,32 +917,11 @@ async function syncCurrentClipBarcodes() {
   }
 }
 
-// Location label translation helper
-const locationLabelMap = computed(() => {
-  const map = {
-    posting: "Belum Posting",
-    "sudah-posting": "Sudah Posting",
-    admin: "Admin",
-    brankas: "Stok Brankas",
-    "barang-display": "Display",
-    laku: "Terjual",
-    mutasi: "Mutasi",
-  };
-  if (props.tableRows) {
-    props.tableRows.forEach((r) => {
-      if (r.key && r.label) {
-        map[r.key] = r.label;
-      }
-    });
-  }
-  return map;
-});
-
 function getStatusText(barcode) {
   const status = barcodeStatuses.value[barcode];
   if (!status) return "Memeriksa...";
   if (!status.exists) return "Belum Terdaftar";
-  return locationLabelMap.value[status.location] || status.location;
+  return formatLocationLabel(status.location, props.tableRows);
 }
 
 function getStatusBadgeClass(barcode) {
@@ -1142,6 +1118,7 @@ async function deleteSingleBarcodeFromClip(barcode) {
     // 2. Remove from clip local list and update
     const nextList = (selectedClip.value.barcodes || []).filter(b => b !== barcode);
     await updateClip(auth.activeFloor, selectedClip.value.id, { barcodes: nextList });
+    invalidateBarcodeCache(auth.activeFloor, selectedClip.value.category, [belumPostingKey.value]);
     
     toast("Barcode berhasil dihapus dari klip dan database.");
     
@@ -1172,18 +1149,29 @@ async function clearAllBarcodes() {
   if (!result.isConfirmed) return;
 
   saving.value = true;
+  const removedBarcodes = new Set();
   try {
-    // Delete all barcodes in parallel via Cloud Function
-    await Promise.all(barcodesList.map(bc => 
-      deleteSingleBarcode({ barcodeId: bc, floorId: auth.activeFloor })
-    ));
+    // Delete sequentially in bounded batch calls so one stocks doc is updated atomically per chunk
+    for (let i = 0; i < barcodesList.length; i += 80) {
+      const chunk = barcodesList.slice(i, i + 80);
+      const res = await deleteBarcodesBatch({ barcodes: chunk, floorId: auth.activeFloor });
+      for (const id of res?.deletedIds || []) removedBarcodes.add(id);
+      for (const id of res?.missingIds || []) removedBarcodes.add(id);
+    }
 
     await updateClip(auth.activeFloor, selectedClip.value.id, { barcodes: [] });
+    invalidateBarcodeCache(auth.activeFloor, selectedClip.value.category, [belumPostingKey.value]);
     toast("Klip dikosongkan dan semua barcode berhasil dihapus dari database.");
     
     // Trigger stock reload to update summary and rincian barcode
     triggerParentReload();
   } catch (e) {
+    if (removedBarcodes.size > 0 && selectedClip.value) {
+      const remaining = barcodesList.filter((bc) => !removedBarcodes.has(String(bc || "").trim().toUpperCase()));
+      await updateClip(auth.activeFloor, selectedClip.value.id, { barcodes: remaining }).catch(() => {});
+      invalidateBarcodeCache(auth.activeFloor, selectedClip.value.category, [belumPostingKey.value]);
+      triggerParentReload();
+    }
     showError("Gagal mengosongkan klip", e.message);
   } finally {
     saving.value = false;

@@ -2,11 +2,20 @@
   <div class="modal fade" id="barcodeRincianModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered modal-xl">
       <div class="modal-content border-0 shadow-lg rounded-4 overflow-hidden">
-        <div class="modal-header py-3 bg-primary text-white border-0">
-          <h6 class="modal-title fw-bold">
-            <i class="bi bi-qr-code-scan me-2"></i>
-            Rincian Barcode: {{ mainCat }} - {{ locationLabel }}
-          </h6>
+        <div class="modal-header py-3 bg-primary text-white border-0 d-flex align-items-center justify-content-between gap-2">
+          <div class="d-flex align-items-center flex-wrap gap-2">
+            <h6 class="modal-title fw-bold mb-0">
+              <i class="bi bi-qr-code-scan me-2"></i>
+              Rincian Barcode: {{ mainCat }} - {{ locationLabel }}
+            </h6>
+            <span
+              v-if="stockMismatchNote"
+              class="badge bg-white bg-opacity-25 text-white border border-white border-opacity-25 rounded-pill fw-semibold"
+              style="font-size: 0.72rem;"
+            >
+              {{ stockMismatchNote }}
+            </span>
+          </div>
           <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
         </div>
         <div class="modal-body p-4 bg-light-subtle" style="min-height: 460px;">
@@ -76,9 +85,9 @@
                     <span>Salin Semua {{ mainCat }} ({{ Number(categoryBarcodes.length).toLocaleString('id-ID') }})</span>
                   </button>
 
-                  <!-- Supervisor Physical Stock Sync Button -->
+                  <!-- Supervisor & Admin Physical Stock Sync Button -->
                   <button
-                    v-if="isSupervisor"
+                    v-if="canSyncStock"
                     type="button"
                     class="btn btn-success btn-sm rounded-pill px-2.5 py-1 d-inline-flex align-items-center gap-1 shadow-xs hover-btn-scale"
                     @click="handleSyncStockToTable"
@@ -88,6 +97,20 @@
                     <span v-if="syncingStock" class="spinner-border spinner-border-sm" role="status"></span>
                     <i v-else class="bi bi-arrow-repeat"></i>
                     <span>Sinkronkan Data</span>
+                  </button>
+
+                  <!-- Supervisor Direct Server Reload Button -->
+                  <button
+                    v-if="isSupervisor"
+                    type="button"
+                    class="btn btn-outline-secondary btn-sm rounded-pill px-2.5 py-1 d-inline-flex align-items-center gap-1 shadow-xs hover-btn-scale"
+                    @click="loadCategoryBarcodes(true)"
+                    :disabled="loadingBarcodes || syncingStock"
+                    title="Muat daftar barcode langsung dari server Firestore (bypass cache indeks)"
+                  >
+                    <span v-if="loadingBarcodes" class="spinner-border spinner-border-sm" role="status"></span>
+                    <i v-else class="bi bi-cloud-download"></i>
+                    <span>Muat Langsung Server</span>
                   </button>
                 </div>
                 <div>
@@ -100,7 +123,7 @@
                         v-model="barcodeSearchQuery" 
                         type="text" 
                         class="form-control border-0 ps-1 py-1" 
-                        placeholder="Cari barcode, nama, berat, kadar, size..." 
+                        :placeholder="canViewCatalogDetails ? 'Cari barcode, nama, berat, kadar, size...' : 'Cari barcode...'" 
                         style="font-size: 0.85rem;"
                       />
                       <button v-if="barcodeSearchQuery" type="button" class="btn btn-link btn-xs p-1 text-secondary bg-transparent border-0 d-inline-flex align-items-center justify-content-center hover-primary" @click="clearBarcodeSearch" style="width: 26px;">
@@ -150,12 +173,12 @@
                     <thead class="table-light border-bottom">
                       <tr>
                         <th class="ps-3 text-secondary fw-semibold small" style="width: 56px;">No</th>
-                        <th class="text-secondary fw-semibold small text-center" style="width: 64px;">Foto</th>
+                        <th v-if="canViewCatalogDetails" class="text-secondary fw-semibold small text-center" style="width: 64px;">Foto</th>
                         <th class="text-secondary fw-semibold small">Barcode</th>
-                        <th class="text-secondary fw-semibold small">Nama Barang</th>
-                        <th class="text-secondary fw-semibold small text-end">Berat</th>
-                        <th class="text-secondary fw-semibold small text-end">Kadar</th>
-                        <th class="text-secondary fw-semibold small">Size</th>
+                        <th v-if="canViewCatalogDetails" class="text-secondary fw-semibold small">Nama Barang</th>
+                        <th v-if="canViewCatalogDetails" class="text-secondary fw-semibold small text-end">Berat</th>
+                        <th v-if="canViewCatalogDetails" class="text-secondary fw-semibold small text-end">Kadar</th>
+                        <th v-if="canViewCatalogDetails" class="text-secondary fw-semibold small">Size</th>
                         <th v-if="modalTabs.length > 0" class="text-secondary fw-semibold small" style="width: 130px;">Sub-Kategori</th>
                         <th class="pe-3 text-secondary fw-semibold small">Terakhir Update</th>
                       </tr>
@@ -165,11 +188,11 @@
                         v-for="(b, idx) in enrichedPaginatedBarcodes"
                         :key="b.id || b.barcode"
                         class="barcode-row transition-all"
-                        style="cursor: pointer;"
-                        @click="openPhotoPreview(b)"
+                        :style="canViewCatalogDetails ? 'cursor: pointer;' : ''"
+                        @click="canViewCatalogDetails && openPhotoPreview(b)"
                       >
                         <td class="ps-3 text-muted small">{{ (currentPage - 1) * pageSize + idx + 1 }}</td>
-                        <td class="text-center">
+                        <td v-if="canViewCatalogDetails" class="text-center">
                           <img
                             v-if="b.photoUrl && !brokenPhotos[b.barcode]"
                             :src="b.photoUrl"
@@ -205,15 +228,15 @@
                             </button>
                           </div>
                         </td>
-                        <td class="small">
+                        <td v-if="canViewCatalogDetails" class="small">
                           <div class="fw-semibold text-dark">{{ b.detail.n || "-" }}</div>
                           <small v-if="!b.detail.hasDetail" class="text-muted" style="font-size: 0.7rem;">
                             Menunggu sync detail desktop
                           </small>
                         </td>
-                        <td class="text-end small fw-semibold text-nowrap">{{ formatWeight(b.detail.b) }}</td>
-                        <td class="text-end small fw-semibold text-nowrap">{{ formatKadar(b.detail.k) }}</td>
-                        <td class="small">{{ b.detail.s || "-" }}</td>
+                        <td v-if="canViewCatalogDetails" class="text-end small fw-semibold text-nowrap">{{ formatWeight(b.detail.b) }}</td>
+                        <td v-if="canViewCatalogDetails" class="text-end small fw-semibold text-nowrap">{{ formatKadar(b.detail.k) }}</td>
+                        <td v-if="canViewCatalogDetails" class="small">{{ b.detail.s || "-" }}</td>
                         <td v-if="modalTabs.length > 0">
                           <span class="badge bg-light text-dark border px-2 py-1 small fw-semibold">
                             {{ getDetailTypeLabel(b.detailType) }}
@@ -328,7 +351,7 @@
         </div>
       </div>
     </div>
-    <BarcodePhotoPreviewModal :item="previewItem" @close="previewItem = null" />
+    <BarcodePhotoPreviewModal v-if="canViewCatalogDetails" :item="previewItem" @close="previewItem = null" />
   </div>
 </template>
 
@@ -341,23 +364,31 @@ import { useAuthStore } from "@/stores/auth";
 import Swal from "sweetalert2";
 import {
   getCardDetailMode,
-  verifyInputBaruPassword,
   getCanonicalLocationVariants,
   getCanonicalLocationKey,
   syncStockCounterFromBarcodes,
-  invalidateBarcodeCache,
 } from "@/services/inventory-service";
+import { formatLocationLabel } from "@/services/inventory-setting-service";
 import {
   catalogRevision,
+  getBarcodesByCategoryAndLocation,
   getCatalogDetail,
   getCatalogLocationEntry,
-  getDryRunBarcodesByCategoryAndLocation,
+  hasCatalogLocationIndex,
   isActiveLocation,
   isDryRunCatalogMode,
+  reconcileLocalCategoryLocations,
   resolveBarcodePhotoUrl,
   syncCatalogIndex,
 } from "@/services/catalog-index-service";
-import { formatKadar, formatWeight, matchesRincianSearch, normalizeDetailRecord } from "@/utils/catalog-search";
+import {
+  canonicalizeLocation,
+  formatKadar,
+  formatWeight,
+  matchesRincianSearch,
+  normalizeDetailRecord,
+  toMillisSafe,
+} from "@/utils/catalog-search";
 import BarcodePhotoPreviewModal from "@/components/inventory/BarcodePhotoPreviewModal.vue";
 
 const props = defineProps({
@@ -368,6 +399,7 @@ const props = defineProps({
   activeFloor: { type: String, default: "" },
   userRole: { type: String, default: "" },
   isSupervisorOrAdmin: { type: Boolean, default: false },
+  canViewDetails: { type: Boolean, default: false },
   colorTypes: { type: Array, default: () => [] },
   colorLabels: { type: Object, default: () => ({}) },
   halaTypes: { type: Array, default: () => [] },
@@ -378,11 +410,23 @@ const emit = defineEmits(["reverted"]);
 const { toast, error: showError, confirm } = useAlert();
 const auth = useAuthStore();
 
-const isSupervisor = computed(() => {
-  const role = String(props.userRole || auth.userRole || "").trim().toLowerCase();
-  const username = String(auth.user?.username || auth.user?.displayName || "").trim().toLowerCase();
-  return role === "supervisor" || username === "supervisor";
-});
+const currentIdentity = computed(() => ({
+  role: String(props.userRole || auth.userRole || "").trim().toLowerCase(),
+  username: String(auth.user?.username || auth.user?.displayName || "").trim().toLowerCase(),
+}));
+
+const isSupervisor = computed(() => (
+  currentIdentity.value.role === "supervisor" || currentIdentity.value.username === "supervisor"
+));
+
+const canViewCatalogDetails = computed(() => props.canViewDetails || isSupervisor.value);
+
+const canSyncStock = computed(() => (
+  props.isSupervisorOrAdmin ||
+  isSupervisor.value ||
+  currentIdentity.value.role === "admin" ||
+  currentIdentity.value.username === "admin"
+));
 
 const categoryBarcodes = ref([]);
 const currentPage = ref(1);
@@ -391,7 +435,6 @@ const loadingBarcodes = ref(false);
 const searchingGlobal = ref(false);
 const syncingStock = ref(false);
 const activeModalTab = ref("SEMUA");
-const barcodeCache = ref({});
 const copyingAll = ref(false);
 const copyingCategory = ref(false);
 const copiedIndex = ref(null);
@@ -399,93 +442,36 @@ const barcodeSearchQuery = ref("");
 const crossSearchFeedback = ref(null);
 const previewItem = ref(null);
 const brokenPhotos = reactive({});
+const verifiedMismatchStamps = new Map();
+let lastWatchLoadAt = 0;
 
-const SESSION_CACHE_PREFIX = "melati-bc-strict-cat-v2";
-
-const SUB_DOC_LABELS = {
-  brankas: "Stok Brankas",
-  posting: "Belum Posting",
-  "barang-display": "Display",
-  "barang-rusak": "Rusak",
-  "batu-lepas": "Batu Lepas",
-  manual: "Manual",
-  admin: "Admin",
-  DP: "DP",
-  lainnya: "Lainnya",
-  mutasi: "Mutasi",
-  laku: "Terjual",
-};
-
-function buildCacheKey(cat, loc) {
-  const floor = String(props.activeFloor || "L1").trim().toUpperCase();
-  return `${floor}:${String(cat).toUpperCase()}:${loc}:CAT_ALL`;
-}
-
-function isCacheEntryFresh(entry, serverLastUpdated, expectedQty) {
-  if (!entry || !Array.isArray(entry.items)) return false;
-  if (serverLastUpdated && entry.serverLastUpdated) {
-    return entry.serverLastUpdated === serverLastUpdated;
+function getStockSnapshotForTarget(cat = props.mainCat, loc = props.location) {
+  const canonicalLoc = getCanonicalLocationKey(loc);
+  const stockItem = props.stockData?.[canonicalLoc]?.[cat] || props.stockData?.[loc]?.[cat] || null;
+  if (!stockItem) {
+    return { canonicalLoc, stockQty: null, rawStamp: "", expectedMinAtMs: 0 };
   }
-  return expectedQty === undefined || expectedQty === null || entry.items.length === parseInt(expectedQty, 10);
-}
-
-function readBarcodeCache(cacheKey) {
-  const canonicalLoc = getCanonicalLocationKey(props.location);
-  const stockItem = props.stockData?.[canonicalLoc]?.[props.mainCat] || props.stockData?.[props.location]?.[props.mainCat];
-  const expectedQty = stockItem?.quantity;
-  const serverLastUpdated = stockItem?.lastUpdated || null;
-
-  const mem = barcodeCache.value[cacheKey];
-  if (mem && Array.isArray(mem.items)) {
-    if (isCacheEntryFresh(mem, serverLastUpdated, expectedQty)) {
-      return mem.items;
-    }
-    delete barcodeCache.value[cacheKey];
+  const detailMode = getCardDetailMode(cat);
+  let stockQty = parseInt(stockItem.quantity, 10);
+  if ((detailMode === "color" || detailMode === "hala") && stockItem.details && Object.keys(stockItem.details).length > 0) {
+    stockQty = Object.values(stockItem.details).reduce((sum, v) => sum + (parseInt(v, 10) || 0), 0);
   }
-  try {
-    const raw = sessionStorage.getItem(`${SESSION_CACHE_PREFIX}:${cacheKey}`);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (parsed && Array.isArray(parsed.items)) {
-      if (isCacheEntryFresh(parsed, serverLastUpdated, expectedQty)) {
-        barcodeCache.value[cacheKey] = parsed;
-        return parsed.items;
-      }
-      sessionStorage.removeItem(`${SESSION_CACHE_PREFIX}:${cacheKey}`);
-    }
-  } catch {}
-  return null;
-}
-
-function writeBarcodeCache(cacheKey, items) {
-  const canonicalLoc = getCanonicalLocationKey(props.location);
-  const stockItem = props.stockData?.[canonicalLoc]?.[props.mainCat] || props.stockData?.[props.location]?.[props.mainCat];
-  const serverLastUpdated = stockItem?.lastUpdated || new Date().toISOString();
-
-  const compactItems = items.map((it) => ({
-    id: it.id || it.barcode,
-    barcode: it.barcode || it.id,
-    detailType: it.detailType ? String(it.detailType).trim().toUpperCase() : null,
-    category: it.category || props.mainCat,
-    location: it.location || props.location,
-    lastUpdated:
-      it.lastUpdated && typeof it.lastUpdated.toMillis === "function"
-        ? it.lastUpdated.toMillis()
-        : it.lastUpdated || null,
-  }));
-
-  const entry = {
-    timestamp: Date.now(),
-    serverLastUpdated,
-    items: compactItems,
+  const rawStamp = stockItem.lastUpdated ? String(stockItem.lastUpdated) : "";
+  return {
+    canonicalLoc,
+    stockQty: Number.isFinite(stockQty) ? stockQty : null,
+    rawStamp,
+    expectedMinAtMs: toMillisSafe(stockItem.lastUpdated),
   };
-
-  barcodeCache.value[cacheKey] = entry;
-
-  try {
-    sessionStorage.setItem(`${SESSION_CACHE_PREFIX}:${cacheKey}`, JSON.stringify(entry));
-  } catch {}
 }
+
+const stockMismatchNote = computed(() => {
+  if (loadingBarcodes.value || !props.mainCat || !props.location) return "";
+  const { canonicalLoc, stockQty } = getStockSnapshotForTarget();
+  if (canonicalLoc !== "barang-display" && stockQty === null) return "";
+  if (stockQty === null || categoryBarcodes.value.length === stockQty) return "";
+  return `Angka tabel stok: ${stockQty.toLocaleString("id-ID")} pcs · Barcode terdaftar: ${categoryBarcodes.value.length.toLocaleString("id-ID")} pcs`;
+});
 
 const DEFAULT_HALA_LABELS = {
   KA: "Kalung",
@@ -735,8 +721,9 @@ const filteredBarcodes = computed(() => {
   catalogRevision.value;
   const rawQuery = barcodeSearchQuery.value.trim();
   if (!rawQuery) return currentTabBarcodes.value;
+  const canView = canViewCatalogDetails.value;
   return currentTabBarcodes.value.filter((b) =>
-    matchesRincianSearch(b, getCatalogDetail(props.activeFloor, b.barcode), rawQuery)
+    matchesRincianSearch(b, canView ? getCatalogDetail(props.activeFloor, b.barcode) : null, rawQuery)
   );
 });
 
@@ -753,12 +740,13 @@ const paginatedBarcodes = computed(() => {
 
 const enrichedPaginatedBarcodes = computed(() => {
   catalogRevision.value;
+  const canView = canViewCatalogDetails.value;
   return paginatedBarcodes.value.map((b) => {
-    const detail = normalizeDetailRecord(getCatalogDetail(props.activeFloor, b.barcode));
+    const detail = normalizeDetailRecord(canView ? getCatalogDetail(props.activeFloor, b.barcode) : null);
     const locEntry = getCatalogLocationEntry(props.activeFloor, b.barcode);
     const effectiveLoc = locEntry ? locEntry[0] : (b.location || props.location);
     const isInactive = !isActiveLocation(b.location || props.location) || !isActiveLocation(effectiveLoc);
-    const photoUrl = isInactive ? "" : resolveBarcodePhotoUrl(props.activeFloor, b.barcode, detail, effectiveLoc);
+    const photoUrl = !canView || isInactive ? "" : resolveBarcodePhotoUrl(props.activeFloor, b.barcode, detail, effectiveLoc);
     return { ...b, detail, effectiveLoc, isInactive, photoUrl };
   });
 });
@@ -802,6 +790,31 @@ function selectModalTab(tabKey) {
   currentPage.value = 1;
 }
 
+async function fetchCategoryBarcodesFromServer(catUpper, locVariants, canonicalLoc) {
+  const colRef = collection(db, "floors", props.activeFloor, "barcodes");
+  const qActive = query(
+    colRef,
+    where("category", "==", catUpper),
+    where("location", "in", locVariants)
+  );
+  const activeSnaps = await getDocs(qActive);
+  const items = [];
+  activeSnaps.forEach((docSnap) => {
+    const data = docSnap.data();
+    const cleanBc = (data.barcode || docSnap.id).trim().toUpperCase();
+    items.push({
+      id: docSnap.id,
+      barcode: cleanBc,
+      detailType: data.detailType ? String(data.detailType).trim().toUpperCase() : null,
+      category: catUpper,
+      location: canonicalLoc,
+      lastUpdated: data.lastUpdated || null,
+    });
+  });
+  items.sort((a, b) => (a.barcode || "").localeCompare(b.barcode || ""));
+  return items;
+}
+
 async function loadCategoryBarcodes(force = false) {
   const cat = props.mainCat;
   const loc = props.location;
@@ -811,68 +824,61 @@ async function loadCategoryBarcodes(force = false) {
     return;
   }
 
-  const cacheKey = buildCacheKey(cat, loc);
-  syncCatalogIndex(props.activeFloor, { force }).catch(() => {});
-
-  if (isDryRunCatalogMode()) {
-    loadingBarcodes.value = true;
-    try {
-      await syncCatalogIndex(props.activeFloor);
-      const catUpper = String(cat).trim().toUpperCase();
-      const locVariants = getCanonicalLocationVariants(loc);
-      categoryBarcodes.value = getDryRunBarcodesByCategoryAndLocation(props.activeFloor, catUpper, locVariants);
-      currentPage.value = 1;
-    } finally {
-      loadingBarcodes.value = false;
-    }
-    return;
-  }
-
-  if (!force) {
-    const cachedItems = readBarcodeCache(cacheKey);
-    if (cachedItems) {
-      categoryBarcodes.value = cachedItems;
-      currentPage.value = 1;
-      return;
-    }
-  }
-
   loadingBarcodes.value = true;
   crossSearchFeedback.value = null;
 
   try {
     const catUpper = String(cat).trim().toUpperCase();
     const locVariants = getCanonicalLocationVariants(loc);
-    const colRef = collection(db, "floors", props.activeFloor, "barcodes");
+    const { canonicalLoc, stockQty, rawStamp, expectedMinAtMs } = getStockSnapshotForTarget(cat, loc);
+    const stockStampKey = `${canonicalLoc}:${catUpper}`;
 
-    // 2. Query active barcodes collection
-    const qActive = query(
-      colRef,
-      where("category", "==", catUpper),
-      where("location", "in", locVariants)
-    );
+    if (force && !isDryRunCatalogMode()) {
+      const items = await fetchCategoryBarcodesFromServer(catUpper, locVariants, canonicalLoc);
+      categoryBarcodes.value = items;
+      currentPage.value = 1;
+      if (hasCatalogLocationIndex(props.activeFloor)) {
+        await reconcileLocalCategoryLocations(props.activeFloor, catUpper, locVariants, items);
+      }
+      verifiedMismatchStamps.set(`${props.activeFloor}:${stockStampKey}`, `${rawStamp}:${stockQty}:${items.length}`);
+      return;
+    }
 
-    const activeSnaps = await getDocs(qActive);
+    await syncCatalogIndex(props.activeFloor, {
+      expectedMinAtMs,
+      stockStampKey,
+      stockStampValue: rawStamp,
+      syncDetails: canViewCatalogDetails.value,
+    }).catch(() => {});
 
-    const items = [];
-    activeSnaps.forEach((docSnap) => {
-      const data = docSnap.data();
-      const cleanBc = (data.barcode || docSnap.id).trim().toUpperCase();
-      items.push({
-        id: docSnap.id,
-        barcode: cleanBc,
-        detailType: data.detailType ? String(data.detailType).trim().toUpperCase() : null,
-        category: catUpper,
-        location: loc,
-        lastUpdated: data.lastUpdated || null,
-      });
-    });
-    items.sort((a, b) => (a.barcode || "").localeCompare(b.barcode || ""));
+    if (!isDryRunCatalogMode() && !hasCatalogLocationIndex(props.activeFloor)) {
+      const items = await fetchCategoryBarcodesFromServer(catUpper, locVariants, canonicalLoc);
+      categoryBarcodes.value = items;
+      currentPage.value = 1;
+      return;
+    }
+
+    let items = getBarcodesByCategoryAndLocation(props.activeFloor, catUpper, locVariants);
+
+    // Self-healing count check for non-Display locations only (guarded once per stock stamp so drifted counters never loop)
+    if (
+      !isDryRunCatalogMode() &&
+      canonicalLoc !== "barang-display" &&
+      stockQty !== null &&
+      items.length !== stockQty
+    ) {
+      const mismatchKey = `${props.activeFloor}:${stockStampKey}`;
+      const mismatchMarker = `${rawStamp}:${stockQty}:${items.length}`;
+      if (verifiedMismatchStamps.get(mismatchKey) !== mismatchMarker) {
+        const serverItems = await fetchCategoryBarcodesFromServer(catUpper, locVariants, canonicalLoc);
+        await reconcileLocalCategoryLocations(props.activeFloor, catUpper, locVariants, serverItems);
+        verifiedMismatchStamps.set(mismatchKey, `${rawStamp}:${stockQty}:${serverItems.length}`);
+        items = serverItems;
+      }
+    }
 
     categoryBarcodes.value = items;
     currentPage.value = 1;
-
-    writeBarcodeCache(cacheKey, items);
   } catch (e) {
     showError("Gagal memuat list barcode", e.message);
   } finally {
@@ -888,8 +894,9 @@ async function handleBarcodeSearch() {
   if (!queryVal) return;
 
   // 1. Check if barcode or attribute exists in the loaded category (across all colors/subtypes)
+  const canView = canViewCatalogDetails.value;
   const matchInCategory = categoryBarcodes.value.find((b) =>
-    matchesRincianSearch(b, getCatalogDetail(props.activeFloor, b.barcode), queryVal)
+    matchesRincianSearch(b, canView ? getCatalogDetail(props.activeFloor, b.barcode) : null, queryVal)
   );
 
   if (matchInCategory) {
@@ -905,6 +912,28 @@ async function handleBarcodeSearch() {
       message: `Tidak ada barang yang cocok dengan "<strong>${barcodeSearchQuery.value.trim()}</strong>" di kategori ${props.mainCat}.`,
     };
     return;
+  }
+
+  // 1b. Check local catalog location index before hitting Firestore (0 extra reads)
+  const localLocEntry = getCatalogLocationEntry(props.activeFloor, queryVal);
+  if (Array.isArray(localLocEntry) && localLocEntry[0]) {
+    const actualLoc = canonicalizeLocation(localLocEntry[0]);
+    const actualCat = String(localLocEntry[1] || "").trim().toUpperCase();
+    const targetCat = props.mainCat.trim().toUpperCase();
+    const targetLoc = getCanonicalLocationKey(props.location);
+    if (actualCat !== targetCat || actualLoc !== targetLoc) {
+      const locLabel = formatLocationLabel(actualLoc);
+      crossSearchFeedback.value = actualCat !== targetCat
+        ? {
+            found: true,
+            message: `Barcode <strong>${queryVal}</strong> ada di lokasi <strong>${locLabel}</strong>, tetapi terdaftar pada kategori <strong>${actualCat}</strong> (bukan ${props.mainCat}). Silakan buka modal rincian pada kategori ${actualCat}.`,
+          }
+        : {
+            found: true,
+            message: `Barcode <strong>${queryVal}</strong> adalah kategori ${actualCat}, tetapi saat ini berada di lokasi <strong>${locLabel}</strong> (bukan ${props.locationLabel}).`,
+          };
+      return;
+    }
   }
 
   // 2. Direct diagnosis lookup in Firestore for this exact barcode
@@ -933,7 +962,7 @@ async function handleBarcodeSearch() {
       const data = snap.data();
       const actualCat = (data.category || "").trim().toUpperCase();
       const actualLoc = (data.location || "").trim();
-      const locLabel = SUB_DOC_LABELS[actualLoc] || actualLoc;
+      const locLabel = formatLocationLabel(actualLoc);
       const isDisplay = actualLoc === "barang-display" || actualLoc === "display" || !!data.in_display;
       const currentLocIsDisplay = props.location === "barang-display" || props.location === "display";
 
@@ -1063,7 +1092,7 @@ async function handleSyncStockToTable() {
     );
     toast(`Berhasil sinkronisasi stok ${props.mainCat}. Total barcode fisik: ${res.totalCount} pcs (sebelumnya: ${res.previousQty})`, "success");
     emit("reverted");
-    await loadCategoryBarcodes(true);
+    await loadCategoryBarcodes(false);
   } catch (err) {
     showError("Gagal sinkronisasi stok ke tabel", err.message);
   } finally {
@@ -1083,11 +1112,12 @@ function copySingleBarcode(code, index) {
 }
 
 function openPhotoPreview(b) {
+  if (!canViewCatalogDetails.value) return;
   previewItem.value = {
     barcode: b.barcode,
     category: b.category || props.mainCat,
     location: b.effectiveLoc || props.location,
-    locationLabel: SUB_DOC_LABELS[b.effectiveLoc] || props.locationLabel || b.effectiveLoc,
+    locationLabel: b.effectiveLoc ? formatLocationLabel(b.effectiveLoc) : (props.locationLabel || "-"),
     isInactive: b.isInactive,
     photoUrl: b.photoUrl,
     ...b.detail,
@@ -1095,9 +1125,9 @@ function openPhotoPreview(b) {
 }
 
 function handleModalShown() {
-  if (props.activeFloor) {
-    syncCatalogIndex(props.activeFloor).catch(() => {});
-  }
+  if (!props.activeFloor || !props.location || !props.mainCat) return;
+  if (Date.now() - lastWatchLoadAt < 150) return;
+  loadCategoryBarcodes(false);
 }
 
 onMounted(() => {
@@ -1122,7 +1152,8 @@ watch(
     Object.keys(brokenPhotos).forEach((k) => delete brokenPhotos[k]);
 
     if (props.location && props.mainCat) {
-      loadCategoryBarcodes();
+      lastWatchLoadAt = Date.now();
+      loadCategoryBarcodes(false);
     }
   },
   { immediate: true }

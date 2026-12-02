@@ -1,14 +1,64 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { executeMutationLogic, isRevertOrigin, parseBarcodeCategoryAndType } from "../functions/helpers/barcode-helpers.js";
+import {
+  deleteBarcodesInBatches,
+  executeMutationLogic,
+  isRevertOrigin,
+  parseBarcodeCategoryAndType,
+} from "../functions/helpers/barcode-helpers.js";
+import { verifySyncApiKey } from "../functions/services/desktop-sync.js";
+
+function matchesFilter(docData, filter) {
+  const val = docData?.[filter.field];
+  if (filter.op === "in") return Array.isArray(filter.value) && filter.value.includes(val);
+  if (filter.op === "array-contains-any") {
+    return Array.isArray(val) && Array.isArray(filter.value) && val.some((x) => filter.value.includes(x));
+  }
+  if (filter.op === "==") return val === filter.value;
+  return false;
+}
 
 function createMockFirestore(initialDocs = {}) {
   const store = new Map(Object.entries(initialDocs));
+  const queryLog = [];
   let autoId = 0;
+
+  function buildQuery(colName, filters = []) {
+    const queryObj = {
+      isQuery: true,
+      colName,
+      filters,
+      where(field, op, value) {
+        return buildQuery(colName, [...filters, { field, op, value }]);
+      },
+      async get() {
+        queryLog.push({ colName, filters });
+        const docs = [];
+        for (const [docPath, docData] of store.entries()) {
+          if (!docPath.startsWith(`${colName}/`)) continue;
+          const id = docPath.slice(colName.length + 1);
+          if (id.includes("/")) continue;
+          if (!filters.every((f) => matchesFilter(docData, f))) continue;
+          const ref = { id, collection: colName, path: docPath };
+          docs.push({ id, ref, exists: true, data: () => docData });
+        }
+        return {
+          docs,
+          size: docs.length,
+          forEach(cb) {
+            docs.forEach(cb);
+          },
+        };
+      },
+    };
+    return queryObj;
+  }
 
   const dbFloorRef = {
     collection(colName) {
+      const col = buildQuery(colName);
       return {
+        ...col,
         isCollection: true,
         path: colName,
         doc(id) {
@@ -21,13 +71,24 @@ function createMockFirestore(initialDocs = {}) {
 
   const t = {
     async get(ref) {
-      if (ref.isCollection) return [];
+      if (ref.isCollection || ref.isQuery) return ref.get();
       const data = store.get(ref.path);
       return { exists: data !== undefined, ref, data: () => data };
     },
     set(ref, data, opts) {
       if (opts?.merge && store.has(ref.path)) {
-        store.set(ref.path, { ...store.get(ref.path), ...data });
+        const prev = store.get(ref.path);
+        const merged = { ...prev };
+        for (const [k, v] of Object.entries(data)) {
+          if (v && typeof v === "object" && !Array.isArray(v) && v.operand !== undefined) {
+            merged[k] = v;
+          } else if (k === "recentDeleted" && typeof v === "object" && typeof prev[k] === "object") {
+            merged[k] = { ...prev[k], ...v };
+          } else {
+            merged[k] = v;
+          }
+        }
+        store.set(ref.path, merged);
       } else {
         store.set(ref.path, { ...data });
       }
@@ -40,7 +101,7 @@ function createMockFirestore(initialDocs = {}) {
     },
   };
 
-  return { store, dbFloorRef, t };
+  return { store, queryLog, dbFloorRef, t };
 }
 
 test("isRevertOrigin excludes empty, destination-same, and sistem_baru origins", () => {
@@ -107,4 +168,129 @@ test("parseBarcodeCategoryAndType resolves HALA on L2 and HALA & SDW on L1", () 
   assert.equal(parseBarcodeCategoryAndType("ZN259832-010", "", "L2").subType, "KA");
   assert.equal(parseBarcodeCategoryAndType("ZN259832-010", "", "L1").mainCat, "HALA & SDW");
   assert.equal(parseBarcodeCategoryAndType("GP262538-011", "", "L2").mainCat, "GELANG");
+});
+
+test("executeMutationLogic skips clipCodes scan on non-posting moves and cleans matching clips via array-contains-any on posting moves", async () => {
+  {
+    const { queryLog, dbFloorRef, t } = createMockFirestore({
+      "barcodes/C-00201": { barcode: "C-00201", category: "CINCIN", detailType: null, location: "barang-display" },
+      "stocks/barang-display": { CINCIN: { quantity: 1 } },
+      "stocks/laku": { CINCIN: { quantity: 0 } },
+      "clipCodes/CLIP-1": { barcodes: ["C-00201"] },
+    });
+
+    await executeMutationLogic(t, dbFloorRef, ["C-00201"], "laku", "Kasir", "Terjual");
+    assert.equal(queryLog.some((q) => q.colName === "clipCodes"), false);
+  }
+
+  {
+    const seed = {
+      "stocks/posting": { CINCIN: { quantity: 35 } },
+      "stocks/barang-display": { CINCIN: { quantity: 0 } },
+      "clipCodes/CLIP-MATCH": { barcodes: ["C-00001", "C-00035", "C-KEEP"] },
+      "clipCodes/CLIP-OTHER": { barcodes: ["C-UNRELATED"] },
+    };
+    const ids = [];
+    for (let i = 1; i <= 35; i++) {
+      const id = `C-${String(i).padStart(5, "0")}`;
+      ids.push(id);
+      seed[`barcodes/${id}`] = { barcode: id, category: "CINCIN", detailType: null, location: "posting" };
+    }
+
+    const { store, queryLog, dbFloorRef, t } = createMockFirestore(seed);
+    await executeMutationLogic(t, dbFloorRef, ids, "barang-display", "Staff", "Display");
+
+    const clipQueries = queryLog.filter((q) => q.colName === "clipCodes");
+    assert.equal(clipQueries.length, 2);
+    assert.equal(clipQueries[0].filters[0].op, "array-contains-any");
+    assert.deepEqual(store.get("clipCodes/CLIP-MATCH")?.barcodes, ["C-KEEP"]);
+    assert.deepEqual(store.get("clipCodes/CLIP-OTHER")?.barcodes, ["C-UNRELATED"]);
+  }
+});
+
+test("deleteBarcodesInBatches decrements stocks atomically, updates recentDeleted, and cleans mutation logs", async () => {
+  const { store, dbFloorRef, t } = createMockFirestore({
+    "barcodes/K-01": { barcode: "K-01", category: "KALUNG", detailType: "PUTIH", location: "posting" },
+    "barcodes/K-02": { barcode: "K-02", category: "KALUNG", detailType: "KUNING", location: "belum-posting" },
+    "barcodesHistory/K-01": { barcode: "K-01" },
+    "stocks/posting": {
+      KALUNG: { quantity: 5, details: { PUTIH: 3, KUNING: 2 }, history: [] },
+      CINCIN: { quantity: 9 },
+    },
+    "barcodeMutationLogs/logSingle": { barcode: "K-01" },
+    "barcodeMutationLogs/logBulk": {
+      barcode: "GABUNGAN (3 BARANG)",
+      barcodeIds: ["K-01", "K-02", "K-03"],
+      barcodes: [
+        { barcode: "K-01", category: "KALUNG", detailType: "PUTIH", origin: "posting" },
+        { barcode: "K-02", category: "KALUNG", detailType: "KUNING", origin: "posting" },
+        { barcode: "K-03", category: "KALUNG", detailType: "BIRU", origin: "posting" },
+      ],
+    },
+  });
+
+  const res = await deleteBarcodesInBatches(
+    async (fn) => fn(t),
+    dbFloorRef,
+    ["k-01", "k-02", "k-missing"],
+    { deletedAtMs: 123456 }
+  );
+
+  assert.deepEqual(res.deletedIds, ["K-01", "K-02"]);
+  assert.deepEqual(res.missingIds, ["K-MISSING"]);
+  assert.equal(store.has("barcodes/K-01"), false);
+  assert.equal(store.has("barcodes/K-02"), false);
+  assert.equal(store.has("barcodesHistory/K-01"), false);
+  assert.equal(store.get("stocks/posting")?.KALUNG?.quantity, 3);
+  assert.deepEqual(store.get("stocks/posting")?.KALUNG?.details, { PUTIH: 2, KUNING: 1 });
+  assert.equal(store.get("stocks/posting")?.CINCIN?.quantity, 9);
+  assert.deepEqual(store.get("meta/catalogIndex")?.recentDeleted, { "K-01": 123456, "K-02": 123456 });
+  assert.equal(store.has("barcodeMutationLogs/logSingle"), false);
+  assert.equal(store.get("barcodeMutationLogs/logBulk")?.barcode, "K-03");
+  assert.deepEqual(store.get("barcodeMutationLogs/logBulk")?.barcodeIds, ["K-03"]);
+
+  await assert.rejects(
+    () => deleteBarcodesInBatches(async (fn) => fn(t), dbFloorRef, ["K-MISSING"], { requireAllExist: true }),
+    (err) => err?.code === "not-found"
+  );
+});
+
+test("verifySyncApiKey fails closed when SYNC_API_KEY is unset and validates header with timingSafeEqual", () => {
+  const prev = process.env.SYNC_API_KEY;
+  const makeRes = () => {
+    const out = { statusCode: 200, body: "" };
+    return {
+      out,
+      status(code) {
+        out.statusCode = code;
+        return this;
+      },
+      send(msg) {
+        out.body = msg;
+        return this;
+      },
+    };
+  };
+
+  try {
+    delete process.env.SYNC_API_KEY;
+    const resMissing = makeRes();
+    assert.equal(verifySyncApiKey({ headers: { "x-api-key": "MelatiSecretToken123" } }, resMissing), false);
+    assert.equal(resMissing.out.statusCode, 500);
+
+    process.env.SYNC_API_KEY = "super-strong-test-key-32chars!!";
+    const resWrong = makeRes();
+    assert.equal(verifySyncApiKey({ headers: { "x-api-key": "MelatiSecretToken123" } }, resWrong), false);
+    assert.equal(resWrong.out.statusCode, 403);
+
+    const resOk = makeRes();
+    assert.equal(
+      verifySyncApiKey({ headers: { "x-api-key": "super-strong-test-key-32chars!!" } }, resOk),
+      true
+    );
+    assert.equal(resOk.out.statusCode, 200);
+  } finally {
+    if (prev === undefined) delete process.env.SYNC_API_KEY;
+    else process.env.SYNC_API_KEY = prev;
+  }
 });

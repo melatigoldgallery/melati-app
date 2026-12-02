@@ -69,29 +69,27 @@ Berdasarkan hasil inspeksi langsung terhadap database MySQL desktop (`tblmasterb
 ## 3. Sasaran Fitur
 
 ### Fitur di Web Aplikasi (`melati-app-vue`)
-Staf memiliki **2 jalur akses** yang saling melengkapi (keduanya memakai 1 cache IndexedDB yang sama tanpa ekstra biaya read):
-1. **Pencarian Bebas Multi-Atribut via Tombol / Tab "Cari Barang" di [ManajemenStokView.vue](../src/views/inventory/ManajemenStokView.vue):**
-   - Dapat dibuka langsung lewat tombol **"Cari Barang"** di header card *Data Stok per Kategori* (sebelah *Scan Barcode di Sini*) maupun lewat tab pill navigasi atas.
-   - Staf dapat mengisi **satu atau kombinasi beberapa filter sekaligus**:
+Staf memiliki **2 jalur akses** yang saling melengkapi (keduanya memakai 1 cache IndexedDB yang sama tanpa ekstra biaya read), dan dilindungi kontrol akses per user **`Akses Cari & Detail Barang`** (`settings/inventoryManajemen.catalogAccessUsers`):
+1. **Pencarian Bebas Multi-Atribut via Tombol / Tab "Cari Barang" di [ManajemenStokView.vue](../src/views/inventory/ManajemenStokView.vue) ([CatalogSearchPanel.vue](../src/components/inventory/barcode-tracking/CatalogSearchPanel.vue)):**
+   - Hanya tampil untuk Supervisor dan user yang diberi izin di `catalogAccessUsers` (user tanpa izin menjalankan `syncCatalogIndex(..., { syncDetails: false })` sehingga melewati unduhan `details-base.json.gz`, query `catalogDeltas`, dan shard arsip `details-archive-*.json.gz`).
+   - Staf berizin dapat mengisi **satu atau kombinasi beberapa filter sekaligus**:
      - Teks bebas (`nama barang`, `barcode`, `pabrik`, atau `no nota reg`)
      - Lokasi fisik web (`Semua Aktif`, `Stok Brankas`, `Belum Posting`, `Display`, `Barang Rusak`, dll.)
      - Kategori (`CINCIN`, `KALUNG`, `GELANG`, dll.)
      - `Kadar (%)` (contoh `33.33`, `37.50`)
      - Rentang `Berat (gram)` min–max
      - `Size` (lingkar cincin maupun panjang kalung/gelang)
-   - Default hanya menampilkan barang aktif (non-`laku` & non-`mutasi`), lengkap dengan badge lokasi real-time, thumbnail foto `loading="lazy"`, dan klik zoom detail barang.
-2. **Melihat dari Modal "Rincian Barcode" ([BarcodeRincianModal.vue](../src/components/inventory/BarcodeRincianModal.vue)):**
-   - Dipakai saat staf mengklik tombol **Lihat** pada kategori dan lokasi tertentu (misal `CINCIN` -> `Stok Brankas`).
-   - Tabel rincian menampilkan kolom **Foto** (lazy-load per halaman paginasi 15–100 item), **Nama Barang**, **Berat**, **Kadar**, dan **Size**, dengan klik zoom foto beresolusi bersih.
-   - Kotak pencarian & filter di dalam modal dapat mencari berdasarkan nama, berat, kadar, dan size selain nomor barcode.
-   - Proteksi aktif-only: jika status barcode adalah `laku` / `mutasi` / arsip, thumbnail dan tombol lihat foto tidak ditampilkan.
+   - Default hanya menampilkan barang aktif (non-`laku` & non-`mutasi`), lengkap dengan badge lokasi real-time via [formatLocationLabel](../src/services/inventory-setting-service.js), thumbnail foto `loading="lazy"`, dan klik zoom detail barang.
+2. **Melihat dari Modal "Rincian Barcode" ([BarcodeRincianModal.vue](../src/components/inventory/BarcodeRincianModal.vue)) & Riwayat Mutasi ([MutationLog.vue](../src/components/inventory/barcode-tracking/MutationLog.vue), [HistoryModal.vue](../src/components/inventory/HistoryModal.vue), [BulkDetailModal.vue](../src/components/inventory/barcode-tracking/BulkDetailModal.vue)):**
+   - `BarcodeRincianModal` mengambil daftar barcode aktif dari cache lokal (`loc-base.json.gz` + delta), menggabungkannya di memori dengan detail katalog (jika `canViewCatalogDetails`), serta menampilkan tombol **Sinkronkan Data** (untuk Supervisor & Admin, memperbarui `quantity` sekaligus `details` subtype via `getCountFromServer` lalu memuat ulang via index lokal) dan **Muat Langsung Server** (khusus Supervisor).
+   - Untuk item berstatus `laku`, `mutasi`, atau `barcodesHistory` pada modal riwayat/mutasi, detail teks dimuat secara *lazy on-demand* dari shard arsip bulanan `details-archive-{YYYY-MM}.json.gz`, sementara foto aktif-only tetap disembunyikan bagi barang tidak aktif.
 
 ### Fitur di Desktop Sync Agent (`sync-agent/sync-catalog-details.cjs`)
-1. **Backfill Awal Selektif (Active-Only):** Hanya menarik dan mengompres foto untuk barcode yang berstatus aktif di Firestore (`floors/{floorId}/barcodes`), dengan deduplikasi `MAX(Primary)` per `ID Barang`.
+1. **Backfill Awal Selektif (Active-Only) & Backfill Arsip (`--backfill-archive`):** Menarik dan mengompres foto WebP hanya untuk barcode aktif (`floors/{floorId}/barcodes`), dengan deduplikasi `MAX(Primary)` per `ID Barang`, serta dapat membangun shard arsip teks bulanan `details-archive-{YYYY-MM}.json.gz` untuk histori item `laku`/`mutasi`/`barcodesHistory` tanpa foto WebP.
 2. **Kompresi WebP Otomatis:** Resize maksimal sisi terpanjang `600px`, format `WebP` (quality `75`), turun dari ~380 KB menjadi **±15–25 KB/foto**.
-3. **Sync Incremental & Edit Detector Hemat Biaya:**
-   - Item baru (`Primary > lastPrimary`) tiap 5–10 menit.
-   - Deteksi edit langka (`Keterangan`, `Persen Kadar`, `Pabrik`, `AlamatFoto`, plus `mtimeMs`/`size` file foto) berbasis cache state atomik lokal JSON tanpa native build tools (`node-gyp`).
+3. **Sync Incremental, Edit Detector & Daily Rebuild Terjadwal:**
+   - Item baru (`Primary > lastPrimary`) tiap **5 menit** (`INCREMENTAL_INTERVAL_MS`).
+   - Deteksi edit langka (`Keterangan`, `Persen Kadar`, `Pabrik`, `AlamatFoto`, plus `mtimeMs`/`size` file foto) tiap **2 jam** (`EDIT_SCAN_INTERVAL_MS`) berbasis cache state atomik lokal JSON tanpa native build tools (`node-gyp`), serta *rebuild* harian `details-base.json.gz` pukul **02:30 WITA** (pruning item non-aktif ke shard arsip bulanan).
    - *Zero-Change Suppression:* Jika tidak ada perubahan, **0 write** ke Firestore maupun Storage.
 
 ---
@@ -116,29 +114,29 @@ flowchart LR
 
     subgraph FIREBASE["Firebase (asia-southeast2)"]
         ST_PHOTO["Storage: floors/{floorId}/barcode-photos/{BARCODE}.webp"]
-        ST_BASE["Storage: floors/{floorId}/catalog/details-base.json.gz & loc-base.json.gz"]
-        FS_META["Firestore: floors/{floorId}/meta/catalogIndex"]
+        ST_BASE["Storage: details-base, loc-base & details-archive-YYYY-MM .json.gz"]
+        FS_META["Firestore: floors/{floorId}/meta/catalogIndex (+ recentDeleted & archiveShards)"]
         FS_DELTA["Firestore: floors/{floorId}/catalogDeltas/{batchId}"]
         FS_BC["Firestore: floors/{floorId}/barcodes/{BARCODE}"]
         CF["Cloud Function: scheduledArchiveInactiveBarcodes (02:00 WITA)"]
-        CF -->|"Prune laku >30h & patch loc-base"| ST_PHOTO
-        CF -->|"Patch loc-base pakai lastUpdated"| ST_BASE
+        CF -->|"Prune laku >30h & hapus foto"| ST_PHOTO
+        CF -->|"Patch loc-base & prune recentDeleted"| ST_BASE
     end
 
-    subgraph BROWSER["Browser Staf (5-10+ PC Bersamaan)"]
-        IDB["IndexedDB Lokal Browser"]
-        UI["ManajemenStokView & BarcodeRincianModal"]
+    subgraph BROWSER["Browser Staf (5-15 PC Bersamaan)"]
+        IDB["IndexedDB Lokal Browser (Base + Archives Store)"]
+        UI["ManajemenStokView, BarcodeRincianModal, StockOpname & Log"]
         IDB <-->|"Filter <15ms (0 Firestore reads)"| UI
     end
 
-    AGENT -->|"Upload .webp & base .json.gz (Admin SDK, 0 Cloud Function cost)"| ST_PHOTO
-    AGENT -->|"1x/hari rebuild details-base"| ST_BASE
+    AGENT -->|"Upload .webp & base/archive .json.gz (Admin SDK)"| ST_PHOTO
+    AGENT -->|"02:30 WITA rebuild details-base & shard arsip"| ST_BASE
     AGENT -->|"Hanya item baru/ubah"| FS_DELTA
-    AGENT -->|"Bump pointer versi"| FS_META
+    AGENT -->|"Bump pointer versi & archiveShards"| FS_META
 
     FS_META -->|"1 read cek versi"| UI
-    ST_BASE -->|"Download 1x/hari (~700-950KB)"| IDB
-    FS_DELTA -->|"Delta detail sejak base"| IDB
+    ST_BASE -->|"loc-base semua user; details-base & arsip hanya user berizin"| IDB
+    FS_DELTA -->|"Delta detail (hanya user berizin)"| IDB
     FS_BC -->|"Delta lokasi: lastUpdated > locBaseAt"| IDB
     ST_PHOTO -->|"Lazy load 15 item/halaman + Disk Cache 1 tahun"| UI
 ```
@@ -157,10 +155,10 @@ sequenceDiagram
     PCN->>FS: Baca 1 doc meta/catalogIndex
     FS-->>PC1: detailsVersion & locBaseAt
     FS-->>PCN: detailsVersion & locBaseAt
-    PC1->>ST: Download details-base.json.gz + loc-base.json.gz (1x/hari)
-    PCN->>ST: Download details-base.json.gz + loc-base.json.gz (1x/hari)
-    PC1->>FS: Query catalogDeltas + barcodes (lastUpdated > locBaseAt)
-    PCN->>FS: Query catalogDeltas + barcodes (lastUpdated > locBaseAt)
+    PC1->>ST: Download loc-base.json.gz (+ details-base.json.gz jika berizin)
+    PCN->>ST: Download loc-base.json.gz (+ details-base.json.gz jika berizin)
+    PC1->>FS: Query barcodes (lastUpdated > locBaseAt) + catalogDeltas (jika berizin)
+    PCN->>FS: Query barcodes (lastUpdated > locBaseAt) + catalogDeltas (jika berizin)
     Note over PC1,PCN: Gabung di IndexedDB masing-masing PC
 
     Note over PC1,PCN: Sepanjang Jam Kerja (Staf Search & Filter Bebas)
@@ -225,7 +223,10 @@ Agar 30.000 barang aktif ringan di Storage (~600–800 KB gzip untuk `details-ba
 ```
 *Nilai array:* `[location, category, detailType]` — hemat ukuran JSON hingga 60% dibanding object berulang.
 
-**3. `floors/{floorId}/meta/catalogIndex` (1 Dokumen Firestore)**
+**3. `floors/{floorId}/catalog/details-archive-{YYYY-MM}.json.gz` (Lazy Archive Shards)**
+Menyimpan metadata teks item tidak aktif (`laku`, `mutasi`, `barcodesHistory`) yang dipartisi per bulan WITA untuk riwayat di `MutationLog`, `HistoryModal`, dan `BulkDetailModal` tanpa menggelembungkan `details-base.json.gz`. Hanya diunduh *on-demand* saat user berizin membuka riwayat item arsip yang belum ada di cache lokal.
+
+**4. `floors/{floorId}/meta/catalogIndex` (1 Dokumen Firestore)**
 ```json
 {
   "detailsVersion": "20261201-023000",
@@ -236,12 +237,19 @@ Agar 30.000 barang aktif ringan di Storage (~600–800 KB gzip untuk `details-ba
   "locAt": "Timestamp",
   "locPath": "floors/L2/catalog/loc-base.json.gz",
   "locToken": "7e11c409",
-  "totalActiveDetails": 28450
+  "totalActiveDetails": 28450,
+  "archiveShards": {
+    "2026-11": { "v": "20261201-023000", "p": "floors/L2/catalog/details-archive-2026-11.json.gz", "t": "4b9c210e", "c": 1420 }
+  },
+  "recentDeleted": {
+    "C-12345": 1796063500000
+  }
 }
 ```
+*Field `recentDeleted`* dicatat dalam transaksi penghapusan/pembatalan (`deleteSingleBarcode`, `deleteBarcodesBatch`, `revertMutationLog`, mutasi manual) agar klien langsung menghapus barcode terhapus dari `locs`/`details` lokal sebelum rebuild malam berikutnya.
 
-**4. `floors/{floorId}/catalogDeltas/{deltaId}` (Dokumen Delta Harian Firestore)**
-Setiap kali Sync Agent menemukan barang baru atau edit (bukan tiap 5 menit kalau kosong), tulis 1 dokumen kecil:
+**5. `floors/{floorId}/catalogDeltas/{deltaId}` (Dokumen Delta Harian Firestore)**
+Setiap kali Sync Agent menemukan barang baru atau edit (bukan tiap 5 menit kalau kosong), tulis 1 dokumen kecil (retensi 2 hari):
 ```json
 {
   "floorId": "L2",
@@ -306,11 +314,14 @@ Di skema MySQL `tblmasterbarang2`, hampir seluruh kolom (`ID Barang`, `Berat EK`
    Tag `<img>` tidak terkena CORS, **tetapi** `fetch()` untuk mendownload `details-base.json.gz` dan `loc-base.json.gz` dari `https://firebasestorage.googleapis.com` **akan diblokir CORS browser** bila bucket Storage belum disetel.
    Konfigurasi CORS cukup dijalankan sekali dari skrip Node memakai `firebase-admin` (`bucket.setCorsConfiguration(...)`, tanpa perlu install `gsutil` di Windows) untuk origin `http://localhost:5173`, `https://sistem-antrian-76aa8.web.app`, dan domain produksi toko.
 
-### D. Keamanan MySQL Desktop & State Lokal M3200
-- **Query MySQL 100% Read-Only:** Hanya memakai `SELECT` dengan koneksi yang sama (`192.168.18.180` / `localhost`, port `3307`) seperti [sync-agent-inventory.cjs](./sync-agent-inventory.cjs#L40-L47). Tidak ada `INSERT`/`UPDATE`/`DELETE` ke tabel desktop.
+### D. Keamanan MySQL Desktop, Sync API Key, Firestore Rules & State Lokal M3200
+- **Query MySQL 100% Read-Only:** Hanya memakai `SELECT` dengan koneksi yang sama (`192.168.18.180` / `localhost`, port `3307`) seperti [sync-agent-inventory.cjs](./sync-agent-inventory.cjs). Tidak ada `INSERT`/`UPDATE`/`DELETE` ke tabel desktop.
 - **Query Tanpa Lock:**
   - Incremental memakai `WHERE Primary > ?` (Primary Key terindeks, < 2 ms).
-  - Edit detector tiap 30–60 menit memakai `SELECT` kolom teks ringkas secara bertahap (`LIMIT/keyset by Primary`) dengan consistent MVCC read InnoDB.
+  - Edit detector tiap **2 jam** memakai `SELECT` kolom teks ringkas secara bertahap (`LIMIT/keyset by Primary`) dengan consistent MVCC read InnoDB.
+- **Keamanan Webhook Kasir & Firestore Rules:**
+  - Endpoint HTTP Cloud Functions (`syncDesktopSales`, `syncDesktopVoid` di [desktop-sync.js](../functions/services/desktop-sync.js)) memvalidasi header `x-api-key` terhadap `process.env.SYNC_API_KEY` menggunakan `crypto.timingSafeEqual` (fail-closed tanpa token hardcoded); nilai `SYNC_API_KEY` diset pada [functions/.env](../functions/.env.example) dan `.env` di folder worker kasir `M3200`.
+  - [firestore.rules](../firestore.rules) menggunakan pola default-deny dengan kontrol akses berbasis lantai & role (`settings/inventoryManajemen` dan `settings/passwords` hanya dapat ditulis `supervisor`; koleksi inventori & `users`/`userRoles` dibatasi sesuai role).
 - **State Lokal Berbasis Atomic JSON (`catalog_state_{floorId}.json`) — Tanpa `better-sqlite3`:**
   - Untuk 30.000 item aktif (`{ pr, h, fm, fs, pv, pt }`), ukuran JSON ±2.2 MB dan dimuat Node.js dalam < 30 ms.
   - Disimpan memakai pola *write `.tmp` then `renameSync`* agar kebal mati lampu dan **tidak membutuhkan C++ Build Tools / `node-gyp`** saat deploy di PC Windows Server `M3200`.
@@ -329,30 +340,32 @@ Di skema MySQL `tblmasterbarang2`, hampir seluruh kolom (`ID Barang`, `Berat EK`
 | **Firestore Writes / Hari** | Menulis 60k dokumen + update berulang | Backfill detail tidak menulis 60k dok ke `barcodes`; harian hanya tulis dokumen delta kecil saat ada item baru/edit (**puluhan writes/hari**) | **Hemat > 95% Writes** |
 | **Cloud Functions Invocations** | Proxy upload/resize foto & search API via HTTP calls | **0 invocation tambahan** untuk transfer foto/detail (pakai Admin SDK dari `M3200`), hanya menumpang `scheduledArchiveInactiveBarcodes` jam 02:00 WITA | **0 extra compute cost** & tidak pernah terkena HTTP timeout/memory limit |
 
-**Mekanisme Penjaga Biaya Tambahan di Frontend (`catalog-index-service.js`):**
-1. **Sync Cooldown 2 Menit di Memori:** Bila staf membuka-tutup panel pencarian atau modal rincian berkali-kali dalam 2 menit, klien memakai data di RAM/IndexedDB tanpa menembak ulang Firestore kecuali tombol **"Muat Terbaru"** diklik.
-2. **Tanpa `onSnapshot` ke `barcodes` atau `catalogDeltas`:** Menghindari pembacaan ulang masif di banyak tab bersamaan dan menjaga penggunaan memori browser rendah.
-3. **Zero-Change Suppression:** Bila pada siklus 5–10 menit maupun 30–60 menit tidak ada item baru/berubah, Sync Agent langsung berhenti lokal (0 write ke Storage & Firestore).
+**Mekanisme Penjaga Biaya Tambahan di Frontend (`catalog-index-service.js` & Modul Inventori):**
+1. **Sync Cooldown 5 Menit di Memori ([catalog-index-service.js](../src/services/catalog-index-service.js)):** Bila staf membuka-tutup panel pencarian, modal rincian, atau memulai Stock Opname berkali-kali dalam 5 menit (`SYNC_COOLDOWN_MS`), klien memakai data RAM/IndexedDB tanpa menembak ulang Firestore (`event-driven sync` hanya menyinkronkan delta lokasi saat ada mutasi lokal).
+2. **Gating `syncDetails: false` bagi User Non-Berizin:** Akun yang tidak termasuk `catalogAccessUsers` melewati unduhan `details-base.json.gz`, query `catalogDeltas`, dan `details-archive-*.json.gz` (hemat Storage egress & Firestore Reads), sekaligus tetap memakai `loc-base.json.gz` untuk daftar barcode & Stock Opname.
+3. **Tanpa `onSnapshot` ke `barcodes` atau `catalogDeltas` & Query Terbatas:** `StockOpname` membaca barcode aktif dari cache lokal; `fetchBarcodeDiscrepancies` dibatasi `limit(100)` plus item `resolved == false` dengan fallback kategori dari cache lokal; `autoResolveDiscrepancies` di-skip jika listener live memastikan `0` selisih atau di-chunk per 30 item.
+4. **Zero-Change Suppression:** Bila pada siklus 5 menit maupun 2 jam tidak ada item baru/berubah, Sync Agent langsung berhenti lokal (0 write ke Storage & Firestore).
 
 ---
 
 ## 7. Rencana Integrasi dengan Sistem yang Sudah Berjalan
 
-1. **Sync Agent (`C:\Sync\` di `M3200`):**
-   - File baru: `sync-agent/sync-catalog-details.cjs` (mendukung argumen `L1` dan `L2`, plus mode pengujian `--dry-run`, `--limit`, `--backfill`, `--once`, `--photo-dir-override`, `--target-floor=TEST_L2`, `--cleanup-test`).
-   - Didaftarkan sebagai **2 Windows Service NSSM terpisah** (`MelatiCatalogL1` & `MelatiCatalogL2`), berdampingan tanpa mengganggu `MelatiSyncL1` & `MelatiSyncL2` ([PRD_Stock_Sync.md](./PRD_Stock_Sync.md#L272-L330)).
-   - Menggunakan kredensial `sync-agent/serviceAccountKey.json` (wajib ditambahkan ke `.gitignore` sebelum dibuat!).
+1. **Sync Agent di `M3200` (`C:\Sync\` & `C:\Sync-Data\`):**
+   - Worker kasir [sync-agent-inventory.cjs](./sync-agent-inventory.cjs) (`MelatiSyncL1` & `MelatiSyncL2`) berjalan tiap 30 detik di foldernya (mis. `C:\Sync\`) dan wajib memiliki `SYNC_API_KEY` di file `.env` pada folder skrip tersebut.
+   - Worker katalog [sync-catalog-details.cjs](./sync-catalog-details.cjs) (`MelatiCatalogL1` & `MelatiCatalogL2`) dapat berjalan dari folder terpisah (mis. `C:\Sync-Data\`) agar benar-benar terisolasi dari worker kasir; mendukung argumen `L1`/`L2` serta `--dry-run`, `--audit-parser`, `--limit`, `--backfill`, `--backfill-archive`, `--rebuild-base`, `--check-edits`, `--once`, `--photo-dir-override`, `--target-floor=TEST_L2`, `--cleanup-test`. Tidak membutuhkan `SYNC_API_KEY` karena menulis langsung via `serviceAccountKey.json`.
 
-2. **Cloud Functions ([functions/services/barcodes.js](../functions/services/barcodes.js)):**
+2. **Cloud Functions ([functions/services/barcodes.js](../functions/services/barcodes.js), [barcode-helpers.js](../functions/helpers/barcode-helpers.js), [desktop-sync.js](../functions/services/desktop-sync.js)):**
    - Pada `performBarcodeArchiving(floorId, 30)` yang dipanggil oleh `scheduledArchiveInactiveBarcodes` tiap jam 02:00 WITA:
-     - Saat memindah barcode `laku`/`mutasi` > 30 hari ke `barcodesHistory`, tambahkan penghapusan file `floors/{floorId}/barcode-photos/{barcodeId}.webp` dari Firebase Storage (`ignoreNotFound: true`).
-     - Di akhir proses harian, patch `floors/{floorId}/catalog/loc-base.json.gz` menggunakan query delta `where("lastUpdated", ">", prevLocAt)` (menggunakan index `location + lastUpdated` yang sudah tersedia di [firestore.indexes.json](../firestore.indexes.json#L3-L21)) plus hapus ID yang barusan diarsip, lalu update pointer `meta/catalogIndex`.
-   - *Catatan:* Barang yang baru `laku` hari ini masih mempertahankan `.webp`-nya di Storage selama jendela arsip (30 hari, atau dapat diperpendek bila diperlukan) agar `syncDesktopVoid` tidak kehilangan foto jika terjadi pembatalan faktur; namun **di UI web foto langsung disembunyikan begitu `location` bernilai `laku` atau `mutasi`**.
+     - Saat memindah barcode `laku`/`mutasi` > 30 hari ke `barcodesHistory`, hapus file `floors/{floorId}/barcode-photos/{barcodeId}.webp` dari Firebase Storage (`ignoreNotFound: true`).
+     - Di akhir proses harian, patch `floors/{floorId}/catalog/loc-base.json.gz` menggunakan query delta `where("lastUpdated", ">", prevLocAt)` (index `location + lastUpdated` di [firestore.indexes.json](../firestore.indexes.json)), hapus ID yang diarsip/tercatat di `recentDeleted` (sekaligus prune penanda lama >7 hari), lalu update pointer `meta/catalogIndex`.
+   - `executeMutationLogic` hanya meng-query `clipCodes` (chunk `array-contains-any` per 30) jika item berpindah dari lokasi posting; `deleteBarcodesBatch` memproses penghapusan klip secara atomik per batch transaksi; `syncDesktopSales` turut menyimpan `category` di `barcodeDiscrepancies`.
+   - *Catatan:* Barang yang baru `laku` hari ini tetap mempertahankan `.webp` selama jendela arsip (30 hari) agar `syncDesktopVoid` tidak kehilangan foto saat pembatalan faktur; **di UI web foto langsung disembunyikan begitu `location` bernilai `laku` atau `mutasi`**.
 
 3. **Frontend Vue (`src/`):**
-   - `src/services/catalog-index-service.js` [BARU]: Mengelola cache IndexedDB (`details-base` + `loc-base` + `catalogDeltas` + delta `barcodes`), cooldown 2 menit, dan helper pencarian lokal cepat serta pembentuk URL foto.
-   - [ManajemenStokView.vue](../src/views/inventory/ManajemenStokView.vue): Menambah panel/tab **Cari Barang** di area Manajemen Stok (jika `isBarcodeEnabled`), mendukung filter lokasi (`brankas`, `posting`, `barang-display`, semua aktif), pencarian teks, filter kadar, range berat, size, dan klik preview gambar besar.
-   - [BarcodeRincianModal.vue](../src/components/inventory/BarcodeRincianModal.vue): Menggabungkan daftar barcode dari `loadCategoryBarcodes` dengan rincian dari `catalog-index-service.js` di memori browser -> menambah kolom thumbnail (`loading="lazy"`), nama barang, berat, kadar, dan size tanpa ekstra query Firestore.
+   - [catalog-index-service.js](../src/services/catalog-index-service.js) & [catalog-search.js](../src/utils/catalog-search.js): Mengelola cache IndexedDB (`floors` + `archives`), cooldown 5 menit, resolusi lazy shard arsip bulanan, dan filter multi-atribut.
+   - [ManajemenStokView.vue](../src/views/inventory/ManajemenStokView.vue) & [CatalogSearchPanel.vue](../src/components/inventory/barcode-tracking/CatalogSearchPanel.vue): Menampilkan tab/tombol **Cari Barang** sesuai hak akses `catalogAccessUsers` (yang diatur Supervisor di [PengaturanManajemenStokView.vue](../src/views/pengaturan/PengaturanManajemenStokView.vue)).
+   - [BarcodeRincianModal.vue](../src/components/inventory/BarcodeRincianModal.vue): Menggabungkan daftar barcode lokal dengan detail katalog (jika `canViewCatalogDetails`), tombol **Sinkronkan Data** (`Supervisor` & `Admin`, sinkronisasi `quantity` + `details` subtype), **Muat Langsung Server** khusus `Supervisor`, serta label lokasi terpadu lewat [formatLocationLabel](../src/services/inventory-setting-service.js).
+   - [StockOpname.vue](../src/components/inventory/barcode-tracking/StockOpname.vue) & [DiscrepancyDashboard.vue](../src/components/inventory/barcode-tracking/DiscrepancyDashboard.vue): `StockOpname` memanfaatkan `loc-base` lokal + varian lokasi kanonikal tanpa 4-field query ekstra (`firestore.indexes.json` diperbarui); resolusi selisih desktop dijalankan atomik via `runTransaction` lengkap dengan `barcodeMutationLogs` dan penanda `markCatalogLocDirty`.
 
 ---
 
@@ -377,7 +390,8 @@ Karena seluruh path Storage dan koleksi Firestore dipisah per `floors/{floorId}/
    - `node sync-catalog-details.cjs L2 --target-floor=TEST_L2 --backfill --limit=100 --once`
 3. Buka aplikasi Vue (`npm run dev` dengan parameter dev arah katalog `TEST_L2`) secara bersamaan dari **3–4 browser/profil** (`Chrome`, `Chrome Incognito`, `Edge`, atau browser PC lain via IP LAN):
    - **Test Cold Sync & CORS Asli:** Pastikan download `.json.gz` dari Storage berhasil tanpa blokir CORS dan tersimpan di **IndexedDB**.
-   - **Test Warm Refresh & Cooldown:** Buka-tutup modal dan filter berkali-kali dalam cooldown 2 menit -> pantau tab Network DevTools bahwa **0 unduh ulang `.json.gz`** dan **0 query berulang ke Firestore**.
+   - **Test Warm Refresh & Cooldown:** Buka-tutup modal dan filter berkali-kali dalam cooldown **5 menit** -> pantau tab Network DevTools bahwa **0 unduh ulang `.json.gz`** dan **0 query berulang ke Firestore**.
+   - **Test Akses Gating & Lazy Archive:** Login sebagai akun non-berizin -> verifikasi tab **Cari Barang** tersembunyi dan Network tidak mengunduh `details-base.json.gz`/`details-archive-*.json.gz`; lalu login sebagai Supervisor / akun berizin dan buka riwayat item non-aktif di `MutationLog`/`HistoryModal` -> pastikan shard `details-archive-YYYY-MM.json.gz` termuat sesuai bulan.
    - **Test Search Akurasi & Performa:** Cari kombinasi *"CINCIN" + lokasi "Stok Brankas" + kadar "37.5" + size "15" + berat "1.0 - 1.5"* serta cek item yang kolom `Pabrik`/fotonya kosong tetap aman tampil.
    - **Test Aktif-Only, `laku`, `void`, & Edit Foto:** Simulasikan 1 barcode test menjadi `laku` di `TEST_L2` -> pastikan foto langsung diblokir di UI; uji kembalikan (`void`) -> foto tampil lagi; lalu ubah 1 foto test & jalankan `--once` untuk memastikan `pv` naik dan Disk Cache browser memperbarui foto.
    - **Test Putus Koneksi & Cleanup:** Simulasikan koneksi terputus di tengah cycle (pastikan `lastPrimary` tidak lompat), lalu setelah tes selesai jalankan `node sync-catalog-details.cjs L2 --target-floor=TEST_L2 --cleanup-test` agar seluruh data `floors/TEST_L2` terhapus bersih.
@@ -385,7 +399,7 @@ Karena seluruh path Storage dan koleksi Firestore dipisah per `floors/{floorId}/
 ### Gerbang 3: Pre-Flight & Rollout Bertahap di `M3200` (Sebelum Full Rollout)
 1. Uji langsung di `M3200` dengan `node sync-catalog-details.cjs L2 --dry-run --limit=50` untuk memastikan path drive lokal (`D:\FotoBarangJanganDihapus(Atas)` & `Bawah`) terbaca mulus dan binary `sharp` kompatibel dengan OS Server `M3200`.
 2. Eksekusi **Backfill `L2` (Atas) terlebih dahulu** di luar jam sibuk toko (`--backfill --once`) -> cek hasil di web dari 2–3 PC staf dan pantau Firebase Console Usage selama 24 jam.
-3. Lanjutkan **Backfill `L1` (Bawah)**, lalu daftarkan NSSM services `MelatiCatalogL1` dan `MelatiCatalogL2` di `C:\Sync\`.
+3. Lanjutkan **Backfill `L1` (Bawah)**, lalu daftarkan NSSM services `MelatiCatalogL1` dan `MelatiCatalogL2` (pastikan `.env` berisi path foto lokal serta `serviceAccountKey.json` tersedia di folder worker katalog, dan `SYNC_API_KEY` terpasang di `.env` folder worker kasir `MelatiSyncL1`/`MelatiSyncL2`).
 
 ---
 
@@ -395,7 +409,7 @@ Karena seluruh path Storage dan koleksi Firestore dipisah per `floors/{floorId}/
 | :--- | :--- | :--- |
 | **Bucket Storage belum dipasang CORS** | Gagal fetch `details-base.json.gz` dari web (hanya `<img>` yang jalan) | Sertakan skrip setup CORS 1x pakai `firebase-admin` `bucket.setCorsConfiguration` sebelum rollout UI |
 | **Native binary `sharp` gagal di Windows Server M3200** | Worker crash saat start di `M3200` | Uji `--dry-run --limit=10` di `M3200` sebelum daftar NSSM; pastikan versi Node.js LTS kompatibel |
-| **Barang baru belum terscan ke web vs belum ter-sync dari desktop** | Jeda 5–10 menit sebelum nama/foto barang baru muncul di web | Tampilkan info *"Menunggu sync detail desktop"* bila barcode baru ada di `barcodes` tapi belum masuk `catalogDeltas`, plus tombol refresh delta |
+| **Barang baru belum terscan ke web vs belum ter-sync dari desktop** | Jeda ~5 menit sebelum nama/foto barang baru muncul di web | Tampilkan info *"Menunggu sync detail desktop"* bila barcode baru ada di `barcodes` tapi belum masuk `catalogDeltas`, plus tombol refresh delta |
 | **Nomor seri `ID Barang` dipakai ulang di desktop** | Detail lama menimpa detail baru | Backfill dan lookup MySQL selalu menggunakan `MAX(Primary)` per `ID Barang` |
 | **Koneksi internet toko putus sementara** | Upload foto/delta gagal pada cycle berjalan | Watermark `lastPrimary` dan checksum state JSON lokal **hanya di-update setelah upload Firestore & Storage sukses**; item gagal otomatis terulang pada cycle berikutnya |
 | **Kredensial `serviceAccountKey.json` bocor ke Git** | Akses penuh Admin Firebase terekspos | Masukkan `sync-agent/serviceAccountKey.json`, `sync-agent/*.json` state, dan `_dry_run_out/` ke `.gitignore` pada langkah pertama sebelum pembuatan skrip |

@@ -414,31 +414,29 @@
               </div>
             </div>
 
-            <!-- Hak Akses Laporan Selisih -->
-            <div class="card border-0 shadow-sm mb-3">
+            <!-- Hak Akses Fitur Khusus (Laporan Selisih & Cari Detail Barang) -->
+            <div v-for="sec in accessSections" :key="sec.field" class="card border-0 shadow-sm mb-3">
               <div class="card-header bg-white border-0 py-3">
                 <h6 class="mb-0 fw-bold d-flex align-items-center gap-2">
-                  <i class="bi bi-shield-lock text-warning"></i>
-                  <span>Akses Laporan Selisih</span>
+                  <i :class="sec.iconClass"></i>
+                  <span>{{ sec.title }}</span>
                 </h6>
               </div>
               <div class="card-body pt-0 text-start">
-                <p class="small text-muted mb-2">
-                  Supervisor memiliki akses penuh secara default. Pilih user lain yang diberikan izin khusus untuk mengakses tab Laporan Selisih:
-                </p>
+                <p class="small text-muted mb-2">{{ sec.description }}</p>
                 <div v-if="usersList.length === 0" class="text-muted small py-2">
                   Tidak ada user lain terdaftar di lantai ini.
                 </div>
                 <div v-else class="user-access-list border rounded p-2 bg-light" style="max-height: 200px; overflow-y: auto;">
-                  <div v-for="user in usersList" :key="user.username" class="form-check mb-1">
+                  <div v-for="user in usersList" :key="`${sec.field}-${user.username}`" class="form-check mb-1">
                     <input
                       class="form-check-input"
                       type="checkbox"
-                      :id="`access-${user.username}`"
+                      :id="`${sec.idPrefix}-${user.username}`"
                       :value="user.username"
-                      v-model="form.discrepancyAccessUsers"
+                      v-model="form[sec.field]"
                     />
-                    <label class="form-check-label small fw-semibold text-dark" :for="`access-${user.username}`">
+                    <label class="form-check-label small fw-semibold text-dark" :for="`${sec.idPrefix}-${user.username}`">
                       {{ user.displayName }} <span class="text-muted small">({{ user.role }})</span>
                     </label>
                   </div>
@@ -517,28 +515,6 @@
             </div>
           </div>
 
-          <div class="card border-0 shadow-sm mb-3">
-            <div class="card-header">
-              <h6 class="mb-0 fw-semibold">Kontrol Input & Aksi Display</h6>
-            </div>
-            <div class="card-body">
-              <div class="form-check form-switch mb-2">
-                <input
-                  class="form-check-input"
-                  type="checkbox"
-                  id="switchAllowDisplayManual"
-                  v-model="form.allowDisplayManualUpdate"
-                />
-                <label class="form-check-label fw-semibold" for="switchAllowDisplayManual">
-                  Izinkan Update Manual Display
-                </label>
-              </div>
-              <small class="text-muted d-block">
-                Jika dinonaktifkan (default), kolom 'Aksi' (tombol update manual) di tabel Manajemen Stok disembunyikan agar jumlah fisik display selalu identik dengan barcode fisik riil.
-              </small>
-            </div>
-          </div>
-
           <div class="card border-0 shadow-sm">
             <div class="card-body">
               <div class="meta-info mb-3">
@@ -602,6 +578,25 @@ const isSupervisor = computed(() => {
   return auth.userRole?.toLowerCase() === "supervisor";
 });
 
+const accessSections = [
+  {
+    field: "discrepancyAccessUsers",
+    idPrefix: "access",
+    title: "Akses Laporan Selisih",
+    iconClass: "bi bi-shield-lock text-warning",
+    description:
+      "Supervisor memiliki akses penuh secara default. Pilih user lain yang diberikan izin khusus untuk mengakses tab Laporan Selisih:",
+  },
+  {
+    field: "catalogAccessUsers",
+    idPrefix: "catalog-access",
+    title: "Akses Cari & Detail Barang",
+    iconClass: "bi bi-search text-primary",
+    description:
+      "Supervisor memiliki akses penuh secara default. Pilih user lain yang diizinkan mengakses tab Cari Barang serta rincian detail & foto barcode:",
+  },
+];
+
 const form = reactive({
   cards: [],
   tableRows: [],
@@ -614,8 +609,8 @@ const form = reactive({
   colorTypes: [],
   halaTypes: [],
   barcodeEnabled: false,
-  allowDisplayManualUpdate: false,
   discrepancyAccessUsers: [],
+  catalogAccessUsers: [],
   lastUpdated: null,
   updatedBy: "System",
 });
@@ -659,9 +654,11 @@ function applySettings(data = {}) {
   form.colorTypes = normalized.colorTypes.map((c) => ({ ...c }));
   form.halaTypes = normalized.halaTypes.map((h) => ({ ...h }));
   form.barcodeEnabled = !!normalized.barcodeEnabled;
-  form.allowDisplayManualUpdate = !!normalized.allowDisplayManualUpdate;
   form.discrepancyAccessUsers = Array.isArray(normalized.discrepancyAccessUsers)
     ? [...normalized.discrepancyAccessUsers]
+    : [];
+  form.catalogAccessUsers = Array.isArray(normalized.catalogAccessUsers)
+    ? [...normalized.catalogAccessUsers]
     : [];
   form.lastUpdated = normalized.lastUpdated;
   form.updatedBy = normalized.updatedBy;
@@ -802,8 +799,8 @@ function getPayload() {
       label: String(h.label || "").trim(),
     })),
     barcodeEnabled: !!form.barcodeEnabled,
-    allowDisplayManualUpdate: !!form.allowDisplayManualUpdate,
     discrepancyAccessUsers: Array.isArray(form.discrepancyAccessUsers) ? form.discrepancyAccessUsers.map(String) : [],
+    catalogAccessUsers: Array.isArray(form.catalogAccessUsers) ? form.catalogAccessUsers.map(String) : [],
   };
 }
 

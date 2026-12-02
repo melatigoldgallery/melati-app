@@ -1,14 +1,22 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  applyRecentDeletedToMaps,
   buildCatalogItems,
+  collectArchiveCandidateMonths,
+  filterBarcodesFromLocsMap,
   formatKadar,
   formatWeight,
   getBarcodePhotoUrl,
   getCatalogFilterOptions,
+  hasFeatureUserAccess,
   kadarPercentToKarat,
   matchesRincianSearch,
+  resolveCatalogSyncPlan,
   resolveSyncedLastCheckedAt,
+  resolveTupleLastUpdatedMs,
+  reconcileCategoryDetailsCounts,
+  applyCategoryDecrementUpdate,
   searchCatalogItems,
   summarizeCatalogResults,
 } from "../src/utils/catalog-search.js";
@@ -210,4 +218,124 @@ test("resolveSyncedLastCheckedAt honors newer stored check only when IDB base ex
     8000
   );
   assert.equal(resolveSyncedLastCheckedAt({ lastCheckedAt: -1, locVersion: "v1" }, "bad"), 0);
+});
+
+test("filterBarcodesFromLocsMap supports 3/4-element tuples, location aliases, and updatedSec timestamps", () => {
+  const locs = {
+    "KM-2": ["display", "KALUNG", "BIRU", 1796000100],
+    "KM-1": ["barang-display", "KALUNG", "PUTIH"],
+    "CM-1": ["barang-display", "CINCIN", null, 1796000200],
+  };
+
+  const rows = filterBarcodesFromLocsMap(locs, "KALUNG", ["barang-display", "display"], 1796000000000);
+  assert.deepEqual(
+    rows.map((r) => [r.barcode, r.location, r.detailType, r.lastUpdated]),
+    [
+      ["KM-1", "barang-display", "PUTIH", 1796000000000],
+      ["KM-2", "barang-display", "BIRU", 1796000100000],
+    ]
+  );
+  assert.equal(resolveTupleLastUpdatedMs(["brankas", "CINCIN", null, 1234], 9999), 1234000);
+  assert.equal(resolveTupleLastUpdatedMs(["brankas", "CINCIN", null], 9999), 9999);
+});
+
+test("applyRecentDeletedToMaps removes deleted keys newer than sinceMs and tracks maxDeletedMs", () => {
+  const locs = { "C-1": ["barang-display", "CINCIN", null], "C-2": ["brankas", "CINCIN", null] };
+  const details = { "C-1": { n: "A" }, "C-2": { n: "B" } };
+
+  const res = applyRecentDeletedToMaps(
+    locs,
+    details,
+    { "C-1": 2000, "C-2": 900 },
+    1000
+  );
+  assert.equal(res.removedCount, 2);
+  assert.equal(res.maxDeletedMs, 2000);
+  assert.equal(locs["C-1"], undefined);
+  assert.equal(details["C-1"], undefined);
+  assert.ok(locs["C-2"]);
+});
+
+test("collectArchiveCandidateMonths resolves WITA months and month boundaries", () => {
+  // Dec 1, 2026 02:30 WITA = Nov 30, 2026 18:30 UTC -> boundary day <= 3 includes 2026-11
+  const boundaryMs = Date.UTC(2026, 10, 30, 18, 30, 0);
+  const candidates = collectArchiveCandidateMonths([boundaryMs], ["2026-12", "2026-11", "2026-10"]);
+  assert.deepEqual(candidates, ["2026-12", "2026-11"]);
+
+  // Empty hints fallback
+  const fallback = collectArchiveCandidateMonths([], ["2026-11", "2026-10"], Date.UTC(2026, 10, 15, 5, 0, 0));
+  assert.deepEqual(fallback, ["2026-11"]);
+});
+
+test("hasFeatureUserAccess allows supervisor by default and checks allowlist case-insensitively", () => {
+  assert.equal(hasFeatureUserAccess([], "supervisor", { username: "budi" }), true);
+  assert.equal(hasFeatureUserAccess([], "staff", { username: "supervisor" }), true);
+  assert.equal(hasFeatureUserAccess([], "admin", { username: "kasir1" }), false);
+  assert.equal(hasFeatureUserAccess(["Kasir1"], "staff", { username: "kasir1" }), true);
+  assert.equal(hasFeatureUserAccess(["admin@melati.id"], "admin", { username: "other", email: "Admin@Melati.id" }), true);
+  assert.equal(hasFeatureUserAccess(["kasir1"], "staff", null), false);
+});
+
+test("resolveCatalogSyncPlan skips details when disallowed and catches up when permitted", () => {
+  const nowMs = 1_000_000;
+  const cooldownMs = 5 * 60 * 1000;
+
+  // Unauthorized first sync runs location sync only without detail payload
+  assert.deepEqual(
+    resolveCatalogSyncPlan({ lastCheckedAt: 0, lastDetailsCheckedAt: 0 }, { syncDetails: false, nowMs, cooldownMs }),
+    { shouldSync: true, effectiveSyncDetails: false }
+  );
+
+  // Subsequent unauthorized call within cooldown skips everything
+  assert.deepEqual(
+    resolveCatalogSyncPlan({ lastCheckedAt: nowMs - 60_000, lastDetailsCheckedAt: 0 }, { syncDetails: false, nowMs, cooldownMs }),
+    { shouldSync: false, effectiveSyncDetails: false }
+  );
+
+  // Authorized user on same browser triggers immediate details catchup
+  assert.deepEqual(
+    resolveCatalogSyncPlan({ lastCheckedAt: nowMs - 60_000, lastDetailsCheckedAt: 0 }, { syncDetails: true, nowMs, cooldownMs }),
+    { shouldSync: true, effectiveSyncDetails: true }
+  );
+
+  // Event-driven barcode delta within cooldown syncs locations without re-querying catalogDeltas
+  assert.deepEqual(
+    resolveCatalogSyncPlan(
+      { lastCheckedAt: nowMs - 60_000, lastDetailsCheckedAt: nowMs - 60_000 },
+      { needsEventSync: true, syncDetails: true, nowMs, cooldownMs }
+    ),
+    { shouldSync: true, effectiveSyncDetails: false }
+  );
+});
+
+test("reconcileCategoryDetailsCounts reconciles subtype counts and preserves exact totalCount", () => {
+  assert.deepEqual(
+    reconcileCategoryDetailsCounts(10, { HIJAU: 3, BIRU: 2, PUTIH: 5, PINK: 0, KUNING: 0 }),
+    { HIJAU: 3, BIRU: 2, PUTIH: 5, PINK: 0, KUNING: 0 }
+  );
+
+  assert.deepEqual(
+    reconcileCategoryDetailsCounts(7, { KA: 2, LA: 3, AN: 0 }),
+    { KA: 2, LA: 3, AN: 0, LAINNYA: 2 }
+  );
+});
+
+test("applyCategoryDecrementUpdate decrements quantity, details, and prepends capped history", () => {
+  const { currentQty, newQty, updatedCategory } = applyCategoryDecrementUpdate(
+    { quantity: 10, details: { PUTIH: 6, KUNING: 4 }, history: [] },
+    {
+      count: 2,
+      detailCounts: { PUTIH: 2 },
+      petugas: "Supervisor",
+      keterangan: "Resolusi Selisih",
+      origin: "posting",
+      destination: "laku",
+      timestampIso: "2026-12-03T00:00:00.000Z",
+    }
+  );
+  assert.equal(currentQty, 10);
+  assert.equal(newQty, 8);
+  assert.deepEqual(updatedCategory.details, { PUTIH: 4, KUNING: 4 });
+  assert.equal(updatedCategory.history[0].quantity, 2);
+  assert.equal(updatedCategory.history[0].origin, "posting");
 });

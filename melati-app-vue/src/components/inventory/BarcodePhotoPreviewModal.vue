@@ -63,13 +63,21 @@
                 <i class="bi bi-image"></i>
               </div>
               <p class="preview-empty-title">
-                {{ renderedItem.isInactive ? "Foto Disembunyikan" : "Belum Ada Foto" }}
+                {{
+                  renderedItem.isArchived
+                    ? "Foto Diarsipkan"
+                    : renderedItem.isInactive
+                      ? "Foto Disembunyikan"
+                      : "Belum Ada Foto"
+                }}
               </p>
               <p class="preview-empty-sub">
                 {{
-                  renderedItem.isInactive
-                    ? "Barang berstatus terjual atau mutasi keluar."
-                    : "Foto belum tersedia untuk barcode ini."
+                  renderedItem.isArchived
+                    ? "Data arsip — foto dihapus untuk efisiensi."
+                    : renderedItem.isInactive
+                      ? "Barang berstatus terjual atau mutasi keluar."
+                      : "Foto belum tersedia untuk barcode ini."
                 }}
               </p>
             </div>
@@ -304,7 +312,7 @@ watch(
 
 const canShowPhoto = computed(() => {
   const target = renderedItem.value;
-  if (!target || target.isInactive) return false;
+  if (!target || target.isInactive || target.isArchived) return false;
   if (target.location && !isActiveLocation(target.location)) return false;
   return Boolean(target.photoUrl) && !imgFailed.value;
 });

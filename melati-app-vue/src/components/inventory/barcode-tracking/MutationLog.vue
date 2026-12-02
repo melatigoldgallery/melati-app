@@ -125,7 +125,24 @@
                     </button>
                   </template>
                   <template v-else>
-                    {{ log.barcode }}
+                    <button
+                      v-if="canViewCatalogDetails"
+                      type="button"
+                      class="btn btn-link btn-sm p-0 monospace fw-bold text-primary text-decoration-none d-inline-flex align-items-center gap-1 align-baseline text-nowrap"
+                      :disabled="!getSingleLogBarcode(log) || openingSingleBarcode === getSingleLogBarcode(log)"
+                      title="Lihat rincian & pratinjau barang"
+                      @click="openSingleBarcodePreview(log)"
+                    >
+                      <span>{{ getSingleLogBarcode(log) || "-" }}</span>
+                      <span
+                        v-if="openingSingleBarcode && openingSingleBarcode === getSingleLogBarcode(log)"
+                        class="spinner-border spinner-border-sm"
+                        style="width: 0.7rem; height: 0.7rem;"
+                        role="status"
+                        aria-hidden="true"
+                      ></span>
+                    </button>
+                    <span v-else>{{ getSingleLogBarcode(log) || "-" }}</span>
                   </template>
                 </td>
                 <td>
@@ -229,11 +246,17 @@
 
     <!-- Modal Detail Bulk Barcode (Teleported to body) -->
     <Teleport to="body">
-      <BulkDetailModal ref="bulkDetailModalRef" />
+      <BulkDetailModal ref="bulkDetailModalRef" :active-floor="auth.activeFloor" :can-view-details="canViewCatalogDetails" />
+
+      <BarcodePhotoPreviewModal
+        v-if="canViewCatalogDetails"
+        :item="previewTarget === 'table' ? previewItem : null"
+        @close="closePreviewModal"
+      />
 
       <!-- Modal Timeline Lacak Barcode (Teleported to body) -->
       <div class="modal fade" id="timelineModal" tabindex="-1" aria-hidden="true" ref="timelineModalRef">
-        <div class="modal-dialog modal-dialog-centered modal-md">
+        <div class="modal-dialog modal-dialog-centered" style="max-width: 580px;">
           <div class="modal-content border-0 shadow-lg rounded-4 overflow-hidden">
             <div class="modal-header py-3 bg-gradient-primary text-white border-0">
               <h6 class="modal-title fw-bold d-flex align-items-center gap-2">
@@ -242,10 +265,99 @@
               </h6>
               <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
-            <div class="modal-body p-4 bg-light-subtle custom-scrollbar" style="max-height: 500px; overflow-y: auto;">
-              <div class="text-center mb-4">
+            <div class="modal-body p-4 bg-light-subtle custom-scrollbar" style="max-height: 75vh; overflow-y: auto;">
+              <div class="text-center mb-3">
                 <span class="text-muted small d-block mb-1">KODE BARCODE</span>
                 <h4 class="text-primary monospace fw-bold mb-0">{{ searchedBarcode }}</h4>
+              </div>
+
+              <!-- Kartu Ringkasan Barang -->
+              <div v-if="searchedBarcode && canViewCatalogDetails" class="card border border-light-subtle shadow-sm rounded-3 mb-4 bg-white">
+                <div class="card-body p-3">
+                  <div class="d-flex gap-3 align-items-start">
+                    <div class="flex-shrink-0">
+                      <img
+                        v-if="timelineItemSummary.photoUrl && !brokenTimelinePhoto"
+                        :src="timelineItemSummary.photoUrl"
+                        :alt="timelineItemSummary.detail.n || searchedBarcode"
+                        class="rounded-3 border timeline-item-thumb"
+                        style="cursor: pointer;"
+                        @click="openTimelineItemPreview"
+                        @error="brokenTimelinePhoto = true"
+                      />
+                      <div
+                        v-else
+                        class="rounded-3 border bg-light text-secondary d-flex flex-column align-items-center justify-content-center timeline-item-thumb"
+                        :title="timelineItemSummary.isArchived ? 'Foto diarsipkan (>30 hari)' : timelineItemSummary.isInactive ? 'Foto disembunyikan' : 'Belum ada foto'"
+                      >
+                        <i :class="timelineItemSummary.isArchived ? 'bi bi-archive fs-5' : timelineItemSummary.isInactive ? 'bi bi-bag-check fs-5' : 'bi bi-image fs-5'"></i>
+                      </div>
+                    </div>
+
+                    <div class="flex-grow-1 min-w-0">
+                      <div class="d-flex align-items-center flex-wrap gap-1 mb-1">
+                        <span v-if="timelineItemSummary.category" class="badge bg-primary-subtle text-primary border border-primary-subtle" style="font-size: 0.7rem;">
+                          {{ timelineItemSummary.category }}
+                        </span>
+                        <span
+                          v-if="timelineItemSummary.currentLoc"
+                          class="badge border"
+                          :class="timelineItemSummary.isInactive ? 'bg-danger-subtle text-danger border-danger-subtle' : 'bg-success-subtle text-success border-success-subtle'"
+                          style="font-size: 0.7rem;"
+                        >
+                          {{ getSubDocLabel(timelineItemSummary.currentLoc) }}
+                        </span>
+                        <span v-if="timelineItemSummary.isArchived" class="badge bg-secondary-subtle text-secondary border" style="font-size: 0.68rem;">
+                          Arsip
+                        </span>
+                      </div>
+
+                      <div class="fw-bold text-dark small mb-2" style="line-height: 1.35;">
+                        {{ timelineItemSummary.detail.n || (resolvingTimelineDetail ? "Memuat rincian barang..." : "Rincian barang belum tersedia") }}
+                      </div>
+
+                      <div class="row g-1 small text-secondary" style="font-size: 0.76rem;">
+                        <div class="col-6">
+                          <span>Berat EK:</span> <strong class="text-dark">{{ formatWeight(timelineItemSummary.detail.b) }}</strong>
+                        </div>
+                        <div v-if="timelineItemSummary.detail.ep > 0" class="col-6">
+                          <span>Berat EP:</span> <strong class="text-dark">{{ formatWeight(timelineItemSummary.detail.ep) }}</strong>
+                        </div>
+                        <div class="col-6">
+                          <span>Kadar:</span> <strong class="text-dark">{{ formatKadar(timelineItemSummary.detail.k) }}</strong>
+                        </div>
+                        <div class="col-6">
+                          <span>Size:</span> <strong class="text-dark">{{ timelineItemSummary.detail.s || "-" }}</strong>
+                        </div>
+                        <div class="col-6">
+                          <span>Pabrik:</span> <strong class="text-dark">{{ timelineItemSummary.detail.p || "-" }}</strong>
+                        </div>
+                        <div class="col-6">
+                          <span>Nota Reg:</span> <strong class="text-dark monospace">{{ timelineItemSummary.detail.nr || "-" }}</strong>
+                        </div>
+                      </div>
+
+                      <div class="d-flex align-items-center flex-wrap gap-2 mt-2 pt-2 border-top border-light">
+
+                        <button
+                          v-if="!timelineItemSummary.detail.hasDetail && remainingOlderMonthsCount > 0"
+                          type="button"
+                          class="btn btn-outline-secondary btn-xs rounded-pill px-2.5 py-1 d-inline-flex align-items-center gap-1"
+                          :disabled="searchingOlderArchive || resolvingTimelineDetail"
+                          @click="searchOlderTimelineArchive"
+                        >
+                          <span v-if="searchingOlderArchive" class="spinner-border spinner-border-sm" style="width: 0.7rem; height: 0.7rem;" role="status"></span>
+                          <i v-else class="bi bi-archive"></i>
+                          <span>Cari di Arsip Lebih Lama</span>
+                        </button>
+                      </div>
+
+                      <div v-if="!timelineItemSummary.detail.hasDetail && searchedOlderArchive && remainingOlderMonthsCount === 0" class="text-muted mt-1" style="font-size: 0.72rem;">
+                        Detail tidak ditemukan pada arsip bulan tersedia.
+                      </div>
+                    </div>
+                  </div>
+                </div>
               </div>
 
               <div v-if="sortedLogsForTimeline.length === 0" class="text-center py-4 text-muted small">
@@ -305,6 +417,11 @@
             </div>
           </div>
         </div>
+        <BarcodePhotoPreviewModal
+          v-if="canViewCatalogDetails"
+          :item="previewTarget === 'timeline' ? previewItem : null"
+          @close="closePreviewModal"
+        />
       </div>
     </Teleport>
   </div>
@@ -320,8 +437,23 @@ import { Modal } from "bootstrap";
 import BulkDetailModal from "./BulkDetailModal.vue";
 import Swal from "sweetalert2";
 import { revertMutationLog } from "@/services/barcode-service";
-import { subscribeInventorySettings } from "@/services/inventory-setting-service";
+import { formatLocationLabel, subscribeInventorySettings } from "@/services/inventory-setting-service";
 import { verifyInputBaruPassword } from "@/services/inventory-service";
+import {
+  catalogRevision,
+  getCatalogDetailAny,
+  getCatalogLocationEntry,
+  isActiveLocation,
+  resolveBarcodePhotoUrl,
+  resolveCatalogDetailsForBarcodes,
+  syncCatalogIndex,
+} from "@/services/catalog-index-service";
+import { formatKadar, formatWeight, normalizeDetailRecord, toMillisSafe } from "@/utils/catalog-search";
+import BarcodePhotoPreviewModal from "@/components/inventory/BarcodePhotoPreviewModal.vue";
+
+const props = defineProps({
+  canViewDetails: { type: Boolean, default: false },
+});
 
 const auth = useAuthStore();
 const { toast, error: showError, confirm } = useAlert();
@@ -330,6 +462,7 @@ const isSupervisor = computed(() => {
   const username = String(auth.user?.username || auth.user?.displayName || "").trim().toLowerCase();
   return role === "supervisor" || username === "supervisor";
 });
+const canViewCatalogDetails = computed(() => props.canViewDetails || isSupervisor.value);
 const revertingLogId = ref("");
 
 async function handleRevertLog(logId) {
@@ -444,6 +577,154 @@ const bulkDetailModalRef = ref(null);
 const timelineModalRef = ref(null);
 let timelineModalInstance = null;
 
+const previewItem = ref(null);
+const previewTarget = ref("");
+const openingSingleBarcode = ref("");
+const resolvingTimelineDetail = ref(false);
+const searchingOlderArchive = ref(false);
+const searchedOlderArchive = ref(false);
+const remainingOlderMonthsCount = ref(0);
+const brokenTimelinePhoto = ref(false);
+
+function closePreviewModal() {
+  previewItem.value = null;
+  previewTarget.value = "";
+}
+
+function getSingleLogBarcode(log) {
+  const fromArray = Array.isArray(log?.barcodes) && log.barcodes.length === 1
+    ? (typeof log.barcodes[0] === "string" ? log.barcodes[0] : log.barcodes[0]?.barcode)
+    : "";
+  return String(log?.barcode || fromArray || "").trim().toUpperCase();
+}
+
+function buildPreviewPayload(barcode, { fallbackCat = "", fallbackLoc = "" } = {}) {
+  const floor = auth.activeFloor;
+  const rawDetail = getCatalogDetailAny(floor, barcode);
+  const detail = normalizeDetailRecord(rawDetail);
+  const locEntry = getCatalogLocationEntry(floor, barcode);
+  const currentLoc = locEntry ? locEntry[0] : fallbackLoc;
+  const isArchived = Boolean(rawDetail?.isArchived);
+  const isInactive = isArchived || (currentLoc ? !isActiveLocation(currentLoc) : false);
+  const photoUrl = isInactive ? "" : resolveBarcodePhotoUrl(floor, barcode, detail, currentLoc);
+  return {
+    barcode,
+    category: locEntry?.[1] || fallbackCat || "",
+    location: currentLoc,
+    locationLabel: getSubDocLabel(currentLoc),
+    isInactive,
+    isArchived,
+    photoUrl,
+    ...detail,
+  };
+}
+
+async function openSingleBarcodePreview(log) {
+  if (!canViewCatalogDetails.value) return;
+  const bc = getSingleLogBarcode(log);
+  if (!bc || !auth.activeFloor) return;
+  openingSingleBarcode.value = bc;
+  try {
+    await syncCatalogIndex(auth.activeFloor).catch(() => {});
+    const isInactiveLog = isStopLocation(log.destination);
+    const logMs = toMillisSafe(log.timestamp);
+    const isRecentActive = !isInactiveLog && logMs > 0 && Date.now() - logMs < 15 * 60 * 1000;
+    await resolveCatalogDetailsForBarcodes(auth.activeFloor, [bc], {
+      hintTimestamps: log.timestamp ? [log.timestamp] : [],
+      skipArchiveIfLikelyNew: isRecentActive,
+      isInactiveLog,
+    });
+    previewTarget.value = "table";
+    previewItem.value = buildPreviewPayload(bc, {
+      fallbackCat: log.category || "",
+      fallbackLoc: log.destination || "",
+    });
+  } finally {
+    openingSingleBarcode.value = "";
+  }
+}
+
+const timelineItemSummary = computed(() => {
+  catalogRevision.value;
+  const bc = searchedBarcode.value;
+  const list = sortedLogsForTimeline.value;
+  const newestLog = list.length > 0 ? list[list.length - 1] : null;
+  if (!bc || !canViewCatalogDetails.value) {
+    return {
+      detail: normalizeDetailRecord(null),
+      category: "",
+      currentLoc: "",
+      isArchived: false,
+      isInactive: false,
+      photoUrl: "",
+    };
+  }
+  const rawDetail = getCatalogDetailAny(auth.activeFloor, bc);
+  const detail = normalizeDetailRecord(rawDetail);
+  const locEntry = getCatalogLocationEntry(auth.activeFloor, bc);
+  const currentLoc = locEntry ? locEntry[0] : (newestLog?.destination || "");
+  const category = locEntry?.[1] || newestLog?.category || "";
+  const isArchived = Boolean(rawDetail?.isArchived);
+  const isInactive = isArchived || (currentLoc ? !isActiveLocation(currentLoc) : false);
+  const photoUrl = isInactive ? "" : resolveBarcodePhotoUrl(auth.activeFloor, bc, detail, currentLoc);
+  return { detail, category, currentLoc, isArchived, isInactive, photoUrl };
+});
+
+async function resolveTimelineItemDetail() {
+  if (!canViewCatalogDetails.value) return;
+  const bc = searchedBarcode.value;
+  if (!bc || !auth.activeFloor) return;
+  resolvingTimelineDetail.value = true;
+  searchedOlderArchive.value = false;
+  brokenTimelinePhoto.value = false;
+  try {
+    await syncCatalogIndex(auth.activeFloor).catch(() => {});
+    const list = sortedLogsForTimeline.value;
+    const newestLog = list.length > 0 ? list[list.length - 1] : null;
+    const isInactiveLog = newestLog ? isStopLocation(newestLog.destination) : false;
+    const newestMs = newestLog ? toMillisSafe(newestLog.timestamp) : 0;
+    const isRecentActive = !isInactiveLog && newestMs > 0 && Date.now() - newestMs < 15 * 60 * 1000;
+    const hintTimestamps = list.map((l) => l.timestamp).filter(Boolean);
+
+    const res = await resolveCatalogDetailsForBarcodes(auth.activeFloor, [bc], {
+      hintTimestamps,
+      skipArchiveIfLikelyNew: isRecentActive,
+      isInactiveLog,
+    });
+    remainingOlderMonthsCount.value = res.remainingOlderMonthsCount || 0;
+  } finally {
+    resolvingTimelineDetail.value = false;
+  }
+}
+
+async function searchOlderTimelineArchive() {
+  if (!canViewCatalogDetails.value) return;
+  const bc = searchedBarcode.value;
+  if (!bc || !auth.activeFloor) return;
+  searchingOlderArchive.value = true;
+  try {
+    const res = await resolveCatalogDetailsForBarcodes(auth.activeFloor, [bc], {
+      searchOlderMonths: true,
+    });
+    remainingOlderMonthsCount.value = res.remainingOlderMonthsCount || 0;
+    searchedOlderArchive.value = true;
+  } finally {
+    searchingOlderArchive.value = false;
+  }
+}
+
+function openTimelineItemPreview() {
+  const bc = searchedBarcode.value;
+  if (!bc || !canViewCatalogDetails.value) return;
+  const list = sortedLogsForTimeline.value;
+  const newestLog = list.length > 0 ? list[list.length - 1] : null;
+  previewTarget.value = "timeline";
+  previewItem.value = buildPreviewPayload(bc, {
+    fallbackCat: newestLog?.category || "",
+    fallbackLoc: newestLog?.destination || "",
+  });
+}
+
 function openBulkDetail(log) {
   bulkDetailModalRef.value?.show(log);
 }
@@ -453,6 +734,7 @@ function openTimelineModal() {
     timelineModalInstance = Modal.getOrCreateInstance(timelineModalRef.value);
   }
   timelineModalInstance?.show();
+  resolveTimelineItemDetail();
 }
 
 function getBarcodeOriginInLog(log, barcode) {
@@ -483,21 +765,7 @@ function getTimelineDotClass(log, isFirst) {
 }
 
 function getSubDocLabel(key) {
-  const map = {
-    'brankas': 'Stok Brankas',
-    'posting': 'Belum Posting',
-    'barang-display': 'Display',
-    'barang-rusak': 'Rusak',
-    'batu-lepas': 'Batu Lepas',
-    'manual': 'Manual',
-    'admin': 'Admin',
-    'DP': 'DP',
-    'lainnya': 'Lainnya',
-    'mutasi': 'Mutasi',
-    'laku': 'Terjual',
-    'sistem_baru': 'Awal Input'
-  };
-  return map[key] || key;
+  return formatLocationLabel(key);
 }
 
 function formatDate(value) {
@@ -796,5 +1064,11 @@ function clearSearch() {
 }
 .custom-select-clean:focus {
   background-color: #fff;
+}
+.timeline-item-thumb {
+  width: 64px;
+  height: 64px;
+  object-fit: cover;
+  background-color: #f8fafc;
 }
 </style>

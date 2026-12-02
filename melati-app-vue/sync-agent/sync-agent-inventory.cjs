@@ -4,6 +4,26 @@ const path = require('path');
 const axios = require('axios');
 const mysql = require('mysql2/promise');
 
+function loadLocalEnv() {
+    for (const candidate of [path.join(__dirname, '.env'), path.join(__dirname, '..', '.env')]) {
+        if (!fs.existsSync(candidate)) continue;
+        const lines = fs.readFileSync(candidate, 'utf8').split(/\r?\n/);
+        for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed || trimmed.startsWith('#')) continue;
+            const eqIdx = trimmed.indexOf('=');
+            if (eqIdx <= 0) continue;
+            const key = trimmed.slice(0, eqIdx).trim();
+            const val = trimmed.slice(eqIdx + 1).trim().replace(/^["']|["']$/g, '');
+            if (key && process.env[key] === undefined) {
+                process.env[key] = val;
+            }
+        }
+    }
+}
+
+loadLocalEnv();
+
 // ==========================================
 // 1. KONFIGURASI UTAMA & PARSING MULTI-LANTAI
 // ==========================================
@@ -29,8 +49,12 @@ const BASE_URL = process.env.SYNC_API_BASE_URL || `https://asia-southeast2-${PRO
 const WEBHOOK_SALES_URL = `${BASE_URL}/syncDesktopSales`;
 const WEBHOOK_VOID_URL = `${BASE_URL}/syncDesktopVoid`;
 
-// Token rahasia otentikasi API
-const SYNC_API_KEY = process.env.SYNC_API_KEY || 'MelatiSecretToken123';
+// Token rahasia otentikasi API (wajib diset via environment atau .env)
+const SYNC_API_KEY = String(process.env.SYNC_API_KEY || '').trim();
+if (!SYNC_API_KEY) {
+    console.error('[FATAL] SYNC_API_KEY belum diset di environment atau file .env!');
+    process.exit(1);
+}
 
 // File Penyimpan State Watermark
 const STATE_FILE = path.join(__dirname, `last_sync_state_inventory_${targetFloor}.json`);

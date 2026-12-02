@@ -623,6 +623,14 @@ import { db, rtdb } from "@/config/firebase";
 import { ref as dbRef, onValue, set, remove, get } from "firebase/database";
 import { useAuthStore } from "@/stores/auth";
 import { useAlert } from "@/composables/useAlert";
+import { getCanonicalLocationVariants } from "@/services/inventory-service";
+import { formatLocationLabel } from "@/services/inventory-setting-service";
+import {
+  syncCatalogIndex,
+  hasCatalogLocationIndex,
+  isDryRunCatalogMode,
+  getBarcodesByCategoryAndLocation,
+} from "@/services/catalog-index-service";
 import { Modal } from "bootstrap";
 import Swal from "sweetalert2";
 
@@ -767,33 +775,6 @@ const checkActiveSession = async () => {
   }
 };
 
-const saveSessionToCache = () => {
-  const key = getSessionCacheKey();
-  if (!key) return;
-  localStorage.setItem(key, JSON.stringify({
-    scanned: Array.from(scannedBarcodes.value),
-    lastUpdated: new Date().toISOString()
-  }));
-};
-
-const loadSessionFromCache = () => {
-  const key = getSessionCacheKey();
-  if (!key) return;
-  try {
-    const raw = localStorage.getItem(key);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed && Array.isArray(parsed.scanned)) {
-        scannedBarcodes.value = new Set(parsed.scanned);
-        return;
-      }
-    }
-  } catch (e) {
-    console.error("Failed to load opname cache", e);
-  }
-  scannedBarcodes.value = new Set();
-};
-
 const clearSessionCache = () => {
   const key = getSessionCacheKey();
   if (key) {
@@ -916,40 +897,42 @@ const startOpname = async (resumedReport = null) => {
   }
   
   try {
-    const cat = selectedCategory.value;
+    const cat = String(selectedCategory.value || "").trim().toUpperCase();
     const loc = selectedLocation.value;
-    const subType = selectedSubType.value || null;
+    const subType = selectedSubType.value ? String(selectedSubType.value).trim().toUpperCase() : null;
+    const locVariants = getCanonicalLocationVariants(loc);
+    const needSubtype = detailMode.value !== "default";
 
-    let q;
-    if (detailMode.value !== "default") {
-      q = query(
+    await syncCatalogIndex(auth.activeFloor, { syncDetails: false }).catch(() => {});
+
+    let items = [];
+    if (!isDryRunCatalogMode() && !hasCatalogLocationIndex(auth.activeFloor)) {
+      const q = query(
         collection(db, "floors", auth.activeFloor, "barcodes"),
         where("category", "==", cat),
-        where("location", "==", loc),
-        where("detailType", "==", subType),
-        orderBy("barcode", "asc")
+        where("location", "in", locVariants)
       );
-    } else {
-      q = query(
-        collection(db, "floors", auth.activeFloor, "barcodes"),
-        where("category", "==", cat),
-        where("location", "==", loc)
-      );
-    }
-
-    const snaps = await getDocs(q);
-    const items = [];
-    snaps.forEach((doc) => {
-      const data = doc.data();
-      items.push({
-        id: doc.id,
-        barcode: data.barcode || doc.id,
-        lastUpdated: data.lastUpdated || null
+      const snaps = await getDocs(q);
+      snaps.forEach((docSnap) => {
+        const data = docSnap.data() || {};
+        const dt = data.detailType ? String(data.detailType).trim().toUpperCase() : null;
+        if (needSubtype && dt !== subType) return;
+        items.push({
+          id: docSnap.id,
+          barcode: data.barcode || docSnap.id,
+          lastUpdated: data.lastUpdated || null
+        });
       });
-    });
-
-    if (detailMode.value === "default") {
       items.sort((a, b) => a.barcode.localeCompare(b.barcode));
+    } else {
+      const cached = getBarcodesByCategoryAndLocation(auth.activeFloor, cat, locVariants);
+      items = cached
+        .filter((it) => !needSubtype || (it.detailType || null) === subType)
+        .map((it) => ({
+          id: it.id,
+          barcode: it.barcode,
+          lastUpdated: it.lastUpdated || null
+        }));
     }
 
     registeredBarcodes.value = items;
@@ -1541,21 +1524,7 @@ function formatDate(value) {
 }
 
 function getSubDocLabel(key) {
-  const map = {
-    'brankas': 'Stok Brankas',
-    'posting': 'Belum Posting',
-    'barang-display': 'Display',
-    'barang-rusak': 'Rusak',
-    'batu-lepas': 'Batu Lepas',
-    'manual': 'Manual',
-    'admin': 'Admin',
-    'DP': 'DP',
-    'lainnya': 'Lainnya',
-    'mutasi': 'Mutasi',
-    'laku': 'Terjual',
-    'any': 'Mutasi Cepat'
-  };
-  return map[key] || key;
+  return formatLocationLabel(key, props.locations);
 }
 
 function getClassificationLabel(category, key) {

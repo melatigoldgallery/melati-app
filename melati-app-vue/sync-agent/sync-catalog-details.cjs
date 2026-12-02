@@ -43,6 +43,7 @@ function parseCliArgs(argv = process.argv.slice(2)) {
     once: false,
     cleanupTest: false,
     rebuildBase: false,
+    backfillArchive: false,
     checkEdits: false,
     limit: 0,
     concurrency: 8,
@@ -70,6 +71,7 @@ function parseCliArgs(argv = process.argv.slice(2)) {
     else if (flag === "--once") opts.once = true;
     else if (flag === "--cleanup-test") opts.cleanupTest = true;
     else if (flag === "--rebuild-base") opts.rebuildBase = true;
+    else if (flag === "--backfill-archive") opts.backfillArchive = true;
     else if (flag === "--check-edits") opts.checkEdits = true;
     else if (flag === "--limit") opts.limit = Math.max(0, parseInt(readVal(), 10) || 0);
     else if (flag === "--concurrency") opts.concurrency = Math.min(20, Math.max(1, parseInt(readVal(), 10) || 8));
@@ -96,10 +98,26 @@ function getWitaParts(date = new Date()) {
   const ss = String(shifted.getUTCSeconds()).padStart(2, "0");
   return {
     dateStr: `${yyyy}-${mm}-${dd}`,
+    monthStr: `${yyyy}-${mm}`,
     versionStr: `${yyyy}${mm}${dd}-${hh}${mi}${ss}`,
     hour: shifted.getUTCHours(),
     minute: shifted.getUTCMinutes(),
   };
+}
+
+function toEpochSeconds(val) {
+  const ms = toMillisSafe(val);
+  return ms > 0 ? Math.floor(ms / 1000) : 0;
+}
+
+function toMillisSafe(val) {
+  if (!val) return 0;
+  if (typeof val === "number") return Number.isFinite(val) ? val : 0;
+  if (typeof val.toMillis === "function") return val.toMillis();
+  if (typeof val.seconds === "number") return val.seconds * 1000;
+  if (val instanceof Date) return val.getTime();
+  const parsed = Date.parse(val);
+  return Number.isFinite(parsed) ? parsed : 0;
 }
 
 function formatNum(num) {
@@ -779,7 +797,7 @@ async function ensureLocBaseInitialized(opts, activeEntries, firebaseCtx) {
   const { versionStr } = getWitaParts(new Date(generatedAt));
   const locItems = {};
   for (const [barcode, entry] of activeEntries.entries()) {
-    locItems[barcode] = [entry.location, entry.category, entry.detailType];
+    locItems[barcode] = [entry.location, entry.category, entry.detailType, entry.updatedSec || 0];
   }
 
   const gzBuffer = zlib.gzipSync(
@@ -810,14 +828,207 @@ async function ensureLocBaseInitialized(opts, activeEntries, firebaseCtx) {
   console.log(`[LOC BASE INIT] loc-base.json.gz v${versionStr} (${Object.keys(locItems).length} item aktif) dibuat.`);
 }
 
+function getArchiveStateFilePath(targetFloor, monthStr, { dryRun = false, stateDir = "" } = {}) {
+  if (stateDir) {
+    return path.join(stateDir, `catalog_archive_state_${targetFloor}_${monthStr}.json`);
+  }
+  if (dryRun) {
+    return path.join(__dirname, "_dry_run_out", targetFloor, `catalog_archive_state_${targetFloor}_${monthStr}.json`);
+  }
+  return path.join(__dirname, `catalog_archive_state_${targetFloor}_${monthStr}.json`);
+}
+
+function loadArchiveState(archiveFile, targetFloor, monthStr) {
+  if (fs.existsSync(archiveFile)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(archiveFile, "utf8"));
+      if (parsed && typeof parsed === "object" && parsed.items && typeof parsed.items === "object") {
+        return {
+          floorId: parsed.floorId || targetFloor,
+          month: parsed.month || monthStr,
+          version: String(parsed.version || ""),
+          digest: String(parsed.digest || ""),
+          token: String(parsed.token || ""),
+          items: { ...parsed.items },
+        };
+      }
+    } catch (err) {
+      console.warn(`[ARCHIVE STATE WARN] Gagal baca ${archiveFile}:`, err.message);
+    }
+  }
+  return {
+    floorId: targetFloor,
+    month: monthStr,
+    version: "",
+    digest: "",
+    token: "",
+    items: {},
+  };
+}
+
+function toArchiveItemRecord(entry) {
+  const src = entry && entry.d && typeof entry.d === "object" ? entry.d : entry || {};
+  return {
+    n: String(src.n ?? "").trim(),
+    b: typeof src.b === "number" && Number.isFinite(src.b) ? src.b : null,
+    ep: typeof src.ep === "number" && Number.isFinite(src.ep) ? src.ep : 0,
+    k: typeof src.k === "number" && Number.isFinite(src.k) ? src.k : null,
+    s: String(src.s ?? "").trim(),
+    p: String(src.p ?? "").trim(),
+    nr: String(src.nr ?? "").trim(),
+  };
+}
+
+function computeArchiveDigest(itemsMap = {}) {
+  const sortedKeys = Object.keys(itemsMap || {}).sort();
+  const h = crypto.createHash("sha1");
+  for (const bc of sortedKeys) {
+    h.update(bc);
+    h.update("\t");
+    h.update(JSON.stringify(itemsMap[bc]));
+    h.update("\n");
+  }
+  return h.digest("hex");
+}
+
+function buildArchiveShardPayload(targetFloor, monthStr, itemsMap = {}, generatedAt = Date.now()) {
+  const { versionStr } = getWitaParts(new Date(generatedAt));
+  return {
+    version: versionStr,
+    floorId: targetFloor,
+    month: monthStr,
+    generatedAt,
+    items: itemsMap || {},
+  };
+}
+
+function getPreviousWitaMonth(date = new Date()) {
+  const shifted = new Date(date.getTime() + 8 * 60 * 60 * 1000);
+  const year = shifted.getUTCFullYear();
+  const monthIdx = shifted.getUTCMonth(); // 0-based
+  const prev = new Date(Date.UTC(year, monthIdx - 1, 1));
+  return `${prev.getUTCFullYear()}-${String(prev.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
+/**
+ * Sync pruned or backfilled inactive items into per-month immutable archive shards (SHA-1 zero-change suppressed).
+ */
+async function syncArchiveShards({
+  opts,
+  prunedByMonth = {},
+  activeBarcodeSet = null,
+  firebaseCtx = null,
+  stateDir = "",
+  nowMs = Date.now(),
+}) {
+  const targetFloor = opts.targetFloor;
+  const touchedMonths = new Set(
+    Object.entries(prunedByMonth)
+      .filter(([, map]) => map && Object.keys(map).length > 0)
+      .map(([m]) => m)
+  );
+
+  // Also check current & previous WITA month archive files if active items returned (void / --restore-inactive)
+  if (activeBarcodeSet instanceof Set && activeBarcodeSet.size > 0) {
+    const curMonth = getWitaParts(new Date(nowMs)).monthStr;
+    const prevMonth = getPreviousWitaMonth(new Date(nowMs));
+    for (const m of [curMonth, prevMonth]) {
+      const fPath = getArchiveStateFilePath(targetFloor, m, { dryRun: opts.dryRun, stateDir });
+      if (fs.existsSync(fPath)) touchedMonths.add(m);
+    }
+  }
+
+  if (touchedMonths.size === 0) {
+    return { uploadedMonths: [], removedFromArchive: 0 };
+  }
+
+  const changedMetaShards = {};
+  const uploadedMonths = [];
+  let removedFromArchive = 0;
+
+  for (const monthStr of [...touchedMonths].sort()) {
+    const archiveFile = getArchiveStateFilePath(targetFloor, monthStr, { dryRun: opts.dryRun, stateDir });
+    const archiveState = loadArchiveState(archiveFile, targetFloor, monthStr);
+
+    const incomingMap = prunedByMonth[monthStr] || {};
+    for (const [rawBc, entry] of Object.entries(incomingMap)) {
+      const bc = String(rawBc || "").trim().toUpperCase();
+      if (!bc) continue;
+      if (activeBarcodeSet instanceof Set && activeBarcodeSet.has(bc)) continue;
+      archiveState.items[bc] = toArchiveItemRecord(entry);
+    }
+
+    if (activeBarcodeSet instanceof Set && activeBarcodeSet.size > 0) {
+      for (const bc of Object.keys(archiveState.items)) {
+        if (activeBarcodeSet.has(bc)) {
+          delete archiveState.items[bc];
+          removedFromArchive++;
+        }
+      }
+    }
+
+    const nextDigest = computeArchiveDigest(archiveState.items);
+    if (nextDigest === archiveState.digest) {
+      continue;
+    }
+
+    const payload = buildArchiveShardPayload(targetFloor, monthStr, archiveState.items, nowMs);
+    const gzBuffer = zlib.gzipSync(Buffer.from(JSON.stringify(payload), "utf8"));
+    const storagePath = `floors/${targetFloor}/catalog/details-archive-${monthStr}.json.gz`;
+    const token = crypto.randomBytes(4).toString("hex");
+    const count = Object.keys(archiveState.items).length;
+
+    if (opts.dryRun) {
+      const dryOutDir = stateDir || path.join(__dirname, "_dry_run_out", targetFloor);
+      fs.mkdirSync(dryOutDir, { recursive: true });
+      fs.writeFileSync(path.join(dryOutDir, `details-archive-${monthStr}.json.gz`), gzBuffer);
+    } else if (firebaseCtx) {
+      await firebaseCtx.bucket.file(storagePath).save(gzBuffer, {
+        resumable: false,
+        contentType: "application/gzip",
+        metadata: {
+          cacheControl: "public, max-age=86400",
+          metadata: { firebaseStorageDownloadTokens: token },
+        },
+      });
+    }
+
+    archiveState.version = payload.version;
+    archiveState.digest = nextDigest;
+    archiveState.token = token;
+    saveStateAtomic(archiveFile, archiveState);
+
+    changedMetaShards[monthStr] = {
+      v: payload.version,
+      p: storagePath,
+      t: token,
+      c: count,
+    };
+    uploadedMonths.push(monthStr);
+    console.log(
+      `[ARCHIVE SHARD] details-archive-${monthStr}.json.gz v${payload.version} (${(gzBuffer.length / 1024).toFixed(1)} KB, ${count} item).`
+    );
+  }
+
+  if (uploadedMonths.length > 0 && !opts.dryRun && firebaseCtx) {
+    const metaRef = firebaseCtx.db.collection("floors").doc(targetFloor).collection("meta").doc("catalogIndex");
+    await metaRef.set({ archiveShards: changedMetaShards }, { merge: true });
+  }
+
+  return { uploadedMonths, removedFromArchive, changedMetaShards };
+}
+
 /**
  * Remove inactive (sold/mutated/archived) barcodes from local catalog state before base rebuild.
  */
-function pruneInactiveStateItems(state, activeBarcodeSet) {
+function pruneInactiveStateItems(state, activeBarcodeSet, prunedOut = null) {
   if (!state?.items || !(activeBarcodeSet instanceof Set) || activeBarcodeSet.size === 0) return 0;
   let removed = 0;
   for (const bc of Object.keys(state.items)) {
     if (!activeBarcodeSet.has(bc)) {
+      if (prunedOut && typeof prunedOut === "object") {
+        prunedOut[bc] = state.items[bc];
+      }
       delete state.items[bc];
       removed++;
     }
@@ -872,7 +1083,7 @@ async function loadLocBaseWithDelta({ db, bucket, floorId }) {
     if (!loc || INACTIVE_LOCATIONS.has(loc.toLowerCase())) {
       delete items[bc];
     } else {
-      items[bc] = [loc, String(d.category || "").trim().toUpperCase(), d.detailType || null];
+      items[bc] = [loc, String(d.category || "").trim().toUpperCase(), d.detailType || null, toEpochSeconds(luMs)];
     }
   });
 
@@ -939,7 +1150,7 @@ async function refreshLocBaseSnapshot({ admin, db, bucket, floorId }) {
 
 async function fetchActiveBarcodesFromFirestore(opts, firebaseCtx) {
   const targetDbFloor = firebaseCtx.db.collection("floors").doc(opts.targetFloor);
-  let snap = await targetDbFloor.collection("barcodes").select("location", "category", "detailType").get();
+  let snap = await targetDbFloor.collection("barcodes").select("location", "category", "detailType", "lastUpdated").get();
 
   // Untuk floor canary (TEST_*), seed otomatis dari floor sumber jika masih kosong saat backfill
   if (snap.empty && opts.targetFloor !== opts.sourceFloor && opts.targetFloor.startsWith("TEST_")) {
@@ -975,7 +1186,7 @@ async function fetchActiveBarcodesFromFirestore(opts, firebaseCtx) {
     if (seeded > 0) {
       await batch.commit();
       console.log(`[CANARY SEED] ${seeded} barcode sample ditulis ke floors/${opts.targetFloor}/barcodes.`);
-      snap = await targetDbFloor.collection("barcodes").select("location", "category", "detailType").get();
+      snap = await targetDbFloor.collection("barcodes").select("location", "category", "detailType", "lastUpdated").get();
     }
   }
 
@@ -989,6 +1200,7 @@ async function fetchActiveBarcodesFromFirestore(opts, firebaseCtx) {
       location: loc,
       category: String(d.category || "").trim().toUpperCase(),
       detailType: d.detailType || null,
+      updatedSec: toEpochSeconds(d.lastUpdated),
     });
   });
 
@@ -1021,10 +1233,11 @@ async function runDryRunSample(conn, state, stateFile, opts) {
   // Bangun loc-base simulasi untuk preview UI offline (fase 2.2)
   const dryLocMap = {};
   const sampleLocs = ["brankas", "barang-display", "posting"];
+  const nowSec = Math.floor(Date.now() / 1000);
   let idx = 0;
   for (const bc of Object.keys(state.items)) {
     const cat = guessCategoryFromBarcode(bc, opts.targetFloor);
-    dryLocMap[bc] = [sampleLocs[idx % sampleLocs.length], cat, null];
+    dryLocMap[bc] = [sampleLocs[idx % sampleLocs.length], cat, null, nowSec];
     idx++;
   }
 
@@ -1316,6 +1529,84 @@ async function runEditDetector(conn, state, stateFile, opts, firebaseCtx) {
   return count;
 }
 
+async function collectInactiveBarcodesByMonth(floorRef, limitCount = 0) {
+  const byMonth = new Map();
+  const seen = new Set();
+  const pageSize = 2000;
+  const fallbackMonth = getWitaParts(new Date()).monthStr;
+
+  const queries = [
+    () => floorRef.collection("barcodes").where("location", "in", ["laku", "mutasi"]).select("lastUpdated"),
+    () => floorRef.collection("barcodesHistory").select("lastUpdated"),
+  ];
+
+  for (const buildBaseQuery of queries) {
+    let cursor = null;
+    while (true) {
+      let q = buildBaseQuery().limit(pageSize);
+      if (cursor) q = q.startAfter(cursor);
+      const snap = await q.get();
+      if (snap.empty) break;
+
+      for (const docSnap of snap.docs) {
+        const bc = docSnap.id.trim().toUpperCase();
+        if (!bc || seen.has(bc)) continue;
+        seen.add(bc);
+        const d = docSnap.data() || {};
+        const luMs = toMillisSafe(d.lastUpdated);
+        const monthStr = luMs > 0 ? getWitaParts(new Date(luMs)).monthStr : fallbackMonth;
+        if (!byMonth.has(monthStr)) byMonth.set(monthStr, []);
+        byMonth.get(monthStr).push(bc);
+        if (limitCount > 0 && seen.size >= limitCount) {
+          return { byMonth, totalFound: seen.size };
+        }
+      }
+
+      if (snap.size < pageSize) break;
+      cursor = snap.docs[snap.docs.length - 1];
+    }
+  }
+  return { byMonth, totalFound: seen.size };
+}
+
+async function runBackfillArchive(conn, state, opts, firebaseCtx, { stateDir = "" } = {}) {
+  const floorRef = firebaseCtx.db.collection("floors").doc(opts.targetFloor);
+  const { byMonth, totalFound } = await collectInactiveBarcodesByMonth(floorRef, opts.limit);
+  console.log(`[BACKFILL ARCHIVE] Ditemukan ${totalFound} barcode laku/mutasi/arsip across ${byMonth.size} bulan.`);
+
+  const missingBarcodes = [];
+  const monthOfBarcode = new Map();
+  for (const [monthStr, list] of byMonth.entries()) {
+    const archiveFile = getArchiveStateFilePath(opts.targetFloor, monthStr, { dryRun: opts.dryRun, stateDir });
+    const archiveState = loadArchiveState(archiveFile, opts.targetFloor, monthStr);
+    for (const bc of list) {
+      if (state.items?.[bc] || archiveState.items?.[bc]) continue;
+      missingBarcodes.push(bc);
+      monthOfBarcode.set(bc, monthStr);
+    }
+  }
+
+  if (missingBarcodes.length === 0) {
+    console.log("[BACKFILL ARCHIVE] Semua item arsip sudah sinkron (0 item baru).");
+    return { totalFound, missingCount: 0, uploadedMonths: [] };
+  }
+
+  console.log(`[BACKFILL ARCHIVE] Menarik metadata teks untuk ${missingBarcodes.length} item dari MySQL (tanpa WebP)...`);
+  const { map } = await fetchMasterRowsForBarcodes(conn, missingBarcodes);
+  console.log(`[BACKFILL ARCHIVE] Cocok dengan MySQL tblmasterbarang2: ${map.size} item.`);
+
+  const prunedByMonth = {};
+  for (const [bc, norm] of map.entries()) {
+    const monthStr = monthOfBarcode.get(bc) || getWitaParts(new Date()).monthStr;
+    if (!prunedByMonth[monthStr]) prunedByMonth[monthStr] = {};
+    prunedByMonth[monthStr][bc] = norm;
+  }
+
+  const res = await syncArchiveShards({ opts, prunedByMonth, firebaseCtx, stateDir });
+  console.log(`[BACKFILL ARCHIVE SELESAI] Shard diunggah: ${res.uploadedMonths.length} bulan.`);
+  return { totalFound, missingCount: missingBarcodes.length, matchedCount: map.size, ...res };
+}
+
 async function cleanupTestFloor(opts, firebaseCtx) {
   if (!opts.targetFloor.startsWith("TEST_")) {
     throw new Error(`--cleanup-test hanya diizinkan untuk floor uji TEST_* (diterima: ${opts.targetFloor}).`);
@@ -1356,6 +1647,12 @@ async function cleanupTestFloor(opts, firebaseCtx) {
 
   const stateFile = getStateFilePath(opts.targetFloor);
   if (fs.existsSync(stateFile)) fs.unlinkSync(stateFile);
+  const archivePrefix = `catalog_archive_state_${opts.targetFloor}_`;
+  for (const fname of fs.readdirSync(__dirname)) {
+    if (fname.startsWith(archivePrefix) && fname.endsWith(".json")) {
+      fs.unlinkSync(path.join(__dirname, fname));
+    }
+  }
   console.log(`[CLEANUP TEST] Selesai membersihkan floors/${opts.targetFloor}.`);
 }
 
@@ -1389,6 +1686,11 @@ async function executeSingleCycle(opts, { includeEditCheck = false } = {}) {
       return;
     }
 
+    if (opts.backfillArchive) {
+      await runBackfillArchive(conn, state, opts, firebaseCtx);
+      return;
+    }
+
     await runIncrementalCycle(conn, state, stateFile, opts, firebaseCtx);
 
     if (includeEditCheck || opts.checkEdits) {
@@ -1406,10 +1708,18 @@ async function executeSingleCycle(opts, { includeEditCheck = false } = {}) {
     ) {
       if (!opts.limit) {
         const activeBarcodeSet = await fetchActiveBarcodeSetForPrune(opts, firebaseCtx);
-        const pruned = pruneInactiveStateItems(state, activeBarcodeSet);
+        const prunedEntries = {};
+        const pruned = pruneInactiveStateItems(state, activeBarcodeSet, prunedEntries);
         if (pruned > 0) {
-          console.log(`[PRUNE] Menghapus ${pruned} item non-aktif dari catalog_state_${opts.targetFloor}.json.`);
+          console.log(`[PRUNE] Memindahkan ${pruned} item non-aktif dari catalog_state_${opts.targetFloor}.json ke arsip bulanan.`);
         }
+        const pruneMonth = getWitaParts(new Date(Date.now() - 4 * 60 * 60 * 1000)).monthStr;
+        await syncArchiveShards({
+          opts,
+          prunedByMonth: { [pruneMonth]: prunedEntries },
+          activeBarcodeSet,
+          firebaseCtx,
+        });
       }
       await uploadDetailsBase(opts, state, firebaseCtx);
       saveStateAtomic(stateFile, state);
@@ -1429,7 +1739,7 @@ async function main() {
     throw new Error(`--target-floor berbeda dari lantai sumber wajib diawali TEST_ (diterima: ${opts.targetFloor}).`);
   }
 
-  if (opts.once || opts.dryRun || opts.auditParser || opts.cleanupTest || opts.rebuildBase || opts.backfill) {
+  if (opts.once || opts.dryRun || opts.auditParser || opts.cleanupTest || opts.rebuildBase || opts.backfill || opts.backfillArchive) {
     await executeSingleCycle(opts, { includeEditCheck: opts.checkEdits || opts.once });
     return;
   }
@@ -1486,4 +1796,9 @@ module.exports = {
   fetchWebUpdatedBarcodes,
   loadLocBaseWithDelta,
   refreshLocBaseSnapshot,
+  toArchiveItemRecord,
+  computeArchiveDigest,
+  buildArchiveShardPayload,
+  syncArchiveShards,
+  runBackfillArchive,
 };

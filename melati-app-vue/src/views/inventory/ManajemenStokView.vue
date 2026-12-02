@@ -34,6 +34,7 @@
             <span>Stok Summary</span>
           </button>
           <button
+            v-if="canAccessCatalog"
             class="main-pill-btn rounded-pill border-0 px-4 py-2 fw-bold d-flex align-items-center gap-2"
             :class="{ 'active': mainTab === 'cariBarang' }"
             @click="mainTab = 'cariBarang'"
@@ -223,7 +224,12 @@
                   </div>
                 </div>
                 <div v-if="isBarcodeEnabled" class="d-flex align-items-center gap-2 flex-wrap">
-                  <button class="btn btn-outline-primary btn-sm px-3 fw-bold d-inline-flex align-items-center gap-1 shadow-sm p-2" @click="mainTab = 'cariBarang'" :disabled="loading">
+                  <button
+                    v-if="canAccessCatalog"
+                    class="btn btn-outline-primary btn-sm px-3 fw-bold d-inline-flex align-items-center gap-1 shadow-sm p-2"
+                    @click="mainTab = 'cariBarang'"
+                    :disabled="loading"
+                  >
                     <i class="bi bi-search"></i>
                     <span>Cari Barang</span>
                   </button>
@@ -257,7 +263,7 @@
                           <th>Jenis</th>
                           <th v-if="isBarcodeEnabled" class="text-center">Rincian Barcode</th>
                           <th class="text-center">Jumlah</th>
-                          <th v-if="showActionColumn" class="text-center">Aksi</th>
+                          <th class="text-center">Aksi</th>
                           <th class="text-center">Riwayat</th>
                           <th class="text-center">Terakhir Update</th>
                         </tr>
@@ -280,7 +286,7 @@
                           <td class="text-center">
                             <span class="badge bg-success fs-6 px-2">{{ getQty(activeTab, sub.key) }}</span>
                           </td>
-                          <td v-if="showActionColumn" class="text-center">
+                          <td class="text-center">
                             <button
                               v-if="!isBarcodeEnabled || sub.key === 'barang-display'"
                               class="btn btn-success btn-sm"
@@ -305,7 +311,7 @@
                         <tr class="table-light fw-bold">
                           <td :colspan="isBarcodeEnabled ? 3 : 2">Total Fisik</td>
                           <td class="text-center">{{ summary[activeTab]?.fisik ?? 0 }}</td>
-                          <td :colspan="showActionColumn ? 3 : 2" class="text-center">
+                          <td colspan="3" class="text-center">
                             <span class="badge" :class="`bg-${summary[activeTab]?.status.cls ?? 'secondary'}`">
                               {{ summary[activeTab]?.status.label ?? "-" }}
                             </span>
@@ -364,7 +370,7 @@
 
       <!-- Lacak Barang (Riwayat Pindah Data) Content -->
       <div v-else-if="mainTab === 'lacakFisik'">
-        <MutationLog />
+        <MutationLog :can-view-details="canAccessCatalog" />
       </div>
 
       <!-- Stok Opname Content -->
@@ -399,7 +405,7 @@
       </div>
 
       <!-- Cari Barang Content -->
-      <div v-else-if="mainTab === 'cariBarang'">
+      <div v-else-if="mainTab === 'cariBarang' && canAccessCatalog">
         <CatalogSearchPanel
           :active-floor="auth.activeFloor"
           :table-rows="tableRows"
@@ -465,6 +471,7 @@
       :color-labels="COLOR_LABELS"
       :hala-labels="HALA_LABELS"
       :active-floor="auth.activeFloor"
+      :can-view-details="canAccessCatalog"
     />
 
     <!-- Modal for Displaying Detailed Barcode Pagination -->
@@ -476,6 +483,7 @@
       :active-floor="auth.activeFloor"
       :user-role="auth.userRole"
       :is-supervisor-or-admin="isSupervisorOrAdmin"
+      :can-view-details="canAccessCatalog"
       :color-types="COLOR_TYPES"
       :color-labels="COLOR_LABELS"
       :hala-types="HALA_TYPES"
@@ -524,6 +532,7 @@ import {
   subscribeInventorySettings,
   readSettingsCache,
 } from "@/services/inventory-setting-service";
+import { hasFeatureUserAccess } from "@/utils/catalog-search";
 
 const { toast, error: showError } = useAlert();
 const auth = useAuthStore();
@@ -667,10 +676,6 @@ const isBarcodeEnabled = computed(() => {
   return !!displaySettings.value?.barcodeEnabled;
 });
 
-const showActionColumn = computed(() => {
-  return !isBarcodeEnabled.value || displaySettings.value?.allowDisplayManualUpdate === true;
-});
-
 const enabledCards = computed(() => displaySettings.value.cards.filter((card) => card.enabled));
 const nonComputerCards = computed(() => enabledCards.value.filter((card) => card.type !== "computer"));
 const summaryCards = computed(() => nonComputerCards.value.filter((card) => card.showInSummary !== false));
@@ -683,13 +688,12 @@ const showRincianColumn = computed(() => {
   return mode === "color" || mode === "hala";
 });
 const isSupervisorOrAdmin = computed(() => ["supervisor", "admin"].includes(auth.userRole?.toLowerCase()));
-const canAccessDiscrepancy = computed(() => {
-  if (auth.userRole?.toLowerCase() === "supervisor") return true;
-  const allowedUsers = displaySettings.value?.discrepancyAccessUsers || [];
-  const currentUsername = auth.user?.username || auth.user?.email || "";
-  if (!currentUsername) return false;
-  return allowedUsers.some(u => String(u).toLowerCase() === currentUsername.toLowerCase());
-});
+const canAccessDiscrepancy = computed(() =>
+  hasFeatureUserAccess(displaySettings.value?.discrepancyAccessUsers, auth.userRole, auth.user)
+);
+const canAccessCatalog = computed(() =>
+  hasFeatureUserAccess(displaySettings.value?.catalogAccessUsers, auth.userRole, auth.user)
+);
 const barcodeDiscrepanciesStore = useBarcodeDiscrepancies();
 const unresolvedDiscrepanciesCount = barcodeDiscrepanciesStore.unresolvedCount;
 
@@ -973,9 +977,11 @@ watch(
 );
 
 watch(
-  () => isBarcodeEnabled.value,
-  (enabled) => {
+  [() => isBarcodeEnabled.value, () => canAccessCatalog.value, () => canAccessDiscrepancy.value],
+  ([enabled, allowCatalog, allowDiscrepancy]) => {
     if (!enabled && mainTab.value !== "agregat") {
+      mainTab.value = "agregat";
+    } else if ((!allowCatalog && mainTab.value === "cariBarang") || (!allowDiscrepancy && mainTab.value === "selisihStok")) {
       mainTab.value = "agregat";
     }
   }

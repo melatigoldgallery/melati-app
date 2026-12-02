@@ -53,9 +53,13 @@ export function useBarcodeDiscrepancies() {
     return discrepancies.value.filter((item) => !item.resolved).length;
   });
 
+  const isSubscribed = computed(() => Boolean(unsubFunc));
+
   return {
     discrepancies,
     loading,
+    currentFloorId,
+    isSubscribed,
     unresolvedCount,
     initSubscription,
     stopSubscription,

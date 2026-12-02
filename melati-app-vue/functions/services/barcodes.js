@@ -6,7 +6,12 @@ import { logger } from "firebase-functions";
 import { db, admin, SNAPSHOT_FLOORS, WITA_MS } from "../config.js";
 import { resolveCallerRole, verifyPasswordHash } from "../helpers/auth-helpers.js";
 import { toWitaParts, formatYmd, pad2 } from "../helpers/date-helpers.js";
-import { executeMutationLogic, isRevertOrigin } from "../helpers/barcode-helpers.js";
+import {
+  executeMutationLogic,
+  isRevertOrigin,
+  markRecentDeletedInTx,
+  deleteBarcodesInBatches,
+} from "../helpers/barcode-helpers.js";
 
 export const checkBarcodesStatus = onCall(
   { region: "asia-southeast2", memory: "512MiB", cors: true },
@@ -225,11 +230,29 @@ export async function performBarcodeArchiving(floorId, daysThreshold = 30, deps 
   return { archivedCount: archivedIds.length, archivedIds };
 }
 
+function toEpochSeconds(val) {
+  const ms = toMillisSafe(val);
+  return ms > 0 ? Math.floor(ms / 1000) : 0;
+}
+
+function toMillisSafe(val) {
+  if (!val) return 0;
+  if (typeof val === "number") return Number.isFinite(val) ? val : 0;
+  if (typeof val.toMillis === "function") return val.toMillis();
+  if (typeof val.seconds === "number") return val.seconds * 1000;
+  if (val instanceof Date) return val.getTime();
+  const parsed = Date.parse(val);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+export { markRecentDeletedInTx };
+
 export async function patchLocBaseSnapshot(floorId, archivedIds = [], deps = {}) {
   const firestore = deps.firestore || db;
   const bucket = deps.bucket !== undefined ? deps.bucket : getStorageBucket();
   const log = deps.logger || logger;
   const Timestamp = deps.Timestamp || admin.firestore.Timestamp;
+  const FieldValue = deps.FieldValue || admin.firestore.FieldValue;
 
   const dbFloorRef = firestore.collection("floors").doc(floorId);
   const metaRef = dbFloorRef.collection("meta").doc("catalogIndex");
@@ -241,6 +264,14 @@ export async function patchLocBaseSnapshot(floorId, archivedIds = [], deps = {})
   const nextLocAt = Timestamp.now();
   const nextLocAtMs = typeof nextLocAt.toMillis === "function" ? nextLocAt.toMillis() : Date.now();
   const prevLocAt = metaData.locAt || null;
+  const recentDeleted = metaData.recentDeleted && typeof metaData.recentDeleted === "object" ? metaData.recentDeleted : {};
+  const staleDeletedKeys = [];
+  for (const [rawBc, delVal] of Object.entries(recentDeleted)) {
+    const delMs = toMillisSafe(delVal);
+    if (delMs <= nextLocAtMs) {
+      staleDeletedKeys.push(rawBc);
+    }
+  }
 
   let items = null;
   if (prevLocAt && metaData.locVersion) {
@@ -255,33 +286,65 @@ export async function patchLocBaseSnapshot(floorId, archivedIds = [], deps = {})
     }
   }
 
+  let locItemsChanged = false;
   if (items && prevLocAt) {
     const deltaSnap = await dbFloorRef.collection("barcodes")
       .where("lastUpdated", ">", prevLocAt)
-      .select("location", "category", "detailType")
+      .select("location", "category", "detailType", "lastUpdated")
       .get();
 
-    if (deltaSnap.empty && archivedIds.length === 0) {
-      log.info(`No loc-base delta changes for floor ${floorId}.`);
-      return { updated: false, totalActiveLocations: Object.keys(items).length };
+    for (const archivedId of archivedIds) {
+      if (Object.prototype.hasOwnProperty.call(items, archivedId)) {
+        delete items[archivedId];
+        locItemsChanged = true;
+      }
     }
 
-    for (const archivedId of archivedIds) {
-      delete items[archivedId];
+    // Apply recentDeleted before deltaSnap so barcodes deleted then re-created today stay present.
+    for (const [rawBc, delVal] of Object.entries(recentDeleted)) {
+      const bc = String(rawBc || "").trim().toUpperCase();
+      if (!bc || !Object.prototype.hasOwnProperty.call(items, bc)) continue;
+      const delMs = toMillisSafe(delVal);
+      const tuple = items[bc];
+      const itemUpdatedSec = Array.isArray(tuple) ? Number(tuple[3]) || 0 : 0;
+      if (!delMs || !itemUpdatedSec || Math.floor(delMs / 1000) >= itemUpdatedSec) {
+        delete items[bc];
+        locItemsChanged = true;
+      }
     }
 
     deltaSnap.forEach((docSnap) => {
       const d = docSnap.data() || {};
       const loc = String(d.location || "").trim();
+      const bc = docSnap.id.trim().toUpperCase();
       if (!loc || INACTIVE_LOCATIONS.has(loc)) {
-        delete items[docSnap.id];
+        if (Object.prototype.hasOwnProperty.call(items, bc)) {
+          delete items[bc];
+          locItemsChanged = true;
+        }
       } else {
-        items[docSnap.id] = [loc, String(d.category || "").trim().toUpperCase(), d.detailType || null];
+        items[bc] = [
+          loc,
+          String(d.category || "").trim().toUpperCase(),
+          d.detailType || null,
+          toEpochSeconds(d.lastUpdated),
+        ];
+        locItemsChanged = true;
       }
     });
+
+    if (!locItemsChanged) {
+      if (staleDeletedKeys.length > 0 && typeof FieldValue?.delete === "function") {
+        const recentDeletedPatch = {};
+        for (const k of staleDeletedKeys) recentDeletedPatch[k] = FieldValue.delete();
+        await metaRef.set({ recentDeleted: recentDeletedPatch }, { merge: true });
+      }
+      log.info(`No loc-base delta changes for floor ${floorId}.`);
+      return { updated: false, totalActiveLocations: Object.keys(items).length };
+    }
   } else {
     const fullSnap = await dbFloorRef.collection("barcodes")
-      .select("location", "category", "detailType")
+      .select("location", "category", "detailType", "lastUpdated")
       .get();
 
     items = {};
@@ -289,7 +352,12 @@ export async function patchLocBaseSnapshot(floorId, archivedIds = [], deps = {})
       const d = docSnap.data() || {};
       const loc = String(d.location || "").trim();
       if (!loc || INACTIVE_LOCATIONS.has(loc)) return;
-      items[docSnap.id] = [loc, String(d.category || "").trim().toUpperCase(), d.detailType || null];
+      items[docSnap.id.trim().toUpperCase()] = [
+        loc,
+        String(d.category || "").trim().toUpperCase(),
+        d.detailType || null,
+        toEpochSeconds(d.lastUpdated),
+      ];
     });
   }
 
@@ -309,16 +377,19 @@ export async function patchLocBaseSnapshot(floorId, archivedIds = [], deps = {})
   });
 
   const totalActiveLocations = Object.keys(items).length;
-  await metaRef.set(
-    {
-      locVersion,
-      locAt: nextLocAt,
-      locPath,
-      locToken,
-      totalActiveLocations,
-    },
-    { merge: true }
-  );
+  const metaPatch = {
+    locVersion,
+    locAt: nextLocAt,
+    locPath,
+    locToken,
+    totalActiveLocations,
+  };
+  if (staleDeletedKeys.length > 0 && typeof FieldValue?.delete === "function") {
+    const recentDeletedPatch = {};
+    for (const k of staleDeletedKeys) recentDeletedPatch[k] = FieldValue.delete();
+    metaPatch.recentDeleted = recentDeletedPatch;
+  }
+  await metaRef.set(metaPatch, { merge: true });
 
   log.info(`Updated loc-base.json.gz for ${floorId}: v${locVersion}, ${totalActiveLocations} active items.`);
   return { updated: true, locVersion, totalActiveLocations };
@@ -358,355 +429,39 @@ export const deleteSingleBarcode = onCall(
     }
 
     const dbFloorRef = db.collection("floors").doc(floorId);
-    const barcodeRef = dbFloorRef.collection("barcodes").doc(barcodeId.trim().toUpperCase());
-    const historyRef = dbFloorRef.collection("barcodesHistory").doc(barcodeId.trim().toUpperCase());
-
-    const cleanBarcodeId = barcodeId.trim().toUpperCase();
-    const qSingle = dbFloorRef.collection("barcodeMutationLogs").where("barcode", "==", cleanBarcodeId);
-    const qBulk = dbFloorRef.collection("barcodeMutationLogs").where("barcodeIds", "array-contains", cleanBarcodeId);
-
-    const [snapSingle, snapBulk] = await Promise.all([qSingle.get(), qBulk.get()]);
-
-    await db.runTransaction(async (t) => {
-      const snap = await t.get(barcodeRef);
-      if (!snap.exists) {
-        throw new HttpsError("not-found", "Barcode tidak ditemukan.");
-      }
-
-      const data = snap.data();
-      const cat = data.category;
-      const loc = data.location;
-      const detailType = data.detailType || null;
-
-      // Read stock document
-      const stockRef = dbFloorRef.collection("stocks").doc(loc);
-      const stockSnap = await t.get(stockRef);
-      const stockData = stockSnap.exists ? stockSnap.data() : {};
-
-      const existing = stockData[cat] || { quantity: 0, lastUpdated: null, history: [] };
-      const currentQty = parseInt(existing.quantity, 10) || 0;
-      const newQty = Math.max(0, currentQty - 1);
-
-      const updatedCategory = {
-        quantity: newQty,
-        lastUpdated: new Date().toISOString(),
-        history: Array.isArray(existing.history) ? [...existing.history] : []
-      };
-
-      updatedCategory.history.unshift({
-        date: new Date().toISOString(),
-        action: "Kurangi",
-        quantity: 1,
-        oldQuantity: currentQty,
-        newQuantity: newQty,
-        petugas: "Supervisor",
-        keterangan: `Hapus Barcode Satuan: ${barcodeId}`
-      });
-      if (updatedCategory.history.length > 25) {
-        updatedCategory.history = updatedCategory.history.slice(0, 25);
-      }
-
-      if (detailType) {
-        const existingDetails = existing.details || {};
-        const updatedDetails = { ...existingDetails };
-        const currentTypeQty = parseInt(existingDetails[detailType], 10) || 0;
-        updatedDetails[detailType] = Math.max(0, currentTypeQty - 1);
-        updatedCategory.details = updatedDetails;
-      }
-
-      const updatedStockData = {
-        ...stockData,
-        [cat]: updatedCategory
-      };
-
-      // Perform writes
-      t.set(stockRef, updatedStockData, { merge: true });
-      t.delete(barcodeRef);
-      t.delete(historyRef);
-
-      // Clean up single mutation logs
-      snapSingle.docs.forEach((doc) => {
-        t.delete(doc.ref);
-      });
-
-      // Clean up bulk mutation logs
-      snapBulk.docs.forEach((doc) => {
-        const data = doc.data() || {};
-        const barcodeIds = Array.isArray(data.barcodeIds) ? data.barcodeIds.filter(id => id !== cleanBarcodeId) : [];
-        const barcodes = Array.isArray(data.barcodes) ? data.barcodes.filter(b => b.barcode !== cleanBarcodeId) : [];
-
-        if (barcodeIds.length === 0) {
-          t.delete(doc.ref);
-        } else {
-          const updateData = {
-            barcodeIds,
-            barcodes,
-          };
-          if (barcodeIds.length === 1) {
-            updateData.barcode = barcodes[0].barcode;
-            updateData.category = barcodes[0].category;
-            updateData.detailType = barcodes[0].detailType || null;
-            updateData.origin = barcodes[0].origin;
-          } else {
-            updateData.barcode = `GABUNGAN (${barcodeIds.length} BARANG)`;
-          }
-          t.update(doc.ref, updateData);
-        }
-      });
-
-      // Write to dailyStockLogs
-      const dateStr = formatYmd(toWitaParts(new Date()));
-      const dailyLogRef = dbFloorRef.collection("dailyStockLogs").doc(dateStr);
-      t.set(dailyLogRef, {
-        date: dateStr,
-        logs: admin.firestore.FieldValue.arrayUnion({
-          timestamp: admin.firestore.Timestamp.now(),
-          jenis: cat,
-          lokasi: loc,
-          action: "kurangi",
-          before: currentQty,
-          after: newQty,
-          quantity: 1,
-          userName: "Supervisor",
-          keterangan: `Hapus Barcode Satuan: ${barcodeId}`
-        })
-      }, { merge: true });
-    });
+    await deleteBarcodesInBatches(
+      (fn) => db.runTransaction(fn),
+      dbFloorRef,
+      [barcodeId],
+      { requireAllExist: true, petugas: "Supervisor" }
+    );
 
     return { success: true };
   }
 );
 
-export const revertSingleBarcode = onCall(
-  { region: "asia-southeast2", memory: "256MiB", cors: true },
+export const deleteBarcodesBatch = onCall(
+  { region: "asia-southeast2", memory: "512MiB", cors: true },
   async (request) => {
     const role = await resolveCallerRole(request);
-    const { barcodeId, floorId = "L1", accessCode = "" } = request.data || {};
-    if (!barcodeId) {
-      throw new HttpsError("invalid-argument", "barcodeId wajib diisi.");
+    if (role !== "supervisor") {
+      throw new HttpsError("permission-denied", "Akses ditolak. Fitur ini hanya dapat dijalankan oleh Supervisor.");
     }
 
-    const isSupervisor = role === "supervisor";
-    if (!isSupervisor) {
-      let isCodeValid = false;
-      if (accessCode) {
-        const snap = await db.collection("floors").doc(floorId).collection("settings").doc("passwords").get();
-        const stored = snap.exists ? (snap.data()?.inputBaruDisplay ?? "admin123") : "admin123";
-        isCodeValid = verifyPasswordHash(accessCode.trim(), stored) || accessCode.trim() === stored;
-      }
-      if (!isCodeValid) {
-        throw new HttpsError("permission-denied", "Akses ditolak. Fitur ini memerlukan otorisasi Supervisor atau kode akses Tim Input yang valid.");
-      }
+    const { barcodes = [], floorId = "L1" } = request.data || {};
+    if (!Array.isArray(barcodes) || barcodes.length === 0) {
+      throw new HttpsError("invalid-argument", "barcodes wajib berupa array yang tidak kosong.");
     }
 
-    const cleanBarcodeId = barcodeId.trim().toUpperCase();
     const dbFloorRef = db.collection("floors").doc(floorId);
-    
-    // Ambil info barcode saat ini terlebih dahulu
-    const barcodeRef = dbFloorRef.collection("barcodes").doc(cleanBarcodeId);
-    const snapBarcode = await barcodeRef.get();
-    if (!snapBarcode.exists) {
-      throw new HttpsError("not-found", "Barcode tidak ditemukan.");
-    }
-    const barcodeData = snapBarcode.data();
-    const currentLoc = barcodeData.location;
-    const cat = barcodeData.category;
-    const detailType = barcodeData.detailType || null;
+    const result = await deleteBarcodesInBatches(
+      (fn) => db.runTransaction(fn),
+      dbFloorRef,
+      barcodes,
+      { requireAllExist: false, petugas: "Supervisor" }
+    );
 
-    // Ambil log mutasi terbaru yang meletakkan barcode di lokasi saat ini
-    const qSingle = dbFloorRef.collection("barcodeMutationLogs").where("barcode", "==", cleanBarcodeId).where("destination", "==", currentLoc);
-    const qBulk = dbFloorRef.collection("barcodeMutationLogs").where("barcodeIds", "array-contains", cleanBarcodeId).where("destination", "==", currentLoc);
-    const [snapSingle, snapBulk] = await Promise.all([qSingle.get(), qBulk.get()]);
-
-    const allLogs = [];
-    snapSingle.docs.forEach(d => allLogs.push({ ref: d.ref, data: d.data() }));
-    snapBulk.docs.forEach(d => {
-      if (!allLogs.some(l => l.ref.id === d.id)) {
-        allLogs.push({ ref: d.ref, data: d.data() });
-      }
-    });
-
-    // Urutkan berdasarkan waktu mutasi terbaru
-    allLogs.sort((a, b) => {
-      const aTime = a.data.timestamp ? a.data.timestamp.toMillis() : 0;
-      const bTime = b.data.timestamp ? b.data.timestamp.toMillis() : 0;
-      return bTime - aTime;
-    });
-
-    let latestLog = allLogs[0] || null;
-    let foundOrigin = null;
-    if (latestLog) {
-      const bcEntry = Array.isArray(latestLog.data.barcodes) ? latestLog.data.barcodes.find(b => b.barcode === cleanBarcodeId) : null;
-      foundOrigin = bcEntry ? bcEntry.origin : (latestLog.data.origin || null);
-    }
-
-    const isRevert = isRevertOrigin(foundOrigin, currentLoc);
-    const petugasName = role === "admin" ? "Admin" : "Supervisor";
-
-    await db.runTransaction(async (t) => {
-      // 1. Ambil semua data stok yang diperlukan di awal transaksi (Reads)
-      const currentStockRef = dbFloorRef.collection("stocks").doc(currentLoc);
-      const originStockRef = isRevert ? dbFloorRef.collection("stocks").doc(foundOrigin) : null;
-      
-      const reads = [t.get(currentStockRef)];
-      if (originStockRef) {
-        reads.push(t.get(originStockRef));
-      }
-      const snaps = await Promise.all(reads);
-      const currentStockSnap = snaps[0];
-      const originStockSnap = isRevert ? snaps[1] : null;
-
-      const currentStockData = currentStockSnap.exists ? currentStockSnap.data() : {};
-      const originStockData = (originStockSnap && originStockSnap.exists) ? originStockSnap.data() : {};
-
-      // 2. Lakukan perhitungan perubahan stok
-      // Selalu kurangi stok lokasi saat ini (-1)
-      const currentCatData = currentStockData[cat] || { quantity: 0, history: [] };
-      const currentQty = parseInt(currentCatData.quantity, 10) || 0;
-      const newCurrentQty = Math.max(0, currentQty - 1);
-      
-      const updatedCurrentCat = {
-        quantity: newCurrentQty,
-        lastUpdated: new Date().toISOString(),
-        history: Array.isArray(currentCatData.history) ? [...currentCatData.history] : []
-      };
-      
-      updatedCurrentCat.history.unshift({
-        date: new Date().toISOString(),
-        action: "Kurangi",
-        quantity: 1,
-        oldQuantity: currentQty,
-        newQuantity: newCurrentQty,
-        petugas: petugasName,
-        keterangan: isRevert 
-          ? `Batal Pemindahan Barcode ${cleanBarcodeId} kembali ke ${foundOrigin}`
-          : `Hapus Barcode Satuan (Batalkan): ${cleanBarcodeId}`
-      });
-      if (updatedCurrentCat.history.length > 25) updatedCurrentCat.history = updatedCurrentCat.history.slice(0, 25);
-      
-      if (detailType) {
-        const details = currentCatData.details || {};
-        const typeQty = parseInt(details[detailType], 10) || 0;
-        updatedCurrentCat.details = { ...details, [detailType]: Math.max(0, typeQty - 1) };
-      }
-
-      let originQty = 0;
-      let newOriginQty = 0;
-      let updatedOriginCat = null;
-
-      if (isRevert) {
-        // Tambahkan stok lokasi asal (+1)
-        const originCatData = originStockData[cat] || { quantity: 0, history: [] };
-        originQty = parseInt(originCatData.quantity, 10) || 0;
-        newOriginQty = originQty + 1;
-        
-        updatedOriginCat = {
-          quantity: newOriginQty,
-          lastUpdated: new Date().toISOString(),
-          history: Array.isArray(originCatData.history) ? [...originCatData.history] : []
-        };
-        
-        updatedOriginCat.history.unshift({
-          date: new Date().toISOString(),
-          action: "Tambah",
-          quantity: 1,
-          oldQuantity: originQty,
-          newQuantity: newOriginQty,
-          petugas: petugasName,
-          keterangan: `Batal Pemindahan Barcode ${cleanBarcodeId} kembali dari ${currentLoc}`
-        });
-        if (updatedOriginCat.history.length > 25) updatedOriginCat.history = updatedOriginCat.history.slice(0, 25);
-        
-        if (detailType) {
-          const details = originCatData.details || {};
-          const typeQty = parseInt(details[detailType], 10) || 0;
-          updatedOriginCat.details = { ...details, [detailType]: typeQty + 1 };
-        }
-      }
-
-      // 3. Eksekusi semua penulisan database (Writes)
-      // Update stok saat ini
-      t.set(currentStockRef, { ...currentStockData, [cat]: updatedCurrentCat }, { merge: true });
-
-      if (isRevert) {
-        // Update stok lokasi asal
-        t.set(originStockRef, { ...originStockData, [cat]: updatedOriginCat }, { merge: true });
-
-        // Kembalikan lokasi barcode ke origin
-        t.set(barcodeRef, {
-          location: foundOrigin,
-          in_display: foundOrigin === "barang-display",
-          in_mutasi: ["mutasi", "laku"].includes(foundOrigin),
-          lastUpdated: admin.firestore.FieldValue.serverTimestamp()
-        }, { merge: true });
-      } else {
-        // Hapus dokumen barcode dari active list & history (jika ada)
-        t.delete(barcodeRef);
-        t.delete(dbFloorRef.collection("barcodesHistory").doc(cleanBarcodeId));
-      }
-
-      // Bersihkan dokumen log mutasi lama
-      if (latestLog) {
-        const logData = latestLog.data;
-        const barcodeIds = Array.isArray(logData.barcodeIds) ? logData.barcodeIds.filter(id => id !== cleanBarcodeId) : [];
-        const barcodes = Array.isArray(logData.barcodes) ? logData.barcodes.filter(b => b.barcode !== cleanBarcodeId) : [];
-
-        if (barcodeIds.length === 0) {
-          t.delete(latestLog.ref);
-        } else {
-          const updateData = { barcodeIds, barcodes };
-          if (barcodeIds.length === 1) {
-            updateData.barcode = barcodes[0].barcode;
-            updateData.category = barcodes[0].category;
-            updateData.detailType = barcodes[0].detailType || null;
-            updateData.origin = barcodes[0].origin;
-          } else {
-            updateData.barcode = `GABUNGAN (${barcodeIds.length} BARANG)`;
-          }
-          t.update(latestLog.ref, updateData);
-        }
-      }
-
-      // Catat logs harian (dailyStockLogs)
-      const dateStr = formatYmd(toWitaParts(new Date()));
-      const dailyLogRef = dbFloorRef.collection("dailyStockLogs").doc(dateStr);
-      const dailyLogs = [
-        {
-          timestamp: admin.firestore.Timestamp.now(),
-          jenis: cat,
-          lokasi: currentLoc,
-          action: "kurangi",
-          before: currentQty,
-          after: newCurrentQty,
-          quantity: 1,
-          userName: petugasName,
-          keterangan: isRevert 
-            ? `Batal Pemindahan Barcode: ${cleanBarcodeId}`
-            : `Hapus Barcode Satuan (Batalkan): ${cleanBarcodeId}`
-        }
-      ];
-
-      if (isRevert) {
-        dailyLogs.push({
-          timestamp: admin.firestore.Timestamp.now(),
-          jenis: cat,
-          lokasi: foundOrigin,
-          action: "tambah",
-          before: originQty,
-          after: newOriginQty,
-          quantity: 1,
-          userName: petugasName,
-          keterangan: `Batal Pemindahan Barcode: ${cleanBarcodeId}`
-        });
-      }
-
-      t.set(dailyLogRef, {
-        date: dateStr,
-        logs: admin.firestore.FieldValue.arrayUnion(...dailyLogs)
-      }, { merge: true });
-    });
-
-    return { success: true };
+    return { success: true, ...result };
   }
 );
 
@@ -779,6 +534,7 @@ export const revertMutationLog = onCall(
         }
       };
 
+      const deletedBarcodeIds = [];
       for (const b of barcodes) {
         const barcodeId = b.barcode.trim().toUpperCase();
         const origin = b.origin || destination;
@@ -802,7 +558,12 @@ export const revertMutationLog = onCall(
           addChange(destination, category, detailType, -1);
           const bcRef = dbFloorRef.collection("barcodes").doc(barcodeId);
           t.delete(bcRef);
+          deletedBarcodeIds.push(barcodeId);
         }
+      }
+
+      if (deletedBarcodeIds.length > 0) {
+        markRecentDeletedInTx(t, dbFloorRef, deletedBarcodeIds);
       }
 
       // Apply changes to stocks

@@ -1,7 +1,23 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import zlib from "node:zlib";
-import { performBarcodeArchiving, patchLocBaseSnapshot } from "../functions/services/barcodes.js";
+import { performBarcodeArchiving, patchLocBaseSnapshot, markRecentDeletedInTx } from "../functions/services/barcodes.js";
+
+const DELETE_SENTINEL = Symbol("FieldValue.delete");
+
+function mergeDocData(target, patch) {
+  const out = { ...(target || {}) };
+  for (const [k, v] of Object.entries(patch || {})) {
+    if (v === DELETE_SENTINEL) {
+      delete out[k];
+    } else if (v && typeof v === "object" && !Array.isArray(v) && !(v instanceof Date) && typeof v.toMillis !== "function") {
+      out[k] = mergeDocData(out[k], v);
+    } else {
+      out[k] = v;
+    }
+  }
+  return out;
+}
 
 function createMockEnv(initialDocs = {}) {
   const docs = new Map(Object.entries(initialDocs));
@@ -19,9 +35,9 @@ function createMockEnv(initialDocs = {}) {
       },
       async set(data, opts) {
         if (opts?.merge && docs.has(fullPath)) {
-          docs.set(fullPath, { ...docs.get(fullPath), ...data });
+          docs.set(fullPath, mergeDocData(docs.get(fullPath), data));
         } else {
-          docs.set(fullPath, { ...data });
+          docs.set(fullPath, mergeDocData({}, data));
         }
       },
     };
@@ -150,7 +166,10 @@ function createMockEnv(initialDocs = {}) {
 
   const makeTs = (ms) => ({ toMillis: () => ms, seconds: Math.floor(ms / 1000) });
   const Timestamp = { now: () => makeTs(Date.now()), fromMillis: makeTs };
-  const FieldValue = { serverTimestamp: () => new Date() };
+  const FieldValue = {
+    serverTimestamp: () => new Date(),
+    delete: () => DELETE_SENTINEL,
+  };
 
   return {
     docs,
@@ -300,7 +319,64 @@ test("patchLocBaseSnapshot initializes, patches deltas, excludes inactive, and s
 
   const gz2 = env.files.get("floors/L2/catalog/loc-base.json.gz");
   const parsed2 = JSON.parse(zlib.gunzipSync(gz2).toString("utf8"));
-  assert.deepEqual(parsed2.items, { "C-102": ["posting", "CINCIN", null] });
+  assert.deepEqual(parsed2.items, { "C-102": ["posting", "CINCIN", null, Math.floor(t3 / 1000)] });
+});
+
+test("patchLocBaseSnapshot removes recentDeleted items, preserves re-registered ones, and prunes stale markers", async () => {
+  const t1 = 1796000000000;
+  const t2 = 1796010000000;
+  const t3 = 1796020000000;
+  const t4 = 1796030000000;
+
+  const env = createMockEnv({
+    "floors/L1/barcodes/C-DEL": { location: "barang-display", category: "CINCIN", detailType: null, lastUpdated: t1 },
+    "floors/L1/barcodes/C-RECREATED": { location: "brankas", category: "CINCIN", detailType: null, lastUpdated: t1 },
+    "floors/L1/barcodes/C-KEEP": { location: "posting", category: "CINCIN", detailType: null, lastUpdated: t1 },
+  });
+  const silentLogger = { info() {}, warn() {}, error() {} };
+
+  await patchLocBaseSnapshot("L1", [], {
+    firestore: env.firestore,
+    bucket: env.bucket,
+    logger: silentLogger,
+    FieldValue: env.FieldValue,
+    Timestamp: { now: () => env.Timestamp.fromMillis(t2) },
+  });
+
+  // Delete C-DEL permanently, delete+re-create C-RECREATED after t2, and add a future concurrent delete (> t3)
+  env.docs.delete("floors/L1/barcodes/C-DEL");
+  env.docs.set("floors/L1/barcodes/C-RECREATED", { location: "barang-display", category: "CINCIN", detailType: null, lastUpdated: t2 + 5000 });
+  const pendingWrites = [];
+  const mockTx = {
+    set(ref, data, opts) {
+      pendingWrites.push(ref.set(data, opts));
+    },
+  };
+  const floorRef = env.firestore.collection("floors").doc("L1");
+  markRecentDeletedInTx(mockTx, floorRef, ["C-DEL", "C-RECREATED"], t2 + 2000);
+  markRecentDeletedInTx(mockTx, floorRef, ["C-CONCURRENT"], t4);
+  await Promise.all(pendingWrites);
+
+  const patchRes = await patchLocBaseSnapshot("L1", [], {
+    firestore: env.firestore,
+    bucket: env.bucket,
+    logger: silentLogger,
+    FieldValue: env.FieldValue,
+    Timestamp: { now: () => env.Timestamp.fromMillis(t3) },
+  });
+
+  assert.equal(patchRes.updated, true);
+  const gz = env.files.get("floors/L1/catalog/loc-base.json.gz");
+  const parsed = JSON.parse(zlib.gunzipSync(gz).toString("utf8"));
+  assert.equal(parsed.items["C-DEL"], undefined);
+  assert.deepEqual(parsed.items["C-RECREATED"], ["barang-display", "CINCIN", null, Math.floor((t2 + 5000) / 1000)]);
+  assert.deepEqual(parsed.items["C-KEEP"], ["posting", "CINCIN", null, Math.floor(t1 / 1000)]);
+
+  // Stale markers (<= t3) are removed, concurrent marker (t4 > t3) is preserved
+  const metaData = env.docs.get("floors/L1/meta/catalogIndex");
+  assert.equal(metaData.recentDeleted["C-DEL"], undefined);
+  assert.equal(metaData.recentDeleted["C-RECREATED"], undefined);
+  assert.equal(metaData.recentDeleted["C-CONCURRENT"], t4);
 });
 
 test("performBarcodeArchiving paginates across batches up to maxBatches and deletes photos", async () => {

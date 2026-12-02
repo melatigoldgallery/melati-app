@@ -236,13 +236,15 @@ async function rebuildLocBaseSnapshot({ admin, db, bucket, floorId }) {
   const nextLocAt = admin.firestore.Timestamp.now();
   const nextLocAtMs = typeof nextLocAt.toMillis === "function" ? nextLocAt.toMillis() : Date.now();
 
-  const fullSnap = await dbFloorRef.collection("barcodes").select("location", "category", "detailType").get();
+  const fullSnap = await dbFloorRef.collection("barcodes").select("location", "category", "detailType", "lastUpdated").get();
   const items = {};
   fullSnap.forEach((docSnap) => {
     const d = docSnap.data() || {};
     const loc = String(d.location || "").trim();
     if (!loc || INACTIVE_LOCATIONS.has(loc.toLowerCase())) return;
-    items[docSnap.id.trim().toUpperCase()] = [loc, String(d.category || "").trim().toUpperCase(), d.detailType || null];
+    const luMs = toMillisSafe(d.lastUpdated);
+    const updatedSec = luMs > 0 ? Math.floor(luMs / 1000) : 0;
+    items[docSnap.id.trim().toUpperCase()] = [loc, String(d.category || "").trim().toUpperCase(), d.detailType || null, updatedSec];
   });
 
   const { stamp: locVersion } = getWitaDateParts(new Date(nextLocAtMs));

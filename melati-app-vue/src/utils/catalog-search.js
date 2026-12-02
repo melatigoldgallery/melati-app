@@ -293,3 +293,236 @@ export function resolveSyncedLastCheckedAt(idbRecord, storedCheckedAt = 0) {
   const safeStoredTs = Number.isFinite(storedTs) && storedTs > 0 ? storedTs : 0;
   return Math.max(safeIdbTs, safeStoredTs);
 }
+
+const WITA_OFFSET_MS = 8 * 60 * 60 * 1000;
+
+export function toMillisSafe(val) {
+  if (!val) return 0;
+  if (typeof val === "number") return Number.isFinite(val) ? val : 0;
+  if (typeof val.toMillis === "function") return val.toMillis();
+  if (typeof val.seconds === "number") return val.seconds * 1000;
+  if (val instanceof Date) return Number.isFinite(val.getTime()) ? val.getTime() : 0;
+  const parsed = Date.parse(val);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+export function getWitaDateParts(val = Date.now()) {
+  const ms = toMillisSafe(val);
+  if (!ms) return null;
+  const shifted = new Date(ms + WITA_OFFSET_MS);
+  const year = shifted.getUTCFullYear();
+  const month = shifted.getUTCMonth() + 1;
+  const day = shifted.getUTCDate();
+  return {
+    year,
+    month,
+    day,
+    monthStr: `${year}-${String(month).padStart(2, "0")}`,
+  };
+}
+
+export function shiftMonthStr(monthStr, deltaMonths = 0) {
+  const match = String(monthStr || "").match(/^(\d{4})-(\d{2})$/);
+  if (!match) return "";
+  const year = Number(match[1]);
+  const monthIdx = Number(match[2]) - 1;
+  const d = new Date(Date.UTC(year, monthIdx + deltaMonths, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
+export function collectArchiveCandidateMonths(hintTimestamps = [], availableMonths = [], fallbackNowMs = Date.now()) {
+  const ordered = [];
+  const seen = new Set();
+  const addMonth = (m) => {
+    if (m && !seen.has(m)) {
+      seen.add(m);
+      ordered.push(m);
+    }
+  };
+
+  const hints = (Array.isArray(hintTimestamps) ? hintTimestamps : [hintTimestamps])
+    .map((t) => toMillisSafe(t))
+    .filter((ms) => ms > 0)
+    .sort((a, b) => b - a);
+
+  for (const ms of hints) {
+    const parts = getWitaDateParts(ms);
+    if (!parts) continue;
+    addMonth(parts.monthStr);
+    if (parts.day <= 3) addMonth(shiftMonthStr(parts.monthStr, -1));
+    if (parts.day >= 28) addMonth(shiftMonthStr(parts.monthStr, 1));
+  }
+
+  if (ordered.length === 0) {
+    const nowParts = getWitaDateParts(fallbackNowMs);
+    if (nowParts) {
+      addMonth(nowParts.monthStr);
+      if (nowParts.day <= 3) addMonth(shiftMonthStr(nowParts.monthStr, -1));
+    }
+  }
+
+  if (Array.isArray(availableMonths) && availableMonths.length > 0) {
+    const allowed = new Set(availableMonths);
+    return ordered.filter((m) => allowed.has(m));
+  }
+  return ordered;
+}
+
+export function resolveTupleLastUpdatedMs(tuple, fallbackMs = 0) {
+  if (Array.isArray(tuple)) {
+    const sec = Number(tuple[3]);
+    if (Number.isFinite(sec) && sec > 0) return sec * 1000;
+  }
+  return Number.isFinite(Number(fallbackMs)) && Number(fallbackMs) > 0 ? Number(fallbackMs) : null;
+}
+
+export function filterBarcodesFromLocsMap(locsMap = {}, mainCat = "", locVariants = [], fallbackLastUpdatedMs = 0) {
+  const catUpper = String(mainCat || "").trim().toUpperCase();
+  const allowedLocs = new Set((locVariants || []).map((l) => canonicalizeLocation(l).toLowerCase()).filter(Boolean));
+  const out = [];
+  for (const [rawBc, tuple] of Object.entries(locsMap || {})) {
+    if (!Array.isArray(tuple)) continue;
+    const bc = String(rawBc || "").trim().toUpperCase();
+    const loc = canonicalizeLocation(tuple[0]);
+    const cat = String(tuple[1] || "").trim().toUpperCase();
+    if (!bc || cat !== catUpper || !allowedLocs.has(loc.toLowerCase())) continue;
+    out.push({
+      id: bc,
+      barcode: bc,
+      detailType: tuple[2] ? String(tuple[2]).trim().toUpperCase() : null,
+      category: cat,
+      location: loc,
+      lastUpdated: resolveTupleLastUpdatedMs(tuple, fallbackLastUpdatedMs),
+    });
+  }
+  return out.sort((a, b) => a.barcode.localeCompare(b.barcode));
+}
+
+export function applyRecentDeletedToMaps(locsMap, detailsMap, recentDeleted, sinceMs = 0) {
+  if (!recentDeleted || typeof recentDeleted !== "object") {
+    return { removedCount: 0, maxDeletedMs: sinceMs };
+  }
+  let removedCount = 0;
+  let maxDeletedMs = Number(sinceMs) || 0;
+  for (const [rawBc, rawDelVal] of Object.entries(recentDeleted)) {
+    const delMs = toMillisSafe(rawDelVal);
+    if (!delMs || delMs <= (Number(sinceMs) || 0)) continue;
+    if (delMs > maxDeletedMs) maxDeletedMs = delMs;
+    const bc = String(rawBc || "").trim().toUpperCase();
+    if (!bc) continue;
+    if (locsMap && Object.prototype.hasOwnProperty.call(locsMap, bc)) {
+      delete locsMap[bc];
+      removedCount++;
+    }
+    if (detailsMap && Object.prototype.hasOwnProperty.call(detailsMap, bc)) {
+      delete detailsMap[bc];
+      removedCount++;
+    }
+  }
+  return { removedCount, maxDeletedMs };
+}
+
+/**
+ * Check whether userRole (Supervisor always allowed) or user's username/email is granted access.
+ */
+export function hasFeatureUserAccess(allowedUsers = [], userRole = "", user = null) {
+  const role = String(userRole || "").trim().toLowerCase();
+  const username = String(user?.username || "").trim().toLowerCase();
+  if (role === "supervisor" || username === "supervisor") return true;
+  if (!Array.isArray(allowedUsers) || allowedUsers.length === 0) return false;
+  const candidates = [username, String(user?.email || "").trim().toLowerCase()].filter(Boolean);
+  if (candidates.length === 0) return false;
+  const allowed = new Set(allowedUsers.map((u) => String(u || "").trim().toLowerCase()).filter(Boolean));
+  return candidates.some((c) => allowed.has(c));
+}
+
+/**
+ * Determine whether catalog index sync should run and whether heavy detail payloads should be fetched.
+ */
+export function resolveCatalogSyncPlan(
+  state,
+  { force = false, needsEventSync = false, syncDetails = true, cooldownMs = 5 * 60 * 1000, nowMs = Date.now() } = {}
+) {
+  const lastCheckedAt = Number(state?.lastCheckedAt) || 0;
+  const checkAgeMs = nowMs - lastCheckedAt;
+  const withinCooldown = lastCheckedAt > 0 && checkAgeMs >= 0 && checkAgeMs < cooldownMs;
+  const detailsCheckedAt = Number(state?.lastDetailsCheckedAt) || 0;
+  const detailsAgeMs = nowMs - detailsCheckedAt;
+  const needDetailsCatchup = Boolean(syncDetails && !detailsCheckedAt);
+
+  return {
+    shouldSync: Boolean(force || needsEventSync || needDetailsCatchup || !withinCooldown),
+    effectiveSyncDetails:
+      Boolean(syncDetails) && (Boolean(force) || !detailsCheckedAt || detailsAgeMs < 0 || detailsAgeMs >= cooldownMs),
+  };
+}
+
+/**
+ * Build reconciled category details map from server per-type counts so
+ * Object.values(details) always sums to totalCount.
+ */
+export function reconcileCategoryDetailsCounts(totalCount, countsByType = {}) {
+  const safeTotal = Math.max(0, parseInt(totalCount, 10) || 0);
+  const details = {};
+  let sum = 0;
+  for (const [key, rawCount] of Object.entries(countsByType || {})) {
+    const val = Math.max(0, parseInt(rawCount, 10) || 0);
+    details[key] = val;
+    sum += val;
+  }
+  const remainder = safeTotal - sum;
+  if (remainder > 0) {
+    details.LAINNYA = remainder;
+  }
+  return details;
+}
+
+/**
+ * Compute updated category stock object after decrementing quantity and per-type details.
+ */
+export function applyCategoryDecrementUpdate(
+  existingCat = {},
+  { count = 1, detailCounts = {}, petugas = "Supervisor", keterangan = "", origin = "", destination = "laku", barcodes = null, timestampIso = new Date().toISOString() } = {}
+) {
+  const decQty = Math.max(0, parseInt(count, 10) || 0);
+  const currentQty = parseInt(existingCat?.quantity, 10) || 0;
+  const newQty = Math.max(0, currentQty - decQty);
+  const nextDetails = { ...(existingCat?.details || {}) };
+
+  for (const [type, rawDec] of Object.entries(detailCounts || {})) {
+    if (!type) continue;
+    const decType = Math.max(0, parseInt(rawDec, 10) || 0);
+    if (decType === 0) continue;
+    const curTypeQty = parseInt(nextDetails[type], 10) || 0;
+    nextDetails[type] = Math.max(0, curTypeQty - decType);
+  }
+
+  const history = Array.isArray(existingCat?.history) ? [...existingCat.history] : [];
+  const historyEntry = {
+    date: timestampIso,
+    action: "Kurangi",
+    quantity: decQty,
+    oldQuantity: currentQty,
+    newQuantity: newQty,
+    petugas,
+    keterangan,
+    origin,
+    destination,
+  };
+  if (Array.isArray(barcodes) && barcodes.length > 0) {
+    historyEntry.barcodes = barcodes;
+    historyEntry.totalBarcodesCount = barcodes.length;
+  }
+  history.unshift(historyEntry);
+
+  return {
+    currentQty,
+    newQty,
+    updatedCategory: {
+      quantity: newQty,
+      lastUpdated: timestampIso,
+      history: history.slice(0, 25),
+      details: nextDetails,
+    },
+  };
+}
