@@ -1,0 +1,348 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import zlib from "node:zlib";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const {
+  extractSize,
+  normalizeMasterRow,
+  computeItemHash,
+  buildPhotoCandidatePaths,
+  resolvePhotoFile,
+  parseCliArgs,
+  buildBaseIndexPayload,
+  pruneInactiveStateItems,
+  fetchWebUpdatedBarcodes,
+  refreshLocBaseSnapshot,
+  EDIT_SCAN_INTERVAL_MS,
+} = require("../sync-agent/sync-catalog-details.cjs");
+const sharp = require("../sync-agent/node_modules/sharp");
+
+test("extractSize parses CM ranges, SIZE/SZ/S keywords, trailing ring sizes, and null/empty safely", () => {
+  assert.deepEqual(extractSize("P 43CM"), { s: "43cm", sm: 43, sx: 43, layer: 1 });
+  assert.deepEqual(extractSize("UBS 35 CM"), { s: "35cm", sm: 35, sx: 35, layer: 1 });
+  assert.deepEqual(extractSize("MJJ 16-17CM"), { s: "16-17cm", sm: 16, sx: 17, layer: 1 });
+  assert.deepEqual(extractSize("HTM 17-18CM"), { s: "17-18cm", sm: 17, sx: 18, layer: 1 });
+  assert.deepEqual(extractSize("P 16,5CM"), { s: "16.5cm", sm: 16.5, sx: 16.5, layer: 1 });
+
+  assert.deepEqual(extractSize("SIZE 19"), { s: "19", sm: 19, sx: 19, layer: 2 });
+  assert.deepEqual(extractSize("SIZE 8"), { s: "8", sm: 8, sx: 8, layer: 2 });
+  assert.deepEqual(extractSize("LG SIZE 17"), { s: "17", sm: 17, sx: 17, layer: 2 });
+  assert.deepEqual(extractSize("ILY S10"), { s: "10", sm: 10, sx: 10, layer: 2 });
+  assert.deepEqual(extractSize("CRM S11"), { s: "11", sm: 11, sx: 11, layer: 2 });
+  assert.deepEqual(extractSize("SZ 14"), { s: "14", sm: 14, sx: 14, layer: 2 });
+
+  assert.deepEqual(extractSize("LG 15"), { s: "15", sm: 15, sx: 15, layer: 3 });
+  assert.deepEqual(extractSize("LG 15.5"), { s: "15.5", sm: 15.5, sx: 15.5, layer: 3 });
+
+  // Non-size / out-of-range / empty values
+  assert.deepEqual(extractSize("ANTAM 100"), { s: "", sm: null, sx: null, layer: 0 });
+  assert.deepEqual(extractSize("UBS"), { s: "", sm: null, sx: null, layer: 0 });
+  assert.deepEqual(extractSize("-"), { s: "", sm: null, sx: null, layer: 0 });
+  assert.deepEqual(extractSize(""), { s: "", sm: null, sx: null, layer: 0 });
+  assert.deepEqual(extractSize(null), { s: "", sm: null, sx: null, layer: 0 });
+  assert.deepEqual(extractSize(undefined), { s: "", sm: null, sx: null, layer: 0 });
+});
+
+test("normalizeMasterRow handles nullable MySQL fields without NaN or crashes", () => {
+  const emptyRow = normalizeMasterRow({
+    Primary: 329486,
+    "ID Barang": " cm-007116 ",
+    Keterangan: null,
+    "Berat EK": null,
+    "Berat EP": undefined,
+    "Persen Kadar": "",
+    Pabrik: null,
+    "No Nota Reg": null,
+    AlamatFoto: null,
+  });
+
+  assert.equal(emptyRow.barcode, "CM-007116");
+  assert.equal(emptyRow.pr, 329486);
+  assert.equal(emptyRow.n, "");
+  assert.equal(emptyRow.b, null);
+  assert.equal(emptyRow.ep, 0);
+  assert.equal(emptyRow.k, null);
+  assert.equal(emptyRow.s, "");
+  assert.equal(emptyRow.sm, null);
+  assert.equal(emptyRow.sx, null);
+  assert.equal(emptyRow.p, "");
+  assert.equal(emptyRow.nr, "");
+  assert.equal(emptyRow.alamatFoto, "");
+
+  const fullRow = normalizeMasterRow({
+    Primary: 329487,
+    "ID Barang": "CM-007117",
+    Keterangan: "  CINCIN CHUBBY LOVE GOLD ",
+    "Berat EK": "1,01",
+    "Berat EP": 0.25,
+    "Persen Kadar": 33.33,
+    Pabrik: "LG 15",
+    "No Nota Reg": 10072023,
+    AlamatFoto: "\\\\M3200\\FotoBarangJanganDihapus(Atas)\\325771.png",
+  });
+
+  assert.equal(fullRow.b, 1.01);
+  assert.equal(fullRow.ep, 0.25);
+  assert.equal(fullRow.k, 33.33);
+  assert.equal(fullRow.s, "15");
+  assert.equal(fullRow.nr, "10072023");
+  assert.notEqual(computeItemHash(emptyRow), computeItemHash(fullRow));
+});
+
+test("resolvePhotoFile maps UNC share paths to photoDirOverride and converts PNG to WebP", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "melati-photo-test-"));
+  try {
+    const samplePng = path.join(tmpDir, "325771.png");
+    await sharp({
+      create: { width: 800, height: 600, channels: 3, background: { r: 212, g: 175, b: 55 } },
+    })
+      .png()
+      .toFile(samplePng);
+
+    const uncPath = "\\\\M3200\\FotoBarangJanganDihapus(Atas)\\2026\\01\\325771.png";
+    const candidates = buildPhotoCandidatePaths(uncPath, {
+      sourceFloor: "L2",
+      photoDirOverride: tmpDir,
+    });
+    assert.equal(candidates.some((p) => p.endsWith("325771.png")), true);
+    assert.equal(candidates.some((p) => p.startsWith("\\\\M3200")), false);
+
+    const resolved = await resolvePhotoFile(uncPath, { sourceFloor: "L2", photoDirOverride: tmpDir });
+    assert.ok(resolved);
+    assert.equal(resolved.filePath, samplePng);
+
+    const webpBuf = await sharp(resolved.filePath)
+      .rotate()
+      .resize({ width: 600, height: 600, fit: "inside", withoutEnlargement: true })
+      .webp({ quality: 75 })
+      .toBuffer();
+    const meta = await sharp(webpBuf).metadata();
+    assert.equal(meta.format, "webp");
+    assert.equal(meta.width, 600);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("parseCliArgs and buildBaseIndexPayload format arguments and index entries", () => {
+  const opts = parseCliArgs([
+    "L2",
+    "--target-floor=TEST_L2",
+    "--backfill",
+    "--limit=100",
+    "--once",
+    "--photo-dir-override=C:\\SampleFoto",
+  ]);
+  assert.equal(opts.sourceFloor, "L2");
+  assert.equal(opts.targetFloor, "TEST_L2");
+  assert.equal(opts.backfill, true);
+  assert.equal(opts.limit, 100);
+  assert.equal(opts.once, true);
+  assert.equal(opts.photoDirOverride, "C:\\SampleFoto");
+
+  const payload = buildBaseIndexPayload(
+    "TEST_L2",
+    {
+      "CM-007116": {
+        pr: 329486,
+        pv: 2,
+        pt: "a9f3c1e2",
+        d: { n: "CINCIN", b: 1.01, ep: 0, k: 33.33, s: "15", sm: 15, sx: 15, p: "LG 15", nr: "100" },
+      },
+    },
+    329486,
+    1796063400000
+  );
+  assert.equal(payload.floorId, "TEST_L2");
+  assert.equal(payload.maxPrimary, 329486);
+  assert.equal(payload.items["CM-007116"].pv, 2);
+  assert.equal(payload.items["CM-007116"].pt, "a9f3c1e2");
+});
+
+test("pruneInactiveStateItems removes sold/archived items and guards against empty active set", () => {
+  const state = {
+    items: {
+      "CM-ACTIVE": { pr: 1 },
+      "CM-SOLD": { pr: 2 },
+      "LM-ARCHIVED": { pr: 3 },
+    },
+  };
+
+  assert.equal(pruneInactiveStateItems(state, new Set()), 0);
+  assert.equal(Object.keys(state.items).length, 3);
+
+  const removed = pruneInactiveStateItems(state, new Set(["CM-ACTIVE"]));
+  assert.equal(removed, 2);
+  assert.deepEqual(Object.keys(state.items), ["CM-ACTIVE"]);
+});
+
+test("fetchWebUpdatedBarcodes orders by lastUpdated and paginates beyond pageSize", async () => {
+  const docs = [
+    { id: "AM-1", location: "barang-display", ms: 101 },
+    { id: "CM-2", location: "barang-display", ms: 102 },
+    { id: "ZM-3", location: "brankas", ms: 103 },
+    { id: "LM-SOLD", location: "laku", ms: 104 },
+  ];
+  const makeSnap = (slice) => ({
+    empty: slice.length === 0,
+    size: slice.length,
+    docs: slice.map((item) => ({
+      id: item.id,
+      _ms: item.ms,
+      data: () => ({ location: item.location, lastUpdated: { toMillis: () => item.ms } }),
+    })),
+    forEach(cb) {
+      this.docs.forEach(cb);
+    },
+  });
+
+  const makeQuery = (sinceMs = 0, limitVal = 500, afterMs = null, orderField = null) => {
+    const q = {
+      where(_f, _op, val) {
+        return makeQuery(val.ms, limitVal, afterMs, orderField);
+      },
+      orderBy(field) {
+        return makeQuery(sinceMs, limitVal, afterMs, field);
+      },
+      select() {
+        return q;
+      },
+      limit(n) {
+        return makeQuery(sinceMs, n, afterMs, orderField);
+      },
+      startAfter(cursor) {
+        return makeQuery(sinceMs, limitVal, cursor._ms, orderField);
+      },
+      async get() {
+        assert.equal(orderField, "lastUpdated");
+        const filtered = docs
+          .filter((d) => d.ms > sinceMs && (afterMs === null || d.ms > afterMs))
+          .sort((a, b) => a.ms - b.ms)
+          .slice(0, limitVal);
+        return makeSnap(filtered);
+      },
+    };
+    return q;
+  };
+
+  const mockDb = {
+    collection: () => ({ doc: () => ({ collection: () => makeQuery() }) }),
+  };
+
+  const res = await fetchWebUpdatedBarcodes({
+    db: mockDb,
+    targetFloor: "L2",
+    sinceMs: 100,
+    stateItems: { "CM-2": { pr: 1 } },
+    Timestamp: { fromMillis: (ms) => ({ ms }) },
+    pageSize: 2,
+  });
+
+  assert.deepEqual(res.missingDetailBarcodes, ["AM-1", "ZM-3"]);
+  assert.equal(res.maxWebUpdatedMs, 104);
+});
+
+test("refreshLocBaseSnapshot folds barcode deltas into loc-base.json.gz and updates meta", async () => {
+  let savedBuffer = null;
+  let mergedMeta = null;
+  const initialGz = zlib.gzipSync(
+    Buffer.from(JSON.stringify({ version: "20261201-020000", items: { "CM-OLD": ["brankas", "CINCIN", null] } }))
+  );
+
+  const deltaDocs = [
+    {
+      id: "CM-OLD",
+      data: () => ({ location: "laku", category: "CINCIN", lastUpdated: { toMillis: () => 5000 } }),
+    },
+    {
+      id: "CM-NEW",
+      data: () => ({ location: "barang-display", category: "CINCIN", lastUpdated: { toMillis: () => 6000 } }),
+    },
+  ];
+
+  const mockDb = {
+    collection: () => ({
+      doc: () => ({
+        collection: (name) => {
+          if (name === "meta") {
+            return {
+              doc: () => ({
+                async get() {
+                  return {
+                    exists: true,
+                    data: () => ({
+                      locPath: "floors/L2/catalog/loc-base.json.gz",
+                      locVersion: "20261201-020000",
+                      locAt: { toMillis: () => 4000 },
+                    }),
+                  };
+                },
+                async set(payload) {
+                  mergedMeta = payload;
+                },
+              }),
+            };
+          }
+          const deltaChain = {
+            where: () => deltaChain,
+            select: () => deltaChain,
+            async get() {
+              return { size: deltaDocs.length, forEach: (cb) => deltaDocs.forEach(cb) };
+            },
+          };
+          return deltaChain;
+        },
+      }),
+    }),
+  };
+
+  const mockBucket = {
+    file: () => ({
+      async download() {
+        return [initialGz];
+      },
+      async save(buf) {
+        savedBuffer = buf;
+      },
+    }),
+  };
+
+  const res = await refreshLocBaseSnapshot({
+    admin: { firestore: { Timestamp: { fromMillis: (ms) => ({ toMillis: () => ms }) } } },
+    db: mockDb,
+    bucket: mockBucket,
+    floorId: "L2",
+  });
+
+  assert.equal(res.updated, true);
+  assert.equal(res.totalActiveLocations, 1);
+  assert.equal(res.deltaApplied, 2);
+  const unpacked = JSON.parse(zlib.gunzipSync(savedBuffer).toString("utf8"));
+  assert.deepEqual(unpacked.items, { "CM-NEW": ["barang-display", "CINCIN", null] });
+  assert.equal(mergedMeta.totalActiveLocations, 1);
+  assert.ok(mergedMeta.locAt.toMillis() >= 4000);
+});
+
+test("buildPhotoCandidatePaths skips raw UNC fallback when existing localDirs are supplied", () => {
+  const uncPath = "\\\\M3200\\FotoBarangJanganDihapus(Atas)\\2026\\01\\325771.png";
+
+  const localOnly = buildPhotoCandidatePaths(uncPath, {
+    sourceFloor: "L2",
+    localDirs: ["D:\\FotoBarangJanganDihapus(Atas)"],
+  });
+  assert.equal(localOnly.some((p) => p.startsWith("\\\\M3200")), false);
+  assert.equal(localOnly.some((p) => p.endsWith("325771.png")), true);
+
+  const uncFallback = buildPhotoCandidatePaths(uncPath, {
+    sourceFloor: "L2",
+    localDirs: [],
+  });
+  assert.deepEqual(uncFallback, [uncPath]);
+
+  assert.equal(EDIT_SCAN_INTERVAL_MS, 2 * 60 * 60 * 1000);
+});

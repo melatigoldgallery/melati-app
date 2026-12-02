@@ -179,6 +179,17 @@ service firebase.storage {
       allow delete: if isAuthenticated();
     }
 
+    // Rules for desktop-synced barcode photos (WebP) and compressed catalog index
+    match /floors/{floorId}/barcode-photos/{fileName} {
+      allow read: if isAuthenticated();
+      allow write, delete: if false;
+    }
+
+    match /floors/{floorId}/catalog/{fileName} {
+      allow read: if isAuthenticated();
+      allow write, delete: if false;
+    }
+
     // Deny all other paths by default
     match /{allPaths=**} {
       allow read, write: if false;

@@ -339,7 +339,7 @@ Di skema MySQL `tblmasterbarang2`, hampir seluruh kolom (`ID Barang`, `Berat EK`
 ## 7. Rencana Integrasi dengan Sistem yang Sudah Berjalan
 
 1. **Sync Agent (`C:\Sync\` di `M3200`):**
-   - File baru: `sync-agent/sync-catalog-details.cjs` (mendukung argumen `L1` dan `L2`, plus mode pengujian `--dry-run`, `--limit`, `--backfill`, `--once`, `--photo-dir-override`).
+   - File baru: `sync-agent/sync-catalog-details.cjs` (mendukung argumen `L1` dan `L2`, plus mode pengujian `--dry-run`, `--limit`, `--backfill`, `--once`, `--photo-dir-override`, `--target-floor=TEST_L2`, `--cleanup-test`).
    - Didaftarkan sebagai **2 Windows Service NSSM terpisah** (`MelatiCatalogL1` & `MelatiCatalogL2`), berdampingan tanpa mengganggu `MelatiSyncL1` & `MelatiSyncL2` ([PRD_Stock_Sync.md](./PRD_Stock_Sync.md#L272-L330)).
    - Menggunakan kredensial `sync-agent/serviceAccountKey.json` (wajib ditambahkan ke `.gitignore` sebelum dibuat!).
 
@@ -356,35 +356,36 @@ Di skema MySQL `tblmasterbarang2`, hampir seluruh kolom (`ID Barang`, `Berat EK`
 
 ---
 
-## 8. Strategi Testing di PC Lain Sebelum Menjalankan Langsung di `M3200`
+## 8. Strategi Testing di PC Lain Sebelum Menjalankan Langsung di `M3200` (Tanpa Emulator)
 
-Pengujian **wajib lulus di PC terpisah (Development/Testing PC)** dalam 3 gerbang sebelum satu baris skrip pun dijalankan ke data produksi atau diinstal di `M3200`:
+Pengujian dilakukan langsung dari terminal **PC testing** tanpa install Java ataupun Firebase Emulator, melalui 3 gerbang berurutan sebelum rollout ke `M3200`:
 
-### Gerbang 1: Uji `--dry-run` Read-Only MySQL & Kompresi Lokal (0% Sentuh Firebase)
+### Gerbang 1: Uji `--dry-run` Read-Only MySQL & UI Lokal Offline (`0` Biaya Cloud)
 Dilakukan dari PC testing yang terhubung ke LAN toko (`192.168.18.180:3307`) dengan foto sample lokal (20–50 PNG disalin ke folder lokal PC testing, atau membaca read-only via UNC `\\M3200\...` dengan `--limit=50`):
-1. Jalankan `node sync-catalog-details.cjs L2 --dry-run --audit-parser`:
-   - Audit ribuan baris `tblmasterbarang2` untuk menguji parser `size` pada kolom `Pabrik` (`LG 15`, `P 43CM`, `MJJ 16-17CM`, `SIZE 19`, dll.) dan mencatat varian `Pabrik` yang tidak terduga.
-2. Jalankan `node sync-catalog-details.cjs L2 --dry-run --limit=50 --photo-dir-override="C:\SampleFoto"`:
-   - Memverifikasi konversi PNG -> WebP ke folder lokal `./_dry_run_out/`, mengukur rasio kompresi rata-rata, memverifikasi kecepatan CPU, serta memverifikasi isi `details-base.json.gz` dan simulasi `catalog_state_L2.json`.
+1. **Audit Parser Kolom `Pabrik` (`0` koneksi Firebase):**
+   - Jalankan `node sync-catalog-details.cjs L1 --dry-run --audit-parser` dan `L2 --dry-run --audit-parser`.
+   - Mengaudit ribuan baris `tblmasterbarang2` untuk menguji parser 3-lapis `size` (`LG 15`, `P 43CM`, `MJJ 16-17CM`, `SIZE 19`, `ILY S10`, termasuk baris `Pabrik` yang `NULL`/kosong) dan memperbaiki regex bila ada pola baru yang terlewat.
+2. **Kompresi WebP Lokal & Simulasi UI Offline (`npm run dev`):**
+   - Jalankan `node sync-catalog-details.cjs L2 --dry-run --limit=100 --photo-dir-override="C:\SampleFoto"`.
+   - Verifikasi rasio kompresi `.webp` (target rata-rata <= 30 KB), ukuran `details-base.json.gz`, serta generate sample data lokal ke folder mock dev agar halaman **Cari Barang** & **Rincian Barcode** di `npm run dev` (`http://localhost:5173`) dapat diuji tampilannya secara offline (termasuk fallback `"-"` saat `Pabrik`/atribut kosong dan placeholder saat tanpa foto).
    - Uji deteksi edit: ubah dummy string/mtime 1 file sample di mode test dan pastikan hanya 1 item tersebut yang terdeteksi berubah (`pv` naik `+1`).
 
-### Gerbang 2: Uji End-to-End Penuh dengan Firebase Emulator Suite (Simulasi Multi-PC)
-Dilakukan 100% lokal di PC testing memakai `firebase emulators:start --only firestore,storage,functions,auth`:
-1. Hubungkan `sync-catalog-details.cjs` ke Emulator lewat `FIRESTORE_EMULATOR_HOST` & `FIREBASE_STORAGE_EMULATOR_HOST` dengan dataset tiruan **1.000 – 5.000 item sample** (termasuk beberapa item berstatus `brankas`, `posting`, `barang-display`, dan `laku`).
-2. Hubungkan aplikasi Vue (`npm run dev`) ke Emulator dan buka secara bersamaan dari **3–4 browser/profil** (`Chrome`, `Chrome Incognito`, `Edge`, atau browser dari PC LAN lain ke IP PC testing):
-   - **Test Cold Sync & IndexedDB:** Pastikan file `.json.gz` terunduh hanya 1x dan tersimpan di IndexedDB.
-   - **Test Warm Refresh & Cooldown:** Tutup/buka tab dan filter berkali-kali -> pantau tab Network dan Emulator Firestore UI bahwa **0 query berulang** dan **0 download ulang `.json.gz`** terjadi.
-   - **Test Search Akurasi & Performa:** Cari kombinasi *"CINCIN" + lokasi "Stok Brankas" + kadar "37.5" + size "15" + berat "1.0 - 1.5"* -> verifikasi waktu filter < 50 ms dan hasil akurat.
-   - **Test Barang Laku & Aktif-Only Foto:** Mutasikan item jadi `laku` (simulasi `syncDesktopSales`) -> reload delta di browser lain -> pastikan item hilang dari filter aktif dan fotonya tidak dapat dilihat.
-   - **Test Void & Archiving Cleanup:** Uji `syncDesktopVoid` (foto tetap ada & muncul kembali di UI) dan picu `scheduledArchiveInactiveBarcodes` di Emulator Functions untuk item > 30 hari -> verifikasi file `.webp` benar-benar terhapus dari Storage Emulator dan `loc-base.json.gz` ter-patch bersih.
+### Gerbang 2: Canary Test di Floor Uji Terisolasi `TEST_L2` (50–100 Item di Firebase Asli)
+Karena seluruh path Storage dan koleksi Firestore dipisah per `floors/{floorId}/...` dan [storage.rules](../storage.rules) memakai wildcard `{floorId}`, pengujian integrasi cloud nyata dapat memakai floor uji **`TEST_L2`** (~2 MB Storage, praktis Rp 0, dan **sama sekali tidak menyentuh `floors/L1` maupun `floors/L2`**):
+1. Pastikan `storage.rules` terbaru ter-deploy dan `setup-storage-cors.cjs` sudah dijalankan sekali.
+2. Jalankan Sync Agent dari PC testing mengarah ke `TEST_L2`:
+   - `node sync-catalog-details.cjs L2 --target-floor=TEST_L2 --backfill --limit=100 --once`
+3. Buka aplikasi Vue (`npm run dev` dengan parameter dev arah katalog `TEST_L2`) secara bersamaan dari **3–4 browser/profil** (`Chrome`, `Chrome Incognito`, `Edge`, atau browser PC lain via IP LAN):
+   - **Test Cold Sync & CORS Asli:** Pastikan download `.json.gz` dari Storage berhasil tanpa blokir CORS dan tersimpan di **IndexedDB**.
+   - **Test Warm Refresh & Cooldown:** Buka-tutup modal dan filter berkali-kali dalam cooldown 2 menit -> pantau tab Network DevTools bahwa **0 unduh ulang `.json.gz`** dan **0 query berulang ke Firestore**.
+   - **Test Search Akurasi & Performa:** Cari kombinasi *"CINCIN" + lokasi "Stok Brankas" + kadar "37.5" + size "15" + berat "1.0 - 1.5"* serta cek item yang kolom `Pabrik`/fotonya kosong tetap aman tampil.
+   - **Test Aktif-Only, `laku`, `void`, & Edit Foto:** Simulasikan 1 barcode test menjadi `laku` di `TEST_L2` -> pastikan foto langsung diblokir di UI; uji kembalikan (`void`) -> foto tampil lagi; lalu ubah 1 foto test & jalankan `--once` untuk memastikan `pv` naik dan Disk Cache browser memperbarui foto.
+   - **Test Putus Koneksi & Cleanup:** Simulasikan koneksi terputus di tengah cycle (pastikan `lastPrimary` tidak lompat), lalu setelah tes selesai jalankan `node sync-catalog-details.cjs L2 --target-floor=TEST_L2 --cleanup-test` agar seluruh data `floors/TEST_L2` terhapus bersih.
 
-### Gerbang 3: Canary Verification & Pre-Flight di `M3200` (Sebelum Full Rollout)
-1. Deploy rules (`storage.rules`) & set CORS bucket Storage di Firebase project `sistem-antrian-76aa8`.
-2. Di PC testing, jalankan **Canary Upload terbatas 20 barcode test** (bila diperlukan dengan prefix test/staging sementara atau uji baca pada 1 kategori kecil) untuk memverifikasi real HTTPS CORS download `.json.gz` + real Disk Cache header pada build produksi (`npm run build && npm run preview`).
-3. Pindah ke `M3200` dengan urutan aman:
-   - Jalankan `node sync-catalog-details.cjs L2 --dry-run --limit=50` langsung di `M3200` untuk memastikan path lokal drive (`D:\FotoBarangJanganDihapus(Atas)` & `Bawah`) terbaca mulus dan `sharp` binary cocok dengan OS Server `M3200`.
-   - Eksekusi **Backfill `L2` (Atas) terlebih dahulu** di luar jam sibuk toko -> cek hasil di web dari 2–3 PC kasir/staf dan pantau Firebase Console Usage selama 24 jam.
-   - Lanjutkan **Backfill `L1` (Bawah)**, lalu daftarkan NSSM services `MelatiCatalogL1` dan `MelatiCatalogL2` di `C:\Sync\`.
+### Gerbang 3: Pre-Flight & Rollout Bertahap di `M3200` (Sebelum Full Rollout)
+1. Uji langsung di `M3200` dengan `node sync-catalog-details.cjs L2 --dry-run --limit=50` untuk memastikan path drive lokal (`D:\FotoBarangJanganDihapus(Atas)` & `Bawah`) terbaca mulus dan binary `sharp` kompatibel dengan OS Server `M3200`.
+2. Eksekusi **Backfill `L2` (Atas) terlebih dahulu** di luar jam sibuk toko (`--backfill --once`) -> cek hasil di web dari 2–3 PC staf dan pantau Firebase Console Usage selama 24 jam.
+3. Lanjutkan **Backfill `L1` (Bawah)**, lalu daftarkan NSSM services `MelatiCatalogL1` dan `MelatiCatalogL2` di `C:\Sync\`.
 
 ---
 

@@ -6,7 +6,7 @@
           <div class="modal-header py-3 bg-success text-white border-0">
             <h6 class="modal-title fw-bold">
               <i class="bi bi-pencil-square me-2"></i>
-              Update Stok: {{ mainCat }}
+              Update Display: {{ mainCat }}
             </h6>
             <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
           </div>

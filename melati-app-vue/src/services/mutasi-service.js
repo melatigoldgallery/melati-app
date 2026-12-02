@@ -47,8 +47,32 @@ export const CATEGORY_DEFINITIONS = {
  */
 export function getDynamicCategoryDefinitions() {
   const definitions = {};
+  const settings = getCachedSettings();
+  const activeCards =
+    settings && Array.isArray(settings.cards)
+      ? settings.cards.filter((card) => card && card.enabled !== false && card.type !== "computer")
+      : [];
 
-  // 1. Masukkan presets default
+  if (activeCards.length > 0) {
+    activeCards.forEach((card) => {
+      const cardId = String(card.id || "").trim().toUpperCase();
+      if (!cardId) return;
+      const preset = CATEGORY_DEFINITIONS[cardId] || {};
+      const prefixes = Array.isArray(card.prefixes)
+        ? card.prefixes.map((p) => String(p || "").trim().toUpperCase()).filter(Boolean)
+        : [...(preset.prefixes || [])];
+      definitions[cardId] = {
+        label: card.label || preset.label || cardId,
+        prefixes,
+        detailMode:
+          card.detailMode ||
+          preset.detailMode ||
+          (card.type === "color" || card.type === "hala" ? card.type : "default"),
+      };
+    });
+    return definitions;
+  }
+
   for (const [catKey, def] of Object.entries(CATEGORY_DEFINITIONS)) {
     definitions[catKey] = {
       label: def.label,
@@ -56,32 +80,6 @@ export function getDynamicCategoryDefinitions() {
       detailMode: def.detailMode || "default",
     };
   }
-
-  // 2. Perkaya dengan custom cards dari Pengaturan Manajemen Stok
-  const settings = getCachedSettings();
-  if (settings && Array.isArray(settings.cards)) {
-    settings.cards.forEach((card) => {
-      const cardId = String(card.id || "").trim().toUpperCase();
-      if (!cardId || card.type === "computer" || card.enabled === false) return;
-
-      const prefixes = Array.isArray(card.prefixes)
-        ? card.prefixes.map((p) => String(p || "").trim().toUpperCase()).filter(Boolean)
-        : [];
-
-      if (definitions[cardId]) {
-        definitions[cardId].label = card.label || definitions[cardId].label;
-        definitions[cardId].prefixes = [...new Set([...prefixes, ...definitions[cardId].prefixes])];
-        if (card.detailMode) definitions[cardId].detailMode = card.detailMode;
-      } else {
-        definitions[cardId] = {
-          label: card.label || cardId,
-          prefixes,
-          detailMode: card.detailMode || (card.type === "color" || card.type === "hala" ? card.type : "default"),
-        };
-      }
-    });
-  }
-
   return definitions;
 }
 

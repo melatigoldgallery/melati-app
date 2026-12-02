@@ -1,0 +1,1296 @@
+<template>
+  <section class="catalog-panel card border-0 shadow-sm rounded-4 overflow-hidden" :aria-labelledby="ids.title">
+    <header class="card-header bg-white border-bottom py-3 px-3 px-md-4 d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <div class="d-flex align-items-center gap-2">
+        <div class="header-icon-box" aria-hidden="true">
+          <i class="bi bi-search fs-6"></i>
+        </div>
+        <div>
+          <div class="d-flex align-items-center gap-2 flex-wrap">
+            <h2 :id="ids.title" class="h6 mb-0 fw-bold text-dark">Cari Barang Inventori</h2>
+            <!-- <span class="badge rounded-pill count-pill">
+              {{ syncMeta.totalActiveCount.toLocaleString("id-ID") }} aktif
+            </span> -->
+            <span v-if="syncMeta.isDryRun" class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle rounded-pill">
+              Dry-Run Offline ({{ syncMeta.effectiveFloor }})
+            </span>
+            <span v-else-if="syncMeta.effectiveFloor !== activeFloor" class="badge bg-info-subtle text-info-emphasis border border-info-subtle rounded-pill">
+              Canary: {{ syncMeta.effectiveFloor }}
+            </span>
+          </div>
+          <small class="text-secondary">Sinkron terakhir: {{ formattedLastSync }}</small>
+        </div>
+      </div>
+
+      <button
+        type="button"
+        class="btn btn-outline-primary btn-sm rounded-pill px-3 d-inline-flex align-items-center gap-2"
+        :disabled="syncing"
+        @click="refreshCatalog(true)"
+      >
+        <span v-if="syncing" class="spinner-border spinner-border-sm" aria-hidden="true"></span>
+        <i v-else class="bi bi-arrow-clockwise" aria-hidden="true"></i>
+        <span>{{ syncing ? "Menyinkronkan..." : "Muat Terbaru" }}</span>
+      </button>
+    </header>
+
+    <div class="card-body p-3 p-md-4 d-flex flex-column gap-3">
+      <p class="visually-hidden" role="status" aria-live="polite" aria-atomic="true">
+        {{ liveStatusMessage }}
+      </p>
+
+      <div v-if="syncError" class="alert alert-danger py-2 px-3 small border-0 rounded-3 mb-0" role="alert">
+        <i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i>
+        {{ syncError }}
+      </div>
+
+      <!-- Single-row multi-attribute search bar -->
+      <search class="d-block" :aria-labelledby="ids.filterLabel">
+        <span :id="ids.filterLabel" class="visually-hidden">Filter Pencarian Inventori</span>
+        <form class="filter-dock" @submit.prevent="applySearch">
+          <div class="filter-field field-query">
+            <label :for="ids.query" class="filter-label">Nama Barang / Barcode</label>
+            <div class="search-box">
+              <i class="bi bi-search search-icon" aria-hidden="true"></i>
+              <input
+                :id="ids.query"
+                ref="searchInputRef"
+                v-model="filters.query"
+                name="query"
+                type="search"
+                class="form-control form-control-sm filter-input has-search-icon"
+                placeholder="CARTIER, CM-007..."
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
+                enterkeyhint="search"
+              />
+              <button
+                v-if="filters.query"
+                type="button"
+                class="clear-btn"
+                aria-label="Hapus kata kunci"
+                @click="clearQuery"
+              >
+                <i class="bi bi-x" aria-hidden="true"></i>
+              </button>
+            </div>
+          </div>
+
+          <div class="filter-field field-cat">
+            <label :for="ids.category" class="filter-label">Kategori</label>
+            <select :id="ids.category" v-model="filters.category" name="category" class="form-select form-select-sm filter-input">
+              <option value="">Semua Kategori</option>
+              <option v-for="cat in categoryOptions" :key="cat" :value="cat">{{ cat }}</option>
+            </select>
+          </div>
+
+          <div class="filter-field field-loc">
+            <label :for="ids.location" class="filter-label">Lokasi Fisik</label>
+            <select :id="ids.location" v-model="filters.location" name="location" class="form-select form-select-sm filter-input">
+              <option value="all_active">Semua Aktif</option>
+              <option v-for="loc in locationOptions" :key="loc.key" :value="loc.key">{{ loc.label }}</option>
+            </select>
+          </div>
+
+          <div class="filter-field field-kadar">
+            <label :for="ids.kadar" class="filter-label">Kadar</label>
+            <select :id="ids.kadar" v-model="filters.kadar" name="kadar" class="form-select form-select-sm filter-input">
+              <option value="">Semua</option>
+              <option v-for="k in filterOptions.kadars" :key="k" :value="k">{{ k }}K</option>
+            </select>
+          </div>
+
+          <div class="filter-field field-num">
+            <label :for="ids.beratMin" class="filter-label">Berat Min</label>
+            <input
+              :id="ids.beratMin"
+              v-model="filters.beratMin"
+              name="beratMin"
+              type="number"
+              step="0.01"
+              min="0"
+              inputmode="decimal"
+              enterkeyhint="search"
+              class="form-control form-control-sm filter-input tabular"
+              placeholder="0.0"
+            />
+          </div>
+
+          <div class="filter-field field-num">
+            <label :for="ids.beratMax" class="filter-label">Berat Max</label>
+            <input
+              :id="ids.beratMax"
+              v-model="filters.beratMax"
+              name="beratMax"
+              type="number"
+              step="0.01"
+              min="0"
+              inputmode="decimal"
+              enterkeyhint="search"
+              class="form-control form-control-sm filter-input tabular"
+              placeholder="99.9"
+            />
+          </div>
+
+          <div class="filter-field field-size">
+            <label :for="ids.size" class="filter-label">Size</label>
+            <input
+              :id="ids.size"
+              v-model="filters.sizeQuery"
+              name="sizeQuery"
+              type="text"
+              :list="ids.sizeList"
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
+              enterkeyhint="search"
+              class="form-control form-control-sm filter-input"
+              placeholder="15 / 43cm"
+            />
+            <datalist :id="ids.sizeList">
+              <option v-for="s in filterOptions.sizes" :key="s" :value="s"></option>
+            </datalist>
+          </div>
+
+          <div class="field-actions">
+            <button
+              type="submit"
+              class="btn btn-primary btn-sm fw-semibold px-3 submit-btn"
+              :disabled="allActiveItems.length === 0"
+            >
+              <i class="bi bi-search me-1" aria-hidden="true"></i>Cari
+            </button>
+          </div>
+        </form>
+      </search>
+
+      <!-- States & Results -->
+      <div v-if="syncing && allActiveItems.length === 0" class="state-box">
+        <div class="spinner-border text-primary" role="status">
+          <span class="visually-hidden">Memuat index katalog</span>
+        </div>
+        <p class="mt-2 text-secondary small fw-semibold mb-0">Memuat index katalog barang...</p>
+      </div>
+
+      <div v-else-if="allActiveItems.length === 0" class="state-box">
+        <i class="bi bi-box-seam fs-2 text-secondary d-block mb-2" aria-hidden="true"></i>
+        <p class="text-secondary small mb-2">Index katalog lantai {{ syncMeta.effectiveFloor }} belum tersedia.</p>
+        <button type="button" class="btn btn-sm btn-primary rounded-pill px-3" @click="refreshCatalog(true)">
+          Muat Ulang Katalog
+        </button>
+      </div>
+
+      <div v-else-if="!hasSubmittedSearch" class="state-box">
+        <i class="bi bi-funnel fs-2 text-primary opacity-75 d-block mb-2" aria-hidden="true"></i>
+        <p class="text-secondary small mb-0">
+          Masukkan nama/barcode atau pilih minimal satu filter (Lokasi, Kategori, Kadar, Berat, atau Size), lalu klik <strong>Cari</strong>.
+        </p>
+      </div>
+
+      <div v-else-if="filteredItems.length === 0" class="state-box">
+        <i class="bi bi-search fs-2 text-secondary d-block mb-2" aria-hidden="true"></i>
+        <p class="text-secondary small mb-2">Tidak ada barang aktif yang cocok dengan kombinasi filter tersebut.</p>
+        <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill px-3" @click="resetFilters">
+          Reset Filter
+        </button>
+      </div>
+
+      <div v-else>
+        <div class="results-summary-bar">
+          <div class="summary-metrics">
+            <div class="summary-icon-box" aria-hidden="true">
+              <i class="bi bi-layers-fill"></i>
+            </div>
+            <div class="summary-count-group">
+              <span class="summary-lead">Ditemukan</span>
+              <span class="summary-count-num tabular">{{ resultSummary.totalCount.toLocaleString("id-ID") }}</span>
+              <span class="summary-unit-pill">pcs</span>
+            </div>
+
+            <template v-if="resultSummary.weighedCount > 0">
+              <span class="summary-divider" aria-hidden="true"></span>
+              <div class="summary-weight-group">
+                <span class="summary-weight-label">Total Berat</span>
+                <span class="summary-weight-value tabular">
+                  {{ resultSummary.hasPartialWeight ? "~" : "" }}{{ formattedTotalWeight }} gr
+                </span>
+                <span v-if="resultSummary.hasPartialWeight" class="summary-weight-note tabular">
+                  ({{ resultSummary.weighedCount.toLocaleString("id-ID") }}/{{ resultSummary.totalCount.toLocaleString("id-ID") }} terdata)
+                </span>
+              </div>
+            </template>
+          </div>
+
+          <div class="summary-controls">
+            <span v-if="isDirtySinceSearch" class="summary-dirty-pill">
+              <i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>
+              <span>Filter berubah · klik Cari</span>
+            </span>
+
+            <ul v-if="appliedFilterChips.length > 0" class="summary-chips" role="list" aria-label="Filter aktif">
+              <li
+                v-for="chip in appliedFilterChips"
+                :key="chip.key"
+                class="summary-chip"
+              >
+                <span class="summary-chip-label">{{ chip.label }}:</span>
+                <strong class="summary-chip-value">{{ chip.value }}</strong>
+                <button
+                  type="button"
+                  class="summary-chip-remove"
+                  :aria-label="`Hapus filter ${chip.label} ${chip.value}`"
+                  @click="removeAppliedFilter(chip.key)"
+                >
+                  <i class="bi bi-x" aria-hidden="true"></i>
+                </button>
+              </li>
+            </ul>
+
+            <button
+              type="button"
+              class="summary-reset-btn"
+              @click="resetFilters"
+            >
+              <i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i>
+              <span>Reset</span>
+            </button>
+          </div>
+        </div>
+
+        <div tabindex="0" role="region" :aria-labelledby="ids.caption" class="catalog-table-wrapper">
+          <table class="table table-hover align-middle mb-0 catalog-table">
+            <caption :id="ids.caption" class="visually-hidden">Hasil pencarian katalog barang inventori</caption>
+            <thead>
+              <tr>
+                <th scope="col" class="text-center" style="width: 66px;">Foto</th>
+                <th scope="col">Barcode</th>
+                <th scope="col">Nama Barang</th>
+                <th scope="col">Lokasi</th>
+                <th scope="col" class="text-end">Berat</th>
+                <th scope="col" class="text-end">Kadar</th>
+                <th scope="col">Size</th>
+                <th scope="col">Pabrik</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr
+                v-for="item in paged.items"
+                :key="item.barcode"
+                class="catalog-row"
+                @click="openPreview(item)"
+              >
+                <td class="cell-foto text-center">
+                  <img
+                    v-if="item.photoUrl && !brokenPhotos[item.barcode]"
+                    :src="item.photoUrl"
+                    :alt="item.n || item.barcode"
+                    width="46"
+                    height="46"
+                    loading="lazy"
+                    decoding="async"
+                    class="rounded-3 border catalog-thumb"
+                    @error="markBroken(item.barcode)"
+                  />
+                  <div v-else class="catalog-thumb-placeholder rounded-3 border bg-light text-secondary d-inline-flex align-items-center justify-content-center" aria-hidden="true">
+                    <i class="bi bi-image"></i>
+                  </div>
+                </td>
+                <td class="cell-barcode">
+                  <div class="d-flex align-items-center gap-1">
+                    <span class="font-monospace fw-bold small px-2 py-0.5 rounded bg-light border text-dark tabular">
+                      {{ item.barcode }}
+                    </span>
+                    <button
+                      type="button"
+                      class="btn btn-link btn-sm p-1 text-secondary border-0 copy-btn"
+                      :aria-label="copiedBarcode === item.barcode ? `Barcode ${item.barcode} disalin` : `Salin barcode ${item.barcode}`"
+                      @click.stop="copyBarcode(item.barcode)"
+                    >
+                      <i :class="copiedBarcode === item.barcode ? 'bi bi-check2 text-success' : 'bi bi-clipboard'" aria-hidden="true"></i>
+                    </button>
+                  </div>
+                  <div class="text-secondary" style="font-size: 0.72rem;">{{ item.category || "-" }}</div>
+                </td>
+                <td class="cell-nama">
+                  <button
+                    type="button"
+                    class="item-title-btn"
+                    aria-description="Buka pratinjau foto dan detail barang"
+                    @click.stop="openPreview(item)"
+                  >
+                    {{ item.n || "-" }}
+                  </button>
+                  <span v-if="!item.hasDetail" class="badge bg-warning-subtle text-warning-emphasis d-inline-block mt-1" style="font-size: 0.7rem;">
+                    Menunggu sync detail desktop
+                  </span>
+                </td>
+                <td class="cell-attr cell-lokasi">
+                  <span class="badge bg-primary-subtle text-primary-emphasis border border-primary-subtle rounded-pill fw-semibold">
+                    {{ getLocLabel(item.location) }}
+                  </span>
+                </td>
+                <td class="cell-attr cell-berat text-end small fw-semibold text-nowrap tabular">{{ formatWeight(item.b) }}</td>
+                <td class="cell-attr cell-kadar text-end small fw-semibold text-nowrap tabular">{{ formatKadar(item.k) }}</td>
+                <td class="cell-attr cell-size small">{{ item.s || "-" }}</td>
+                <td class="cell-attr cell-pabrik small text-secondary">{{ item.p || "-" }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="d-flex justify-content-between align-items-center mt-3 flex-wrap gap-2">
+          <div class="d-flex align-items-center gap-2 small text-secondary tabular">
+            <label :for="ids.pageSize" class="visually-hidden">Jumlah item per halaman</label>
+            <select :id="ids.pageSize" v-model.number="pageSize" name="pageSize" class="form-select form-select-sm rounded-pill w-auto">
+              <option :value="15">15</option>
+              <option :value="25">25</option>
+              <option :value="50">50</option>
+              <option :value="100">100</option>
+            </select>
+            <span>
+              Menampilkan <strong>{{ paged.rangeStart }}</strong> – <strong>{{ paged.rangeEnd }}</strong> dari
+              <strong>{{ paged.totalItems.toLocaleString("id-ID") }} pcs</strong>
+            </span>
+          </div>
+
+          <nav v-if="paged.totalPages > 1" aria-label="Navigasi halaman cari barang">
+            <ul class="pagination pagination-sm mb-0 gap-1">
+              <li class="page-item" :class="{ disabled: paged.page === 1 }">
+                <button type="button" class="page-link rounded-pill" aria-label="Halaman pertama" :disabled="paged.page === 1" @click="currentPage = 1">
+                  <i class="bi bi-chevron-double-left" aria-hidden="true"></i>
+                </button>
+              </li>
+              <li class="page-item" :class="{ disabled: paged.page === 1 }">
+                <button type="button" class="page-link rounded-pill" aria-label="Halaman sebelumnya" :disabled="paged.page === 1" @click="currentPage = paged.page - 1">
+                  <i class="bi bi-chevron-left" aria-hidden="true"></i>
+                </button>
+              </li>
+              <li
+                v-for="(p, idx) in visiblePages"
+                :key="idx"
+                class="page-item"
+                :class="{ active: p === paged.page, disabled: p === '...' }"
+              >
+                <span v-if="p === '...'" class="page-link border-0 bg-transparent text-secondary" aria-hidden="true">...</span>
+                <button
+                  v-else
+                  type="button"
+                  class="page-link rounded-pill tabular"
+                  :aria-current="p === paged.page ? 'page' : undefined"
+                  @click="currentPage = p"
+                >
+                  {{ p }}
+                </button>
+              </li>
+              <li class="page-item" :class="{ disabled: paged.page === paged.totalPages }">
+                <button type="button" class="page-link rounded-pill" aria-label="Halaman berikutnya" :disabled="paged.page === paged.totalPages" @click="currentPage = paged.page + 1">
+                  <i class="bi bi-chevron-right" aria-hidden="true"></i>
+                </button>
+              </li>
+              <li class="page-item" :class="{ disabled: paged.page === paged.totalPages }">
+                <button type="button" class="page-link rounded-pill" aria-label="Halaman terakhir" :disabled="paged.page === paged.totalPages" @click="currentPage = paged.totalPages">
+                  <i class="bi bi-chevron-double-right" aria-hidden="true"></i>
+                </button>
+              </li>
+            </ul>
+          </nav>
+        </div>
+      </div>
+    </div>
+
+    <BarcodePhotoPreviewModal :item="previewItem" @close="previewItem = null" />
+  </section>
+</template>
+
+<script setup>
+import { computed, onMounted, onUnmounted, reactive, ref, useId, watch } from "vue";
+import { useAlert } from "@/composables/useAlert";
+import { formatLocationLabel } from "@/services/inventory-setting-service";
+import {
+  catalogRevision,
+  getActiveCatalogItems,
+  getCatalogFilterOptions,
+  getCatalogSyncMeta,
+  searchCatalogItems,
+  syncCatalogIndex,
+} from "@/services/catalog-index-service";
+import { canonicalizeLocation, formatKadar, formatWeight, summarizeCatalogResults } from "@/utils/catalog-search";
+import { getVisiblePages, paginateItems } from "@/utils/pagination";
+import BarcodePhotoPreviewModal from "@/components/inventory/BarcodePhotoPreviewModal.vue";
+
+const props = defineProps({
+  activeFloor: { type: String, default: "L1" },
+  tableRows: { type: Array, default: () => [] },
+  cards: { type: Array, default: () => [] },
+});
+
+const { toast } = useAlert();
+const uid = useId();
+const ids = {
+  title: `${uid}-title`,
+  filterLabel: `${uid}-filter`,
+  query: `${uid}-query`,
+  category: `${uid}-cat`,
+  location: `${uid}-loc`,
+  kadar: `${uid}-kadar`,
+  beratMin: `${uid}-bmin`,
+  beratMax: `${uid}-bmax`,
+  size: `${uid}-size`,
+  sizeList: `${uid}-slist`,
+  caption: `${uid}-caption`,
+  pageSize: `${uid}-psize`,
+};
+
+const searchInputRef = ref(null);
+const syncing = ref(false);
+const syncError = ref("");
+const currentPage = ref(1);
+const pageSize = ref(15);
+const copiedBarcode = ref("");
+const previewItem = ref(null);
+const brokenPhotos = reactive({});
+const appliedFilters = ref(null);
+let copyTimer = null;
+
+const filters = reactive({
+  query: "",
+  location: "all_active",
+  category: "",
+  kadar: "",
+  beratMin: "",
+  beratMax: "",
+  sizeQuery: "",
+});
+
+const syncMeta = computed(() => {
+  catalogRevision.value;
+  return getCatalogSyncMeta(props.activeFloor);
+});
+
+const allActiveItems = computed(() => {
+  catalogRevision.value;
+  return getActiveCatalogItems(props.activeFloor);
+});
+
+const filterOptions = computed(() => getCatalogFilterOptions(allActiveItems.value));
+
+const locationOptions = computed(() => {
+  const map = new Map();
+  props.tableRows.forEach((r) => {
+    const key = canonicalizeLocation(r.key);
+    if (!key || key === "sistem_baru") return;
+    map.set(key, r.label || formatLocationLabel(key, props.tableRows));
+  });
+  if (map.size === 0) {
+    allActiveItems.value.forEach((it) => {
+      if (it.location && it.location !== "sistem_baru" && !map.has(it.location)) {
+        map.set(it.location, formatLocationLabel(it.location, props.tableRows));
+      }
+    });
+  }
+  return [...map.entries()].map(([key, label]) => ({ key, label }));
+});
+
+const categoryOptions = computed(() => {
+  const set = new Set();
+  props.cards.forEach((c) => {
+    if (c.id && c.enabled !== false && c.type !== "computer") {
+      set.add(String(c.id).trim().toUpperCase());
+    }
+  });
+  if (set.size === 0) {
+    filterOptions.value.categories.forEach((cat) => set.add(cat));
+  }
+  return [...set].sort((a, b) => a.localeCompare(b, "id"));
+});
+
+function hasActiveFilterValues(state) {
+  if (!state) return false;
+  return Boolean(
+    String(state.query || "").trim() ||
+      state.location !== "all_active" ||
+      state.category ||
+      state.kadar !== "" ||
+      state.beratMin !== "" ||
+      state.beratMax !== "" ||
+      String(state.sizeQuery || "").trim()
+  );
+}
+
+const hasDraftFilters = computed(() => hasActiveFilterValues(filters));
+
+const hasSubmittedSearch = computed(() => appliedFilters.value !== null);
+const filteredItems = computed(() =>
+  appliedFilters.value ? searchCatalogItems(allActiveItems.value, appliedFilters.value) : []
+);
+const resultSummary = computed(() => summarizeCatalogResults(filteredItems.value));
+const formattedTotalWeight = computed(() =>
+  resultSummary.value.totalWeightGrams.toLocaleString("id-ID", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })
+);
+
+const appliedFilterChips = computed(() => {
+  const af = appliedFilters.value;
+  if (!af) return [];
+  const chips = [];
+  const q = String(af.query || "").trim();
+  if (q) chips.push({ key: "query", label: "Kata kunci", value: `"${q}"` });
+  if (af.category) chips.push({ key: "category", label: "Kategori", value: af.category });
+  if (af.location && af.location !== "all_active") {
+    chips.push({ key: "location", label: "Lokasi", value: getLocLabel(af.location) });
+  }
+  if (af.kadar !== "" && af.kadar !== null && af.kadar !== undefined) {
+    chips.push({ key: "kadar", label: "Kadar", value: `${af.kadar}K` });
+  }
+  const hasMin = af.beratMin !== "" && af.beratMin !== null && af.beratMin !== undefined;
+  const hasMax = af.beratMax !== "" && af.beratMax !== null && af.beratMax !== undefined;
+  if (hasMin || hasMax) {
+    let weightLabel = "";
+    if (hasMin && hasMax) weightLabel = `${af.beratMin} – ${af.beratMax} gr`;
+    else if (hasMin) weightLabel = `≥ ${af.beratMin} gr`;
+    else weightLabel = `≤ ${af.beratMax} gr`;
+    chips.push({ key: "weight", label: "Berat", value: weightLabel });
+  }
+  const size = String(af.sizeQuery || "").trim();
+  if (size) chips.push({ key: "sizeQuery", label: "Size", value: size });
+  return chips;
+});
+
+const isDirtySinceSearch = computed(() => {
+  const af = appliedFilters.value;
+  if (!af) return false;
+  return (
+    String(filters.query || "").trim() !== String(af.query || "").trim() ||
+    filters.location !== af.location ||
+    filters.category !== af.category ||
+    String(filters.kadar ?? "") !== String(af.kadar ?? "") ||
+    String(filters.beratMin ?? "") !== String(af.beratMin ?? "") ||
+    String(filters.beratMax ?? "") !== String(af.beratMax ?? "") ||
+    String(filters.sizeQuery || "").trim() !== String(af.sizeQuery || "").trim()
+  );
+});
+
+const liveStatusMessage = computed(() => {
+  if (!hasSubmittedSearch.value) return "";
+  if (filteredItems.value.length === 0) {
+    return "Tidak ada barang aktif yang cocok dengan filter pencarian.";
+  }
+  const countText = `${resultSummary.value.totalCount.toLocaleString("id-ID")} pcs`;
+  const weightText =
+    resultSummary.value.weighedCount > 0
+      ? `, total berat ${formattedTotalWeight.value} gram`
+      : "";
+  const filterText = appliedFilterChips.value.map((c) => `${c.label} ${c.value}`).join(", ");
+  return filterText
+    ? `Ditemukan ${countText}${weightText} untuk ${filterText}.`
+    : `Ditemukan ${countText}${weightText}.`;
+});
+
+const paged = computed(() => paginateItems(filteredItems.value, currentPage.value, pageSize.value));
+const visiblePages = computed(() => getVisiblePages(paged.value.page, paged.value.totalPages));
+
+const formattedLastSync = computed(() => {
+  const ts = syncMeta.value.lastCheckedAt;
+  return ts ? new Date(ts).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }) : "Belum sinkron";
+});
+
+watch(pageSize, () => {
+  currentPage.value = 1;
+});
+
+function getLocLabel(locKey) {
+  return formatLocationLabel(locKey, props.tableRows);
+}
+
+function applySearch() {
+  if (!hasDraftFilters.value) {
+    toast("Isi kata kunci atau pilih minimal 1 filter terlebih dahulu.", "info");
+    return;
+  }
+  currentPage.value = 1;
+  appliedFilters.value = { ...filters };
+}
+
+function clearQuery() {
+  filters.query = "";
+  searchInputRef.value?.focus();
+}
+
+function removeAppliedFilter(key) {
+  if (!appliedFilters.value) return;
+  const nextApplied = { ...appliedFilters.value };
+  if (key === "query") {
+    filters.query = "";
+    nextApplied.query = "";
+  } else if (key === "category") {
+    filters.category = "";
+    nextApplied.category = "";
+  } else if (key === "location") {
+    filters.location = "all_active";
+    nextApplied.location = "all_active";
+  } else if (key === "kadar") {
+    filters.kadar = "";
+    nextApplied.kadar = "";
+  } else if (key === "weight") {
+    filters.beratMin = "";
+    filters.beratMax = "";
+    nextApplied.beratMin = "";
+    nextApplied.beratMax = "";
+  } else if (key === "sizeQuery") {
+    filters.sizeQuery = "";
+    nextApplied.sizeQuery = "";
+  }
+  currentPage.value = 1;
+  appliedFilters.value = hasActiveFilterValues(nextApplied) ? nextApplied : null;
+}
+
+function resetFilters() {
+  Object.assign(filters, {
+    query: "",
+    location: "all_active",
+    category: "",
+    kadar: "",
+    beratMin: "",
+    beratMax: "",
+    sizeQuery: "",
+  });
+  appliedFilters.value = null;
+  currentPage.value = 1;
+}
+
+function markBroken(barcode) {
+  brokenPhotos[barcode] = true;
+}
+
+function copyBarcode(barcode) {
+  navigator.clipboard?.writeText(barcode);
+  copiedBarcode.value = barcode;
+  toast("Barcode disalin");
+  clearTimeout(copyTimer);
+  copyTimer = setTimeout(() => {
+    if (copiedBarcode.value === barcode) copiedBarcode.value = "";
+  }, 1500);
+}
+
+function openPreview(item) {
+  previewItem.value = { ...item, locationLabel: getLocLabel(item.location) };
+}
+
+async function refreshCatalog(force = false) {
+  syncing.value = true;
+  syncError.value = "";
+  try {
+    await syncCatalogIndex(props.activeFloor, { force });
+    Object.keys(brokenPhotos).forEach((k) => delete brokenPhotos[k]);
+  } catch (err) {
+    syncError.value = err?.message || "Gagal menyinkronkan index katalog.";
+  } finally {
+    syncing.value = false;
+  }
+}
+
+watch(
+  () => props.activeFloor,
+  () => {
+    appliedFilters.value = null;
+    currentPage.value = 1;
+    refreshCatalog(false);
+  }
+);
+
+onMounted(() => refreshCatalog(false));
+onUnmounted(() => clearTimeout(copyTimer));
+</script>
+
+<style scoped>
+.catalog-panel {
+  container: catalog-panel / inline-size;
+  --summary-accent: #3f37c9;
+  --summary-accent-deep: #1e1b4b;
+  --summary-accent-ink: #312e81;
+  --summary-tint-start: #f8faff;
+  --summary-tint-end: #eef2ff;
+  --summary-border: rgba(63, 55, 201, 0.34);
+  border: 1px solid rgba(15, 23, 42, 0.08) !important;
+}
+
+.header-icon-box {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #eef2ff;
+  border: 1px solid rgba(63, 55, 201, 0.2);
+  color: #3f37c9;
+  flex-shrink: 0;
+}
+
+.count-pill {
+  background: #eef2ff;
+  border: 1px solid rgba(63, 55, 201, 0.2);
+  color: #312e81;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ─── Single-Row Responsive Filter Bar ───────────────────────────── */
+.filter-dock {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.55rem 0.6rem;
+  padding: 0.75rem;
+  border-radius: 0.75rem;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  align-items: end;
+}
+
+.field-query,
+.field-actions {
+  grid-column: span 2;
+}
+
+@container catalog-panel (inline-size >= 560px) {
+  .filter-dock {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .field-query { grid-column: span 3; }
+  .field-cat, .field-loc { grid-column: span 3; }
+  .field-kadar, .field-num, .field-size { grid-column: span 2; }
+  .field-actions { grid-column: span 6; justify-content: flex-end; }
+}
+
+@container catalog-panel (inline-size >= 900px) {
+  .filter-dock {
+    grid-template-columns:
+      minmax(155px, 2.2fr)
+      minmax(108px, 1.25fr)
+      minmax(112px, 1.25fr)
+      minmax(78px, 0.85fr)
+      repeat(2, minmax(64px, 0.75fr))
+      minmax(80px, 0.9fr)
+      auto;
+  }
+  .field-query,
+  .field-cat,
+  .field-loc,
+  .field-kadar,
+  .field-num,
+  .field-size,
+  .field-actions {
+    grid-column: auto;
+  }
+}
+
+.filter-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.22rem;
+  min-inline-size: 0;
+}
+
+.filter-label {
+  margin: 0;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #334155;
+  white-space: nowrap;
+}
+
+.filter-input {
+  border-color: #738298;
+  border-radius: 0.55rem;
+  min-block-size: 34px;
+}
+
+.filter-input:focus-visible,
+.clear-btn:focus-visible,
+.copy-btn:focus-visible,
+.item-title-btn:focus-visible,
+.catalog-table-wrapper:focus-visible,
+.page-link:focus-visible,
+.summary-chip-remove:focus-visible,
+.summary-reset-btn:focus-visible {
+  outline: 2px solid #3f37c9;
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+@media (pointer: coarse) {
+  .filter-input {
+    font-size: max(1rem, 1em);
+    min-block-size: 44px;
+  }
+  .submit-btn,
+  .copy-btn,
+  .clear-btn {
+    min-block-size: 44px;
+    min-inline-size: 44px;
+  }
+}
+
+.search-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.search-icon {
+  position: absolute;
+  inset-inline-start: 0.6rem;
+  font-size: 0.8rem;
+  color: #475569;
+  pointer-events: none;
+}
+
+.has-search-icon {
+  padding-inline: 1.85rem 1.9rem;
+}
+
+.has-search-icon::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.clear-btn,
+.copy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 26px;
+  min-block-size: 26px;
+}
+
+.clear-btn {
+  position: absolute;
+  inset-inline-end: 0.2rem;
+  border: 0;
+  border-radius: 0.4rem;
+  background: transparent;
+  color: #475569;
+  cursor: pointer;
+}
+
+.field-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.submit-btn {
+  min-block-size: 34px;
+  border-radius: 0.55rem;
+  white-space: nowrap;
+  flex: 1 1 auto;
+}
+
+@container catalog-panel (inline-size >= 560px) {
+  .submit-btn {
+    flex: 0 0 auto;
+  }
+}
+
+/* ─── Desktop Results Summary Bar ────────────────────────────────── */
+.results-summary-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.65rem 1rem;
+  padding-block: 0.625rem;
+  padding-inline: 0.875rem;
+  margin-block-end: 0.75rem;
+  border: 1px solid var(--summary-border);
+  border-radius: 0.75rem;
+  corner-shape: squircle;
+  background-color: var(--summary-tint-end);
+  background-image: linear-gradient(135deg, var(--summary-tint-start) 0%, var(--summary-tint-end) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    0 1px 3px rgba(63, 55, 201, 0.06);
+}
+
+@supports (background: linear-gradient(in oklab, white, black)) {
+  .results-summary-bar {
+    background-image: linear-gradient(135deg in oklab, var(--summary-tint-start) 0%, var(--summary-tint-end) 100%);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .results-summary-bar {
+    transition: opacity 0.18s ease-out, transform 0.18s ease-out;
+  }
+
+  @starting-style {
+    .results-summary-bar {
+      opacity: 0;
+      transform: translateY(-4px);
+    }
+  }
+}
+
+.summary-metrics {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.625rem 0.75rem;
+  min-inline-size: 0;
+}
+
+.summary-icon-box {
+  min-inline-size: 2rem;
+  min-block-size: 2rem;
+  padding: 0.35rem;
+  border-radius: 0.55rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--summary-accent);
+  color: #ffffff;
+  font-size: 0.9rem;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.summary-count-group {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.4rem;
+}
+
+.summary-lead {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.2;
+  color: #475569;
+}
+
+.summary-count-num {
+  font-size: 1.25rem;
+  font-weight: 800;
+  line-height: 1.1;
+  color: var(--summary-accent-deep);
+}
+
+.summary-unit-pill {
+  padding-block: 0.18rem;
+  padding-inline: 0.5rem;
+  border-radius: 999px;
+  background: rgba(63, 55, 201, 0.12);
+  color: var(--summary-accent-ink);
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.summary-divider {
+  inline-size: 1px;
+  block-size: 1.25rem;
+  background: rgba(63, 55, 201, 0.22);
+  flex-shrink: 0;
+}
+
+.summary-weight-group {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.35rem;
+}
+
+.summary-weight-label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.2;
+  color: #475569;
+}
+
+.summary-weight-value {
+  font-size: 0.875rem;
+  font-weight: 700;
+  line-height: 1.2;
+  color: #0f172a;
+}
+
+.summary-weight-note {
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.2;
+  color: #475569;
+}
+
+.summary-controls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-inline-start: auto;
+  min-inline-size: 0;
+}
+
+.summary-dirty-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding-block: 0.2rem;
+  padding-inline: 0.6rem;
+  min-block-size: 28px;
+  border-radius: 999px;
+  background: #fffbeb;
+  border: 1px solid #d97706;
+  color: #78350f;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.summary-chips {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  flex-wrap: balance;
+  gap: 0.4rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.summary-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding-block: 0.15rem;
+  padding-inline: 0.6rem 0.2rem;
+  min-block-size: 28px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid var(--summary-border);
+  font-size: 0.75rem;
+  line-height: 1.25;
+  color: #0f172a;
+}
+
+.summary-chip-label {
+  font-weight: 500;
+  color: #475569;
+}
+
+.summary-chip-value {
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.summary-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 24px;
+  min-block-size: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #475569;
+  font-size: 0.95rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.summary-reset-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-block-size: 28px;
+  min-inline-size: 24px;
+  padding-block: 0.2rem;
+  padding-inline: 0.65rem;
+  border-radius: 999px;
+  border: 1px solid #64748b;
+  background: #ffffff;
+  color: #334155;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.25;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .summary-chip-remove:hover:not(:disabled) {
+    background: #fee2e2;
+    color: #991b1b;
+  }
+
+  .summary-reset-btn:hover:not(:disabled) {
+    border-color: var(--summary-accent);
+    color: var(--summary-accent);
+    background: #ffffff;
+  }
+}
+
+@media (forced-colors: active) {
+  .results-summary-bar,
+  .summary-chip,
+  .summary-reset-btn,
+  .summary-dirty-pill {
+    background: Canvas;
+    color: CanvasText;
+    border-color: CanvasText;
+  }
+
+  .summary-icon-box,
+  .summary-unit-pill {
+    background: Canvas;
+    color: CanvasText;
+    border: 1px solid CanvasText;
+  }
+
+  .summary-divider {
+    background: CanvasText;
+  }
+}
+
+/* ─── Empty States & Table ───────────────────────────────────────── */
+.state-box {
+  text-align: center;
+  padding: 2.5rem 1rem;
+  border: 1px dashed #cbd5e1;
+  border-radius: 0.875rem;
+  background: #f8fafc;
+}
+
+.catalog-table-wrapper {
+  overflow: auto;
+  max-block-size: min(68dvh, 720px);
+  border: 1px solid #e2e8f0;
+  border-radius: 0.875rem;
+  background: #ffffff;
+  scrollbar-gutter: stable;
+}
+
+.catalog-table {
+  --label-lokasi: "Lokasi";
+  --label-berat: "Berat";
+  --label-kadar: "Kadar";
+  --label-size: "Size";
+  --label-pabrik: "Pabrik";
+}
+
+.catalog-table thead {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+}
+
+.catalog-table thead th {
+  background: #f8fafc;
+  color: #475569;
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  border-bottom: 1px solid #e2e8f0;
+  text-wrap: balance;
+  white-space: nowrap;
+}
+
+.catalog-row {
+  cursor: pointer;
+}
+
+.catalog-thumb,
+.catalog-thumb-placeholder {
+  width: 46px;
+  height: 46px;
+  object-fit: cover;
+  background: #f8fafc;
+}
+
+.item-title-btn {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #0f172a;
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-align: start;
+  cursor: pointer;
+}
+
+.catalog-row:hover .item-title-btn {
+  color: #3f37c9;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+@container catalog-panel (inline-size < 720px) {
+  .catalog-table-wrapper {
+    border: 0;
+    max-block-size: none;
+    background: transparent;
+    overflow: visible;
+  }
+  .catalog-table,
+  .catalog-table tbody {
+    display: block;
+    inline-size: 100%;
+  }
+  .catalog-table thead {
+    display: none;
+  }
+  .catalog-table tbody tr {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0.5rem 0.75rem;
+    padding: 0.85rem;
+    margin-block-end: 0.75rem;
+    border: 1px solid #e2e8f0;
+    border-radius: 0.875rem;
+    background: #ffffff;
+  }
+  .catalog-table tbody td {
+    display: block;
+    padding: 0;
+    border: 0;
+  }
+  .catalog-table tbody td.cell-foto {
+    grid-column: 1;
+    grid-row: 1 / 3;
+    text-align: start !important;
+  }
+  .catalog-table tbody td.cell-barcode {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .catalog-table tbody td.cell-nama {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  .catalog-table tbody td.cell-attr {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-top: 0.4rem;
+    border-top: 1px solid #f1f5f9;
+    text-align: end !important;
+  }
+  .cell-lokasi::before { content: var(--label-lokasi) ": "; }
+  .cell-berat::before { content: var(--label-berat) ": "; }
+  .cell-kadar::before { content: var(--label-kadar) ": "; }
+  .cell-size::before { content: var(--label-size) ": "; }
+  .cell-pabrik::before { content: var(--label-pabrik) ": "; }
+  .cell-attr::before {
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: #475569;
+    text-align: start;
+  }
+}
+</style>

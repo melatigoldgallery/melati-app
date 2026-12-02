@@ -1,6 +1,6 @@
 <template>
   <div class="modal fade" id="barcodeRincianModal" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered modal-lg">
+    <div class="modal-dialog modal-dialog-centered modal-xl">
       <div class="modal-content border-0 shadow-lg rounded-4 overflow-hidden">
         <div class="modal-header py-3 bg-primary text-white border-0">
           <h6 class="modal-title fw-bold">
@@ -76,20 +76,6 @@
                     <span>Salin Semua {{ mainCat }} ({{ Number(categoryBarcodes.length).toLocaleString('id-ID') }})</span>
                   </button>
 
-                  <!-- Sync Sold Barcodes from Desktop Button -->
-                  <button
-                    v-if="location === 'barang-display'"
-                    type="button"
-                    class="btn btn-outline-danger btn-sm rounded-pill px-2.5 py-1 d-inline-flex align-items-center gap-1 shadow-xs hover-btn-scale"
-                    @click="handleSyncAndCleanSold"
-                    :disabled="syncingSold || loadingBarcodes"
-                    title="Selesaikan barcode yang sudah terjual di POS Desktop dan bersihkan dari display"
-                  >
-                    <span v-if="syncingSold" class="spinner-border spinner-border-sm" role="status"></span>
-                    <i v-else class="bi bi-magic"></i>
-                    <span>Sinkronkan Laku</span>
-                  </button>
-
                   <!-- Supervisor Physical Stock Sync Button -->
                   <button
                     v-if="isSupervisor"
@@ -106,7 +92,7 @@
                 </div>
                 <div>
                   <form @submit.prevent="handleBarcodeSearch" class="d-flex gap-1 align-items-center">
-                    <div class="input-group input-group-sm rounded-pill overflow-hidden border shadow-sm search-input-group" style="max-width: 230px; background: white;">
+                    <div class="input-group input-group-sm rounded-pill overflow-hidden border shadow-sm search-input-group" style="max-width: 280px; background: white;">
                       <span class="input-group-text bg-white text-muted border-0 pe-1 ps-2">
                         <i class="bi bi-search" style="font-size: 0.85rem;"></i>
                       </span>
@@ -114,7 +100,7 @@
                         v-model="barcodeSearchQuery" 
                         type="text" 
                         class="form-control border-0 ps-1 py-1" 
-                        placeholder="Cari barcode..." 
+                        placeholder="Cari barcode, nama, berat, kadar, size..." 
                         style="font-size: 0.85rem;"
                       />
                       <button v-if="barcodeSearchQuery" type="button" class="btn btn-link btn-xs p-1 text-secondary bg-transparent border-0 d-inline-flex align-items-center justify-content-center hover-primary" @click="clearBarcodeSearch" style="width: 26px;">
@@ -163,15 +149,43 @@
                   <table class="table table-hover align-middle mb-0">
                     <thead class="table-light border-bottom">
                       <tr>
-                        <th class="ps-3 text-secondary fw-semibold small" style="width: 70px;">No</th>
+                        <th class="ps-3 text-secondary fw-semibold small" style="width: 56px;">No</th>
+                        <th class="text-secondary fw-semibold small text-center" style="width: 64px;">Foto</th>
                         <th class="text-secondary fw-semibold small">Barcode</th>
-                        <th v-if="modalTabs.length > 0" class="text-secondary fw-semibold small" style="width: 140px;">Sub-Kategori</th>
+                        <th class="text-secondary fw-semibold small">Nama Barang</th>
+                        <th class="text-secondary fw-semibold small text-end">Berat</th>
+                        <th class="text-secondary fw-semibold small text-end">Kadar</th>
+                        <th class="text-secondary fw-semibold small">Size</th>
+                        <th v-if="modalTabs.length > 0" class="text-secondary fw-semibold small" style="width: 130px;">Sub-Kategori</th>
                         <th class="pe-3 text-secondary fw-semibold small">Terakhir Update</th>
                       </tr>
                     </thead>
                     <tbody>
-                      <tr v-for="(b, idx) in paginatedBarcodes" :key="b.id || b.barcode" class="barcode-row transition-all">
+                      <tr
+                        v-for="(b, idx) in enrichedPaginatedBarcodes"
+                        :key="b.id || b.barcode"
+                        class="barcode-row transition-all"
+                        style="cursor: pointer;"
+                        @click="openPhotoPreview(b)"
+                      >
                         <td class="ps-3 text-muted small">{{ (currentPage - 1) * pageSize + idx + 1 }}</td>
+                        <td class="text-center">
+                          <img
+                            v-if="b.photoUrl && !brokenPhotos[b.barcode]"
+                            :src="b.photoUrl"
+                            :alt="b.detail.n || b.barcode"
+                            loading="lazy"
+                            class="rounded border modal-thumb"
+                            @error="brokenPhotos[b.barcode] = true"
+                          />
+                          <div
+                            v-else
+                            class="modal-thumb-placeholder rounded border bg-light text-muted d-inline-flex align-items-center justify-content-center"
+                            :title="b.isInactive ? 'Foto disembunyikan' : 'Tanpa Foto'"
+                          >
+                            <i class="bi bi-image"></i>
+                          </div>
+                        </td>
                         <td>
                           <div class="d-flex align-items-center gap-2">
                             <span 
@@ -183,7 +197,7 @@
                             <button 
                               type="button"
                               class="btn btn-link btn-xs p-1 text-secondary hover-primary border-0 bg-transparent rounded-circle d-inline-flex align-items-center justify-content-center transition-all hover-bg-light"
-                              @click="copySingleBarcode(b.barcode, (currentPage - 1) * pageSize + idx)"
+                              @click.stop="copySingleBarcode(b.barcode, (currentPage - 1) * pageSize + idx)"
                               title="Salin Barcode"
                               style="width: 26px; height: 26px;"
                             >
@@ -191,12 +205,21 @@
                             </button>
                           </div>
                         </td>
+                        <td class="small">
+                          <div class="fw-semibold text-dark">{{ b.detail.n || "-" }}</div>
+                          <small v-if="!b.detail.hasDetail" class="text-muted" style="font-size: 0.7rem;">
+                            Menunggu sync detail desktop
+                          </small>
+                        </td>
+                        <td class="text-end small fw-semibold text-nowrap">{{ formatWeight(b.detail.b) }}</td>
+                        <td class="text-end small fw-semibold text-nowrap">{{ formatKadar(b.detail.k) }}</td>
+                        <td class="small">{{ b.detail.s || "-" }}</td>
                         <td v-if="modalTabs.length > 0">
                           <span class="badge bg-light text-dark border px-2 py-1 small fw-semibold">
                             {{ getDetailTypeLabel(b.detailType) }}
                           </span>
                         </td>
-                        <td class="pe-3 text-muted small">
+                        <td class="pe-3 text-muted small text-nowrap">
                           <span class="d-inline-flex align-items-center gap-1.5">
                             <i class="bi bi-clock text-secondary opacity-75"></i>
                             {{ formatDate(b.lastUpdated) }}
@@ -305,11 +328,12 @@
         </div>
       </div>
     </div>
+    <BarcodePhotoPreviewModal :item="previewItem" @close="previewItem = null" />
   </div>
 </template>
 
 <script setup>
-import { ref, computed, watch } from "vue";
+import { ref, computed, watch, reactive, onMounted, onUnmounted } from "vue";
 import { collection, query, where, getDocs, doc, getDoc, writeBatch, serverTimestamp } from "firebase/firestore";
 import { db } from "@/config/firebase";
 import { useAlert } from "@/composables/useAlert";
@@ -318,12 +342,23 @@ import Swal from "sweetalert2";
 import {
   getCardDetailMode,
   verifyInputBaruPassword,
-  resolveAllIgnoredSyncBarcodes,
   getCanonicalLocationVariants,
   getCanonicalLocationKey,
   syncStockCounterFromBarcodes,
   invalidateBarcodeCache,
 } from "@/services/inventory-service";
+import {
+  catalogRevision,
+  getCatalogDetail,
+  getCatalogLocationEntry,
+  getDryRunBarcodesByCategoryAndLocation,
+  isActiveLocation,
+  isDryRunCatalogMode,
+  resolveBarcodePhotoUrl,
+  syncCatalogIndex,
+} from "@/services/catalog-index-service";
+import { formatKadar, formatWeight, matchesRincianSearch, normalizeDetailRecord } from "@/utils/catalog-search";
+import BarcodePhotoPreviewModal from "@/components/inventory/BarcodePhotoPreviewModal.vue";
 
 const props = defineProps({
   mainCat: { type: String, default: "" },
@@ -362,30 +397,8 @@ const copyingCategory = ref(false);
 const copiedIndex = ref(null);
 const barcodeSearchQuery = ref("");
 const crossSearchFeedback = ref(null);
-const syncingSold = ref(false);
-
-async function handleSyncAndCleanSold() {
-  syncingSold.value = true;
-  try {
-    barcodeCache.value = {};
-    try {
-      Object.keys(sessionStorage).forEach((k) => {
-        if (k.startsWith("melati-bc")) sessionStorage.removeItem(k);
-      });
-    } catch {}
-
-    const res = await resolveAllIgnoredSyncBarcodes(
-      props.activeFloor,
-      auth.user?.username || auth.user?.displayName || "Supervisor"
-    );
-    toast(res.message || "Sinkronisasi berhasil.");
-    await loadCategoryBarcodes(true);
-  } catch (err) {
-    showError("Gagal sinkronisasi barcode", err.message);
-  } finally {
-    syncingSold.value = false;
-  }
-}
+const previewItem = ref(null);
+const brokenPhotos = reactive({});
 
 const SESSION_CACHE_PREFIX = "melati-bc-strict-cat-v2";
 
@@ -719,10 +732,11 @@ function formatDate(value) {
 }
 
 const filteredBarcodes = computed(() => {
-  const queryStr = barcodeSearchQuery.value.trim().toUpperCase();
-  if (!queryStr) return currentTabBarcodes.value;
-  return currentTabBarcodes.value.filter((b) => 
-    b.barcode && b.barcode.toUpperCase().includes(queryStr)
+  catalogRevision.value;
+  const rawQuery = barcodeSearchQuery.value.trim();
+  if (!rawQuery) return currentTabBarcodes.value;
+  return currentTabBarcodes.value.filter((b) =>
+    matchesRincianSearch(b, getCatalogDetail(props.activeFloor, b.barcode), rawQuery)
   );
 });
 
@@ -735,6 +749,18 @@ const totalPages = computed(() => {
 const paginatedBarcodes = computed(() => {
   const start = (currentPage.value - 1) * pageSize.value;
   return filteredBarcodes.value.slice(start, start + pageSize.value);
+});
+
+const enrichedPaginatedBarcodes = computed(() => {
+  catalogRevision.value;
+  return paginatedBarcodes.value.map((b) => {
+    const detail = normalizeDetailRecord(getCatalogDetail(props.activeFloor, b.barcode));
+    const locEntry = getCatalogLocationEntry(props.activeFloor, b.barcode);
+    const effectiveLoc = locEntry ? locEntry[0] : (b.location || props.location);
+    const isInactive = !isActiveLocation(b.location || props.location) || !isActiveLocation(effectiveLoc);
+    const photoUrl = isInactive ? "" : resolveBarcodePhotoUrl(props.activeFloor, b.barcode, detail, effectiveLoc);
+    return { ...b, detail, effectiveLoc, isInactive, photoUrl };
+  });
 });
 
 const rangeStart = computed(() => {
@@ -786,6 +812,21 @@ async function loadCategoryBarcodes(force = false) {
   }
 
   const cacheKey = buildCacheKey(cat, loc);
+  syncCatalogIndex(props.activeFloor, { force }).catch(() => {});
+
+  if (isDryRunCatalogMode()) {
+    loadingBarcodes.value = true;
+    try {
+      await syncCatalogIndex(props.activeFloor);
+      const catUpper = String(cat).trim().toUpperCase();
+      const locVariants = getCanonicalLocationVariants(loc);
+      categoryBarcodes.value = getDryRunBarcodesByCategoryAndLocation(props.activeFloor, catUpper, locVariants);
+      currentPage.value = 1;
+    } finally {
+      loadingBarcodes.value = false;
+    }
+    return;
+  }
 
   if (!force) {
     const cachedItems = readBarcodeCache(cacheKey);
@@ -846,15 +887,23 @@ async function handleBarcodeSearch() {
   const queryVal = barcodeSearchQuery.value.trim().toUpperCase();
   if (!queryVal) return;
 
-  // 1. Check if barcode exists in the loaded category (across all colors/subtypes)
-  const matchInCategory = categoryBarcodes.value.find((b) => 
-    b.barcode && b.barcode.toUpperCase().includes(queryVal)
+  // 1. Check if barcode or attribute exists in the loaded category (across all colors/subtypes)
+  const matchInCategory = categoryBarcodes.value.find((b) =>
+    matchesRincianSearch(b, getCatalogDetail(props.activeFloor, b.barcode), queryVal)
   );
 
   if (matchInCategory) {
     if (activeModalTab.value !== "SEMUA") {
       activeModalTab.value = "SEMUA";
     }
+    return;
+  }
+
+  if (/[\s/]/.test(queryVal)) {
+    crossSearchFeedback.value = {
+      found: false,
+      message: `Tidak ada barang yang cocok dengan "<strong>${barcodeSearchQuery.value.trim()}</strong>" di kategori ${props.mainCat}.`,
+    };
     return;
   }
 
@@ -1033,6 +1082,34 @@ function copySingleBarcode(code, index) {
   }, 2000);
 }
 
+function openPhotoPreview(b) {
+  previewItem.value = {
+    barcode: b.barcode,
+    category: b.category || props.mainCat,
+    location: b.effectiveLoc || props.location,
+    locationLabel: SUB_DOC_LABELS[b.effectiveLoc] || props.locationLabel || b.effectiveLoc,
+    isInactive: b.isInactive,
+    photoUrl: b.photoUrl,
+    ...b.detail,
+  };
+}
+
+function handleModalShown() {
+  if (props.activeFloor) {
+    syncCatalogIndex(props.activeFloor).catch(() => {});
+  }
+}
+
+onMounted(() => {
+  const modalEl = document.getElementById("barcodeRincianModal");
+  modalEl?.addEventListener("show.bs.modal", handleModalShown);
+});
+
+onUnmounted(() => {
+  const modalEl = document.getElementById("barcodeRincianModal");
+  modalEl?.removeEventListener("show.bs.modal", handleModalShown);
+});
+
 watch(
   () => [props.location, props.mainCat],
   () => {
@@ -1041,6 +1118,8 @@ watch(
     currentPage.value = 1;
     categoryBarcodes.value = [];
     activeModalTab.value = "SEMUA";
+    previewItem.value = null;
+    Object.keys(brokenPhotos).forEach((k) => delete brokenPhotos[k]);
 
     if (props.location && props.mainCat) {
       loadCategoryBarcodes();
@@ -1051,6 +1130,17 @@ watch(
 </script>
 
 <style scoped>
+.modal-thumb {
+  width: 42px;
+  height: 42px;
+  object-fit: cover;
+  background-color: #f8fafc;
+}
+.modal-thumb-placeholder {
+  width: 42px;
+  height: 42px;
+  font-size: 1rem;
+}
 .modal-header {
   background: linear-gradient(135deg, #5966e0 0%, #4c63d2 100%) !important;
   color: #fff;

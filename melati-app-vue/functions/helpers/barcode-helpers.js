@@ -32,20 +32,24 @@ export function getCanonicalLocationKey(locKey) {
   return locKey;
 }
 
-export function parseBarcodeCategoryAndType(code, fallbackCategory = "") {
+export function parseBarcodeCategoryAndType(code, fallbackCategory = "", floorId = "") {
   const cleanCode = String(code || "").trim().toUpperCase();
+  const isL2 = String(floorId || "").trim().toUpperCase() === "L2";
   const prefix2 = cleanCode.slice(0, 2);
   const prefix = cleanCode.charAt(0);
   
   let mainCat = "CINCIN";
   if (prefix2 === "HL") {
-    mainCat = "HALA & SDW";
+    mainCat = isL2 ? "HALA" : "HALA & SDW";
   } else if (prefix2 === "KL") {
     mainCat = "KENDARI & EMAS BALI";
   } else if (prefix2 === "BL") {
     mainCat = "BERLIAN";
   } else {
     mainCat = PREFIX_TO_CATEGORY[prefix] || "CINCIN";
+    if (isL2 && mainCat === "HALA & SDW") {
+      mainCat = "HALA";
+    }
   }
   
   let subType = null;
@@ -67,7 +71,7 @@ export function parseBarcodeCategoryAndType(code, fallbackCategory = "") {
       else if (lower.includes("pink")) subType = "PINK";
       else if (lower.includes("kuning")) subType = "KUNING";
       else subType = "PUTIH";
-    } else if (mainCat === "HALA & SDW" || mainCat === "KENDARI & EMAS BALI" || mainCat === "BERLIAN") {
+    } else if (mainCat === "HALA" || mainCat === "HALA & SDW" || mainCat === "KENDARI & EMAS BALI" || mainCat === "BERLIAN") {
       const lower = cleanCode.toLowerCase();
       if (lower.includes("-ka-") || lower.includes("ka")) subType = "KA";
       else if (lower.includes("-la-") || lower.includes("la")) subType = "LA";
@@ -120,7 +124,7 @@ export async function executeMutationLogic(t, dbFloorRef, barcodes, destination,
     let oldCategory = null;
     let oldDetailType = null;
     
-    const parsed = parseBarcodeCategoryAndType(id);
+    const parsed = parseBarcodeCategoryAndType(id, "", dbFloorRef?.id || "");
     
     if (snap.exists) {
       exists = true;

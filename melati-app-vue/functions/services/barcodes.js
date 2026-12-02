@@ -1,9 +1,11 @@
+import zlib from "node:zlib";
+import crypto from "node:crypto";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { logger } from "firebase-functions";
-import { db, admin, SNAPSHOT_FLOORS } from "../config.js";
+import { db, admin, SNAPSHOT_FLOORS, WITA_MS } from "../config.js";
 import { resolveCallerRole, verifyPasswordHash } from "../helpers/auth-helpers.js";
-import { toWitaParts, formatYmd } from "../helpers/date-helpers.js";
+import { toWitaParts, formatYmd, pad2 } from "../helpers/date-helpers.js";
 import { executeMutationLogic, isRevertOrigin } from "../helpers/barcode-helpers.js";
 
 export const checkBarcodesStatus = onCall(
@@ -115,45 +117,211 @@ export const executeBarcodeMutation = onCall(
   }
 );
 
-async function performBarcodeArchiving(floorId, daysThreshold = 30) {
-  const dbFloorRef = db.collection("floors").doc(floorId);
+const DEFAULT_STORAGE_BUCKET = "sistem-antrian-76aa8.firebasestorage.app";
+const INACTIVE_LOCATIONS = new Set(["laku", "mutasi"]);
+
+function getStorageBucket() {
+  let bucketName = admin.app()?.options?.storageBucket || "";
+  if (!bucketName && process.env.FIREBASE_CONFIG) {
+    try {
+      bucketName = JSON.parse(process.env.FIREBASE_CONFIG).storageBucket || "";
+    } catch {
+      bucketName = "";
+    }
+  }
+  return admin.storage().bucket(bucketName || DEFAULT_STORAGE_BUCKET);
+}
+
+function formatWitaVersion(ms) {
+  const shifted = new Date(ms + WITA_MS);
+  return (
+    `${shifted.getUTCFullYear()}${pad2(shifted.getUTCMonth() + 1)}${pad2(shifted.getUTCDate())}-` +
+    `${pad2(shifted.getUTCHours())}${pad2(shifted.getUTCMinutes())}${pad2(shifted.getUTCSeconds())}`
+  );
+}
+
+async function deleteArchivedBarcodePhotos(bucket, floorId, barcodeIds, log = logger) {
+  if (!bucket || !Array.isArray(barcodeIds) || barcodeIds.length === 0) return 0;
+  let deleted = 0;
+  for (let i = 0; i < barcodeIds.length; i += 50) {
+    const chunk = barcodeIds.slice(i, i + 50);
+    const results = await Promise.allSettled(
+      chunk.map((barcodeId) =>
+        bucket.file(`floors/${floorId}/barcode-photos/${barcodeId}.webp`).delete({ ignoreNotFound: true })
+      )
+    );
+    results.forEach((res, idx) => {
+      if (res.status === "fulfilled") {
+        deleted++;
+      } else {
+        log.warn(`Failed deleting photo for archived barcode ${floorId}/${chunk[idx]}:`, res.reason?.message || res.reason);
+      }
+    });
+  }
+  return deleted;
+}
+
+export async function performBarcodeArchiving(floorId, daysThreshold = 30, deps = {}) {
+  const firestore = deps.firestore || db;
+  const bucket = deps.bucket !== undefined ? deps.bucket : getStorageBucket();
+  const log = deps.logger || logger;
+  const FieldValue = deps.FieldValue || admin.firestore.FieldValue;
+  const batchLimit = Math.max(1, Number(deps.batchLimit) || 1000);
+  const maxBatches = Math.max(1, Number(deps.maxBatches) || 3);
+
+  const dbFloorRef = firestore.collection("floors").doc(floorId);
   const thresholdDate = new Date(Date.now() - daysThreshold * 24 * 60 * 60 * 1000);
 
-  logger.info(`Archiving inactive barcodes for floor ${floorId} older than ${thresholdDate.toISOString()}`);
+  log.info(`Archiving inactive barcodes for floor ${floorId} older than ${thresholdDate.toISOString()}`);
 
-  const snap = await dbFloorRef.collection("barcodes")
-    .where("location", "in", ["laku", "mutasi"])
-    .where("lastUpdated", "<", thresholdDate)
-    .limit(500)
-    .get();
+  const archivedIds = [];
+  for (let batchIdx = 0; batchIdx < maxBatches; batchIdx++) {
+    const snap = await dbFloorRef.collection("barcodes")
+      .where("location", "in", ["laku", "mutasi"])
+      .where("lastUpdated", "<", thresholdDate)
+      .limit(batchLimit)
+      .get();
 
-  if (snap.empty) {
-    logger.info(`No inactive barcodes to archive for floor ${floorId}.`);
-    return 0;
+    if (snap.empty) break;
+
+    const batchWriter = firestore.bulkWriter();
+    const batchArchivedIds = [];
+
+    snap.forEach((doc) => {
+      const data = doc.data() || {};
+      const loc = String(data.location || "").trim().toLowerCase();
+      // Never archive active locations such as barang-display, brankas, or posting.
+      if (!INACTIVE_LOCATIONS.has(loc)) return;
+
+      const barcodeId = doc.id;
+      const historyRef = dbFloorRef.collection("barcodesHistory").doc(barcodeId);
+
+      // Copy to barcodesHistory
+      batchWriter.set(historyRef, {
+        ...data,
+        archivedAt: FieldValue.serverTimestamp(),
+      });
+
+      // Delete from active barcodes
+      batchWriter.delete(doc.ref);
+      batchArchivedIds.push(barcodeId);
+    });
+
+    if (batchArchivedIds.length > 0) {
+      await batchWriter.close();
+      archivedIds.push(...batchArchivedIds);
+    }
+
+    if (batchArchivedIds.length === 0 || snap.size < batchLimit) break;
   }
 
-  const batchWriter = db.bulkWriter();
-  let count = 0;
+  if (archivedIds.length === 0) {
+    log.info(`No inactive barcodes to archive for floor ${floorId}.`);
+    return { archivedCount: 0, archivedIds: [] };
+  }
+  await deleteArchivedBarcodePhotos(bucket, floorId, archivedIds, log);
 
-  snap.forEach((doc) => {
-    const data = doc.data();
-    const barcodeId = doc.id;
-    const historyRef = dbFloorRef.collection("barcodesHistory").doc(barcodeId);
-    
-    // Copy to barcodesHistory
-    batchWriter.set(historyRef, {
-      ...data,
-      archivedAt: admin.firestore.FieldValue.serverTimestamp()
+  log.info(`Successfully archived ${archivedIds.length} barcodes for floor ${floorId}.`);
+  return { archivedCount: archivedIds.length, archivedIds };
+}
+
+export async function patchLocBaseSnapshot(floorId, archivedIds = [], deps = {}) {
+  const firestore = deps.firestore || db;
+  const bucket = deps.bucket !== undefined ? deps.bucket : getStorageBucket();
+  const log = deps.logger || logger;
+  const Timestamp = deps.Timestamp || admin.firestore.Timestamp;
+
+  const dbFloorRef = firestore.collection("floors").doc(floorId);
+  const metaRef = dbFloorRef.collection("meta").doc("catalogIndex");
+  const metaSnap = await metaRef.get();
+  const metaData = metaSnap.exists ? metaSnap.data() || {} : {};
+  const locPath = metaData.locPath || `floors/${floorId}/catalog/loc-base.json.gz`;
+
+  // Catat timestamp sebelum query agar mutasi selama proses tidak terlewat di siklus berikutnya
+  const nextLocAt = Timestamp.now();
+  const nextLocAtMs = typeof nextLocAt.toMillis === "function" ? nextLocAt.toMillis() : Date.now();
+  const prevLocAt = metaData.locAt || null;
+
+  let items = null;
+  if (prevLocAt && metaData.locVersion) {
+    try {
+      const [buf] = await bucket.file(locPath).download();
+      const parsed = JSON.parse(zlib.gunzipSync(buf).toString("utf8"));
+      if (parsed && parsed.items && typeof parsed.items === "object") {
+        items = { ...parsed.items };
+      }
+    } catch (err) {
+      log.warn(`Existing loc-base unavailable for ${floorId}, rebuilding full active snapshot:`, err.message);
+    }
+  }
+
+  if (items && prevLocAt) {
+    const deltaSnap = await dbFloorRef.collection("barcodes")
+      .where("lastUpdated", ">", prevLocAt)
+      .select("location", "category", "detailType")
+      .get();
+
+    if (deltaSnap.empty && archivedIds.length === 0) {
+      log.info(`No loc-base delta changes for floor ${floorId}.`);
+      return { updated: false, totalActiveLocations: Object.keys(items).length };
+    }
+
+    for (const archivedId of archivedIds) {
+      delete items[archivedId];
+    }
+
+    deltaSnap.forEach((docSnap) => {
+      const d = docSnap.data() || {};
+      const loc = String(d.location || "").trim();
+      if (!loc || INACTIVE_LOCATIONS.has(loc)) {
+        delete items[docSnap.id];
+      } else {
+        items[docSnap.id] = [loc, String(d.category || "").trim().toUpperCase(), d.detailType || null];
+      }
     });
-    
-    // Delete from active barcodes
-    batchWriter.delete(doc.ref);
-    count++;
+  } else {
+    const fullSnap = await dbFloorRef.collection("barcodes")
+      .select("location", "category", "detailType")
+      .get();
+
+    items = {};
+    fullSnap.forEach((docSnap) => {
+      const d = docSnap.data() || {};
+      const loc = String(d.location || "").trim();
+      if (!loc || INACTIVE_LOCATIONS.has(loc)) return;
+      items[docSnap.id] = [loc, String(d.category || "").trim().toUpperCase(), d.detailType || null];
+    });
+  }
+
+  const locVersion = formatWitaVersion(nextLocAtMs);
+  const locToken = crypto.randomBytes(4).toString("hex");
+  const gzBuffer = zlib.gzipSync(
+    Buffer.from(JSON.stringify({ version: locVersion, generatedAt: nextLocAtMs, items }), "utf8")
+  );
+
+  await bucket.file(locPath).save(gzBuffer, {
+    resumable: false,
+    contentType: "application/gzip",
+    metadata: {
+      cacheControl: "public, max-age=86400",
+      metadata: { firebaseStorageDownloadTokens: locToken },
+    },
   });
 
-  await batchWriter.close();
-  logger.info(`Successfully archived ${count} barcodes for floor ${floorId}.`);
-  return count;
+  const totalActiveLocations = Object.keys(items).length;
+  await metaRef.set(
+    {
+      locVersion,
+      locAt: nextLocAt,
+      locPath,
+      locToken,
+      totalActiveLocations,
+    },
+    { merge: true }
+  );
+
+  log.info(`Updated loc-base.json.gz for ${floorId}: v${locVersion}, ${totalActiveLocations} active items.`);
+  return { updated: true, locVersion, totalActiveLocations };
 }
 
 export const scheduledArchiveInactiveBarcodes = onSchedule(
@@ -162,13 +330,15 @@ export const scheduledArchiveInactiveBarcodes = onSchedule(
     timeZone: "Asia/Makassar", // WITA
     region: "asia-southeast2",
     memory: "512MiB",
+    timeoutSeconds: 300,
   },
-  async (event) => {
+  async () => {
     for (const floorId of SNAPSHOT_FLOORS) {
       try {
-        await performBarcodeArchiving(floorId, 30);
+        const { archivedIds } = await performBarcodeArchiving(floorId, 30);
+        await patchLocBaseSnapshot(floorId, archivedIds);
       } catch (err) {
-        logger.error(`Error archiving barcodes for floor ${floorId}:`, err);
+        logger.error(`Error archiving barcodes / patching loc-base for floor ${floorId}:`, err);
       }
     }
   }

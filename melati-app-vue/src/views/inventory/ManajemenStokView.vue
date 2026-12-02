@@ -35,6 +35,14 @@
           </button>
           <button
             class="main-pill-btn rounded-pill border-0 px-4 py-2 fw-bold d-flex align-items-center gap-2"
+            :class="{ 'active': mainTab === 'cariBarang' }"
+            @click="mainTab = 'cariBarang'"
+          >
+            <i class="bi bi-search fs-6"></i>
+            <span>Cari Barang</span>
+          </button>
+          <button
+            class="main-pill-btn rounded-pill border-0 px-4 py-2 fw-bold d-flex align-items-center gap-2"
             :class="{ 'active': mainTab === 'lacakFisik' }"
             @click="mainTab = 'lacakFisik'"
           >
@@ -214,10 +222,16 @@
                     <small class="text-muted" style="font-size: 0.75rem;">Rincian Stok Barang Realtime</small>
                   </div>
                 </div>
-                <button v-if="isBarcodeEnabled" class="btn btn-success btn-sm px-3 fw-bold d-inline-flex align-items-center gap-1 shadow-sm p-2" @click="openQuickScanModal" :disabled="loading">
-                  <i class="bi bi-qr-code-scan"></i>
-                  <span>Scan Barcode di Sini</span>
-                </button>
+                <div v-if="isBarcodeEnabled" class="d-flex align-items-center gap-2 flex-wrap">
+                  <button class="btn btn-outline-primary btn-sm px-3 fw-bold d-inline-flex align-items-center gap-1 shadow-sm p-2" @click="mainTab = 'cariBarang'" :disabled="loading">
+                    <i class="bi bi-search"></i>
+                    <span>Cari Barang</span>
+                  </button>
+                  <button class="btn btn-success btn-sm px-3 fw-bold d-inline-flex align-items-center gap-1 shadow-sm p-2" @click="openQuickScanModal" :disabled="loading">
+                    <i class="bi bi-qr-code-scan"></i>
+                    <span>Scan Barcode di Sini</span>
+                  </button>
+                </div>
               </div>
 
               <!-- Card Body -->
@@ -383,6 +397,15 @@
       <div v-else-if="mainTab === 'selisihStok' && canAccessDiscrepancy">
         <DiscrepancyDashboard :table-rows="tableRows" />
       </div>
+
+      <!-- Cari Barang Content -->
+      <div v-else-if="mainTab === 'cariBarang'">
+        <CatalogSearchPanel
+          :active-floor="auth.activeFloor"
+          :table-rows="tableRows"
+          :cards="nonComputerCards"
+        />
+      </div>
     </template>
 
     <!-- Unified Modal for Manual Physical Stock Updates -->
@@ -481,6 +504,7 @@ import StockOpname from "@/components/inventory/barcode-tracking/StockOpname.vue
 import ClipManager from "@/components/inventory/barcode-tracking/ClipManager.vue";
 import DiscrepancyDashboard from "@/components/inventory/barcode-tracking/DiscrepancyDashboard.vue";
 import UnscannedSalesWidget from "@/components/inventory/barcode-tracking/UnscannedSalesWidget.vue";
+import CatalogSearchPanel from "@/components/inventory/barcode-tracking/CatalogSearchPanel.vue";
 import { useBarcodeDiscrepancies } from "@/composables/useBarcodeDiscrepancies";
 
 import {

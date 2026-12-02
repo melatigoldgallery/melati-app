@@ -9,3 +9,11 @@ dist/
 .firebase/
 
 .vite/
+
+# Sync Agent secrets, local state & dry-run artifacts
+sync-agent/serviceAccountKey*.json
+sync-agent/catalog_state_*.json
+sync-agent/catalog_state_*.tmp
+sync-agent/_dry_run_out/
+sync-agent/*.log
+sync-agent/.env

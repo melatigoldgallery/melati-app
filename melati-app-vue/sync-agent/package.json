@@ -1,0 +1,12 @@
+{
+  "name": "melati-sync-agent",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Desktop MySQL & photo catalog sync workers for Melati Gold Gallery",
+  "dependencies": {
+    "axios": "^1.19.0",
+    "firebase-admin": "^13.8.0",
+    "mysql2": "^3.23.3",
+    "sharp": "^0.35.6"
+  }
+}

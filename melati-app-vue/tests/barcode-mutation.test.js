@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { executeMutationLogic, isRevertOrigin } from "../functions/helpers/barcode-helpers.js";
+import { executeMutationLogic, isRevertOrigin, parseBarcodeCategoryAndType } from "../functions/helpers/barcode-helpers.js";
 
 function createMockFirestore(initialDocs = {}) {
   const store = new Map(Object.entries(initialDocs));
@@ -100,4 +100,11 @@ test("executeMutationLogic moves registered barcode and updates origin and desti
   assert.equal(store.get("stocks/brankas")?.CINCIN?.quantity, 2);
   assert.equal(store.get("stocks/posting")?.CINCIN?.quantity, 2);
   assert.equal(store.get("barcodeMutationLogs/auto_1")?.origin, "brankas");
+});
+
+test("parseBarcodeCategoryAndType resolves HALA on L2 and HALA & SDW on L1", () => {
+  assert.equal(parseBarcodeCategoryAndType("ZN259832-010", "", "L2").mainCat, "HALA");
+  assert.equal(parseBarcodeCategoryAndType("ZN259832-010", "", "L2").subType, "KA");
+  assert.equal(parseBarcodeCategoryAndType("ZN259832-010", "", "L1").mainCat, "HALA & SDW");
+  assert.equal(parseBarcodeCategoryAndType("GP262538-011", "", "L2").mainCat, "GELANG");
 });
