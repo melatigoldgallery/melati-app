@@ -246,7 +246,12 @@
               </h6>
             </div>
             <div class="card-body">
-              <div class="queue-display">{{ skipDisplay }}</div>
+              <SkipListPanel
+                :skip-list="state.skipList"
+                :busy="busy"
+                @remove-single="removeSingleSkip"
+                @remove-selected="removeSelectedSkip"
+              />
             </div>
           </div>
         </div>
@@ -443,7 +448,12 @@
               </h6>
             </div>
             <div class="card-body">
-              <div class="queue-display">{{ skipDisplay }}</div>
+              <SkipListPanel
+                :skip-list="state.skipList"
+                :busy="busy"
+                @remove-single="removeSingleSkip"
+                @remove-selected="removeSelectedSkip"
+              />
             </div>
           </div>
         </div>
@@ -589,56 +599,89 @@
     </div>
 
     <!-- Modal: Skip Nomor Antrian -->
-    <div class="modal fade" id="skipQueueModal" tabindex="-1">
+    <div class="modal fade" id="skipQueueModal" tabindex="-1" aria-labelledby="skipQueueModalTitle">
       <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content">
           <div class="modal-header bg-warning text-white">
-            <h5 class="modal-title">
+            <h5 class="modal-title" id="skipQueueModalTitle">
               <i class="fas fa-forward me-2"></i>
               Skip Nomor Antrian
             </h5>
-            <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Tutup"></button>
           </div>
-          <div class="modal-body">
-            <div class="alert alert-warning">
-              <i class="fas fa-exclamation-triangle me-2"></i>
-              Anda akan melewati nomor antrian tertentu.
+          <form @submit.prevent="confirmSkip" novalidate>
+            <div class="modal-body">
+              <div class="alert alert-warning">
+                <i class="fas fa-exclamation-triangle me-2"></i>
+                Anda akan melewati satu atau beberapa nomor antrian sekaligus.
+              </div>
+              <p>
+                Nomor antrian saat ini:
+                <strong>{{ currentQueueStr }}</strong>
+              </p>
+              <div class="mb-3">
+                <label for="skipLetterSelect" class="form-label">Huruf Antrian Default (A-D)</label>
+                <select id="skipLetterSelect" v-model="skipLetter" class="form-select" @change="clearSkipError">
+                  <option value="A">A</option>
+                  <option value="B">B</option>
+                  <option value="C">C</option>
+                  <option value="D">D</option>
+                </select>
+              </div>
+              <div class="mb-2">
+                <label for="skipNumbersInput" class="form-label">
+                  Nomor Antrian yang Akan Dilewati (1-50) <span aria-hidden="true">*</span>
+                </label>
+                <div id="skipNumbersHint" class="form-text mt-0 mb-2">
+                  Masukkan satuan, daftar koma/spasi, atau rentang. Contoh: <code>3, 5, 8-10</code> atau <code>A03, B05</code>.
+                </div>
+                <input
+                  id="skipNumbersInput"
+                  ref="skipInputRef"
+                  v-model="skipInputText"
+                  type="text"
+                  :class="['form-control', { 'is-invalid': Boolean(skipValidationError) }]"
+                  autocorrect="off"
+                  autocapitalize="characters"
+                  spellcheck="false"
+                  enterkeyhint="done"
+                  required
+                  :aria-invalid="skipValidationError ? 'true' : 'false'"
+                  :aria-describedby="skipValidationError ? 'skipNumbersHint skipNumbersError' : 'skipNumbersHint'"
+                  placeholder="Contoh: 3, 5, 8-10 atau A03, B05"
+                  @input="clearSkipError"
+                  @blur="validateSkipInputOnBlur"
+                />
+                <div v-if="skipValidationError" id="skipNumbersError" class="invalid-feedback d-block" role="alert">
+                  {{ skipValidationError }}
+                </div>
+              </div>
+
+              <div v-if="parsedSkipPreview.items.length > 0 && parsedSkipPreview.invalid.length === 0" class="mt-2 p-2 rounded bg-light border">
+                <div v-if="newSkipTargets.length > 0" class="small fw-semibold mb-1">
+                  Akan ditambahkan ({{ newSkipTargets.length }}):
+                </div>
+                <div v-if="newSkipTargets.length > 0" class="d-flex flex-wrap gap-1">
+                  <span v-for="code in newSkipTargets" :key="code" class="badge bg-warning text-dark">
+                    {{ code }}
+                  </span>
+                </div>
+                <div v-if="duplicateSkipTargets.length > 0" class="small text-muted mt-1">
+                  Sudah ada di skip list: {{ duplicateSkipTargets.join(", ") }}
+                </div>
+              </div>
             </div>
-            <p>
-              Nomor antrian saat ini:
-              <strong>{{ currentQueueStr }}</strong>
-            </p>
-            <div class="mb-3">
-              <label class="form-label">Huruf Antrian (A-D)</label>
-              <select v-model="skipLetter" class="form-select">
-                <option value="A">A</option>
-                <option value="B">B</option>
-                <option value="C">C</option>
-                <option value="D">D</option>
-              </select>
+            <div class="modal-footer">
+              <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">
+                <i class="fas fa-times me-2"></i>
+                Batal
+              </button>
+              <button type="submit" class="btn btn-warning" :disabled="busy">
+                <i class="fas fa-check me-2"></i>
+                Tambahkan ke Skip List
+              </button>
             </div>
-            <div class="mb-3">
-              <label class="form-label">Nomor Antrian yang Akan Dilewati (1-50)</label>
-              <input
-                v-model.number="skipNumber"
-                type="number"
-                min="1"
-                max="50"
-                class="form-control"
-                placeholder="Masukkan nomor antrian"
-              />
-            </div>
-          </div>
-          <div class="modal-footer">
-            <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">
-              <i class="fas fa-times me-2"></i>
-              Batal
-            </button>
-            <button type="button" class="btn btn-warning" @click="confirmSkip" :disabled="busy">
-              <i class="fas fa-check me-2"></i>
-              Tambahkan ke Skip List
-            </button>
-          </div>
+          </form>
         </div>
       </div>
     </div>
@@ -728,6 +771,8 @@ import { ref, computed, onMounted, onUnmounted, watch } from "vue";
 import { Modal } from "bootstrap";
 import Swal from "sweetalert2";
 import { useAuthStore } from "@/stores/auth";
+import SkipListPanel from "@/components/antrian/SkipListPanel.vue";
+import { parseSkipQueueInput } from "@/utils/antrian-legacy-skip";
 import {
   subscribeQueue,
   subscribeConnection,
@@ -739,6 +784,7 @@ import {
   nextQueue,
   setCustomQueue,
   addToSkipList,
+  removeFromSkipList,
   addToDelayedQueue,
   moveToMissed,
   removeFromMissed,
@@ -793,10 +839,20 @@ const DEFAULT_REMINDER_MAX_CLICKS = DEFAULT_CLOSING_ANNOUNCEMENT_SETTINGS.remind
 const customLetter = ref(0);
 const customNumber = ref(1);
 const skipLetter = ref("A");
-const skipNumber = ref(1);
+const skipInputText = ref("");
+const skipValidationError = ref("");
+const skipInputRef = ref(null);
 const moveToMissedSelected = ref("");
 const missedHandleSelected = ref("");
 const reminderClickTimestamps = ref([]);
+
+const parsedSkipPreview = computed(() => parseSkipQueueInput(skipInputText.value, skipLetter.value));
+const newSkipTargets = computed(() =>
+  parsedSkipPreview.value.items.filter((q) => !state.value.skipList.includes(q))
+);
+const duplicateSkipTargets = computed(() =>
+  parsedSkipPreview.value.items.filter((q) => state.value.skipList.includes(q))
+);
 
 const currentQueueStr = computed(() => formatQueue(state.value.currentLetter, state.value.currentNumber));
 
@@ -863,7 +919,6 @@ const missedDisplay = computed(() => {
   const visible = q.slice(0, MAX).join(", ");
   return q.length > MAX ? `${visible}, ...` : visible;
 });
-const skipDisplay = computed(() => (state.value.skipList.length ? state.value.skipList.join(", ") : "-"));
 
 let unsubQueue = null;
 let unsubConn = null;
@@ -1099,21 +1154,108 @@ async function confirmServed() {
 }
 
 function openSkip() {
+  skipInputText.value = "";
+  skipValidationError.value = "";
   modal("skipQueueModal").show();
 }
 
+function clearSkipError() {
+  if (skipValidationError.value) {
+    skipValidationError.value = "";
+  }
+}
+
+function validateSkipInput({ allowEmpty = false } = {}) {
+  if (!skipInputText.value.trim()) {
+    skipValidationError.value = allowEmpty ? "" : "Masukkan minimal 1 nomor antrian (1-50).";
+    return null;
+  }
+
+  const { invalid } = parsedSkipPreview.value;
+  if (invalid.length > 0) {
+    skipValidationError.value = `Format tidak valid: ${invalid.join(", ")}. Gunakan angka 1-50 atau huruf A-D (contoh: 3, 5, 8-10 atau A03, B05).`;
+    return null;
+  }
+
+  if (newSkipTargets.value.length === 0) {
+    skipValidationError.value = "Semua nomor yang dimasukkan sudah ada di skip list.";
+    return null;
+  }
+
+  skipValidationError.value = "";
+  return [...newSkipTargets.value];
+}
+
+function validateSkipInputOnBlur() {
+  validateSkipInput({ allowEmpty: true });
+}
+
 async function confirmSkip() {
+  const targets = validateSkipInput({ allowEmpty: false });
+  if (!targets) {
+    skipInputRef.value?.focus();
+    return;
+  }
+
   busy.value = true;
   modal("skipQueueModal").hide();
   try {
-    const q = skipLetter.value + padNumber(skipNumber.value);
-    state.value = await addToSkipList(state.value, q, activeFloor.value);
-    skipNumber.value = 1;
+    state.value = await addToSkipList(state.value, targets, activeFloor.value);
+    skipInputText.value = "";
+    skipValidationError.value = "";
   } catch (e) {
     console.error(e);
+    Swal.fire({
+      icon: "error",
+      title: "Gagal",
+      text: "Gagal menambahkan nomor ke skip list.",
+    });
   } finally {
     busy.value = false;
   }
+}
+
+async function confirmAndRemoveFromSkipList(rawTargets) {
+  const targets = Array.isArray(rawTargets) ? rawTargets : [rawTargets];
+  if (!targets.length || busy.value) return;
+
+  const isSingle = targets.length === 1;
+  const { isConfirmed } = await Swal.fire({
+    title: isSingle ? "Hapus dari Skip List?" : `Hapus ${targets.length} Nomor Skip?`,
+    text: isSingle
+      ? `Apakah Anda yakin ingin menghapus nomor ${targets[0]} dari skip list?`
+      : `Nomor berikut akan dihapus dari skip list: ${targets.join(", ")}`,
+    icon: "warning",
+    showCancelButton: true,
+    confirmButtonColor: "#d33",
+    cancelButtonColor: "#6c757d",
+    confirmButtonText: "Ya, Hapus",
+    cancelButtonText: "Batal",
+  });
+
+  if (!isConfirmed) return;
+
+  busy.value = true;
+  try {
+    state.value = await removeFromSkipList(state.value, targets, activeFloor.value);
+  } catch (e) {
+    console.error(e);
+    Swal.fire({
+      icon: "error",
+      title: "Gagal",
+      text: "Gagal menghapus nomor dari skip list.",
+    });
+  } finally {
+    busy.value = false;
+  }
+}
+
+function removeSingleSkip(queueNumber) {
+  return confirmAndRemoveFromSkipList(queueNumber);
+}
+
+function removeSelectedSkip(queueNumbers) {
+  return confirmAndRemoveFromSkipList(queueNumbers);
 }
 
 function openDelay() {

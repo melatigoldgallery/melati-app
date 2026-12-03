@@ -2,14 +2,16 @@ import { rtdb } from "@/config/firebase";
 import { ref as dbRef, onValue, set, get, push, remove, update } from "firebase/database";
 import { floorDataRef, floorDataRefWithFloorId } from "./floor-scope";
 import { getTodayStringWITA } from "./antrian-service";
+import {
+  LETTERS,
+  MAX_QUEUE_NUMBER,
+  padNumber,
+  normalizeLegacyState,
+  mergeSkipList,
+  removeSkipItems,
+} from "@/utils/antrian-legacy-skip";
 
-export const LETTERS = ["A", "B", "C", "D"];
-export const MAX_QUEUE_NUMBER = 50;
-
-// ΓöÇΓöÇ Helpers ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
-export function padNumber(n) {
-  return String(n).padStart(2, "0");
-}
+export { LETTERS, MAX_QUEUE_NUMBER, padNumber };
 
 export function formatQueue(letterIndex, number) {
   return LETTERS[letterIndex] + padNumber(number);
@@ -58,15 +60,7 @@ export function subscribeQueue(arg1, arg2) {
     throw new Error("subscribeQueue requires a callback");
   }
   return onValue(queueRef(floorId), (snap) => {
-    const val = snap.val() || {};
-    const state = {
-      currentLetter: val.currentLetter ?? 0,
-      currentNumber: val.currentNumber ?? 1,
-      delayedQueue: val.delayedQueue || [],
-      skipList: val.skipList || [],
-      missedQueue: val.missedQueue || [],
-      counters: val.counters || { A: 0, B: 0, C: 0, D: 0 }
-    };
+    const state = normalizeLegacyState(snap.val());
     latestQueueState[floorId] = state;
     callback(state);
   });
@@ -85,15 +79,7 @@ async function saveState(state, floorId = "") {
 
 async function getState(floorId = "") {
   const snap = await get(queueRef(floorId));
-  const val = snap.val() || {};
-  return {
-    currentLetter: val.currentLetter ?? 0,
-    currentNumber: val.currentNumber ?? 1,
-    delayedQueue: val.delayedQueue || [],
-    skipList: val.skipList || [],
-    missedQueue: val.missedQueue || [],
-    counters: val.counters || { A: 0, B: 0, C: 0, D: 0 }
-  };
+  return normalizeLegacyState(snap.val());
 }
 
 // ── Operations ─────────────────────────────────────────────────────────────
@@ -157,14 +143,8 @@ export function addCustomerQueue(letterIndex, floorId = "") {
 export async function nextQueue(state, floorId = "") {
   const dbRefNode = queueRef(floorId);
   const snap = await get(dbRefNode);
-  const val = snap.val() || {};
-  let { currentLetter, currentNumber, delayedQueue, skipList, missedQueue } = {
-    currentLetter: val.currentLetter ?? 0,
-    currentNumber: val.currentNumber ?? 1,
-    delayedQueue: val.delayedQueue || [],
-    skipList: val.skipList || [],
-    missedQueue: val.missedQueue || [],
-  };
+  const normalized = normalizeLegacyState(snap.val());
+  let { currentLetter, currentNumber, delayedQueue, skipList, missedQueue } = normalized;
   
   let limit = 0;
   do {
@@ -185,23 +165,17 @@ export async function nextQueue(state, floorId = "") {
 
   const newState = { currentLetter, currentNumber, delayedQueue, skipList, missedQueue };
   await saveState(newState, floorId);
-  return {
-    ...val,
-    ...newState
-  };
+  return normalizeLegacyState({
+    ...normalized,
+    ...newState,
+  });
 }
 
 export async function previousQueue(state, floorId = "") {
   const dbRefNode = queueRef(floorId);
   const snap = await get(dbRefNode);
-  const val = snap.val() || {};
-  let { currentLetter, currentNumber, delayedQueue, skipList, missedQueue } = {
-    currentLetter: val.currentLetter ?? 0,
-    currentNumber: val.currentNumber ?? 1,
-    delayedQueue: val.delayedQueue || [],
-    skipList: val.skipList || [],
-    missedQueue: val.missedQueue || [],
-  };
+  const normalized = normalizeLegacyState(snap.val());
+  let { currentLetter, currentNumber, delayedQueue, skipList, missedQueue } = normalized;
   
   currentNumber--;
   if (currentNumber < 1) {
@@ -211,16 +185,16 @@ export async function previousQueue(state, floorId = "") {
   
   const newState = { currentLetter, currentNumber, delayedQueue, skipList, missedQueue };
   await saveState(newState, floorId);
-  return {
-    ...val,
-    ...newState
-  };
+  return normalizeLegacyState({
+    ...normalized,
+    ...newState,
+  });
 }
 
 export async function setCustomQueue(state, letterIndex, number, floorId = "") {
   const dbRefNode = queueRef(floorId);
   const snap = await get(dbRefNode);
-  const val = snap.val() || {};
+  const normalized = normalizeLegacyState(snap.val());
   
   const currentLetter = letterIndex;
   const currentNumber = Math.max(1, Math.min(50, number));
@@ -228,112 +202,125 @@ export async function setCustomQueue(state, letterIndex, number, floorId = "") {
   const newState = {
     currentLetter,
     currentNumber,
-    delayedQueue: val.delayedQueue || [],
-    skipList: val.skipList || [],
-    missedQueue: val.missedQueue || [],
+    delayedQueue: normalized.delayedQueue,
+    skipList: normalized.skipList,
+    missedQueue: normalized.missedQueue,
   };
   await saveState(newState, floorId);
+  return normalizeLegacyState({
+    ...normalized,
+    ...newState,
+  });
+}
+
+export async function addToSkipList(state, queueNumbers, floorId = "") {
+  const dbRefNode = queueRef(floorId);
+  const snap = await get(dbRefNode);
+  const normalized = normalizeLegacyState(snap.val());
+  const { skipList: newSkipList, added } = mergeSkipList(normalized.skipList, queueNumbers);
+
+  if (added.length === 0) return normalized;
+
+  await update(dbRefNode, {
+    skipList: newSkipList,
+  });
+
   return {
-    ...val,
-    ...newState
+    ...normalized,
+    skipList: newSkipList,
   };
 }
 
-export async function addToSkipList(state, queueNumber, floorId = "") {
+export async function removeFromSkipList(state, queueNumbers, floorId = "") {
   const dbRefNode = queueRef(floorId);
   const snap = await get(dbRefNode);
-  const val = snap.val() || {};
-  const skipList = val.skipList || [];
-  
-  if (skipList.includes(queueNumber)) return val;
-  
-  const newSkipList = [...skipList, queueNumber];
-  
+  const normalized = normalizeLegacyState(snap.val());
+  const { skipList: newSkipList, removed } = removeSkipItems(normalized.skipList, queueNumbers);
+
+  if (removed.length === 0) return normalized;
+
   await update(dbRefNode, {
-    skipList: newSkipList
+    skipList: newSkipList,
   });
-  
+
   return {
-    ...val,
-    skipList: newSkipList
+    ...normalized,
+    skipList: newSkipList,
   };
 }
 
 export async function addToDelayedQueue(state, queueNumber, floorId = "") {
   const dbRefNode = queueRef(floorId);
   const snap = await get(dbRefNode);
-  const val = snap.val() || {};
-  const delayedQueue = val.delayedQueue || [];
-  
-  if (delayedQueue.includes(queueNumber)) return val;
-  
-  const newDelayedQueue = [...delayedQueue, queueNumber];
-  
+  const normalized = normalizeLegacyState(snap.val());
+
+  if (normalized.delayedQueue.includes(queueNumber)) return normalized;
+
+  const newDelayedQueue = [...normalized.delayedQueue, queueNumber];
+
   await update(dbRefNode, {
-    delayedQueue: newDelayedQueue
+    delayedQueue: newDelayedQueue,
   });
-  
+
   return {
-    ...val,
-    delayedQueue: newDelayedQueue
+    ...normalized,
+    delayedQueue: newDelayedQueue,
   };
 }
 
 export async function removeFromDelayedQueue(state, queueNumber, floorId = "") {
   const dbRefNode = queueRef(floorId);
   const snap = await get(dbRefNode);
-  const val = snap.val() || {};
-  const delayedQueue = val.delayedQueue || [];
-  
-  const newDelayedQueue = delayedQueue.filter((q) => q !== queueNumber);
-  
+  const normalized = normalizeLegacyState(snap.val());
+
+  const newDelayedQueue = normalized.delayedQueue.filter((q) => q !== queueNumber);
+
   await update(dbRefNode, {
-    delayedQueue: newDelayedQueue
+    delayedQueue: newDelayedQueue,
   });
-  
+
   return {
-    ...val,
-    delayedQueue: newDelayedQueue
+    ...normalized,
+    delayedQueue: newDelayedQueue,
   };
 }
 
 export async function moveToMissed(state, queueNumber, floorId = "") {
   const dbRefNode = queueRef(floorId);
   const snap = await get(dbRefNode);
-  const val = snap.val() || {};
-  const delayedQueue = val.delayedQueue || [];
-  const missedQueue = val.missedQueue || [];
-  
-  const newDelayedQueue = delayedQueue.filter((q) => q !== queueNumber);
-  const newMissedQueue = missedQueue.includes(queueNumber) ? missedQueue : [...missedQueue, queueNumber];
-  
+  const normalized = normalizeLegacyState(snap.val());
+
+  const newDelayedQueue = normalized.delayedQueue.filter((q) => q !== queueNumber);
+  const newMissedQueue = normalized.missedQueue.includes(queueNumber)
+    ? normalized.missedQueue
+    : [...normalized.missedQueue, queueNumber];
+
   await update(dbRefNode, {
     delayedQueue: newDelayedQueue,
-    missedQueue: newMissedQueue
+    missedQueue: newMissedQueue,
   });
-  
+
   return {
-    ...val,
+    ...normalized,
     delayedQueue: newDelayedQueue,
-    missedQueue: newMissedQueue
+    missedQueue: newMissedQueue,
   };
 }
 
 export async function removeFromMissed(state, queueNumber, floorId = "") {
   const dbRefNode = queueRef(floorId);
   const snap = await get(dbRefNode);
-  const val = snap.val() || {};
-  const missedQueue = val.missedQueue || [];
-  
-  const newMissedQueue = missedQueue.filter((q) => q !== queueNumber);
-  
+  const normalized = normalizeLegacyState(snap.val());
+
+  const newMissedQueue = normalized.missedQueue.filter((q) => q !== queueNumber);
+
   await update(dbRefNode, {
-    missedQueue: newMissedQueue
+    missedQueue: newMissedQueue,
   });
-  
+
   return {
-    ...val,
-    missedQueue: newMissedQueue
+    ...normalized,
+    missedQueue: newMissedQueue,
   };
 }
 
