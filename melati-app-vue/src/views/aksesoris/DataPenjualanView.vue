@@ -274,7 +274,7 @@
           </template>
           <template v-else>Stok tidak dapat dikembalikan (penjualan manual tanpa kode lock).</template>
         </div>
-        <div v-if="isDeleteTargetManual" class="mb-3">
+        <div class="mb-3">
           <div class="d-flex justify-content-between align-items-center mb-1">
             <label class="form-label small fw-semibold mb-0">
               Nama Kasir
@@ -378,7 +378,7 @@
             </div>
           </div>
         </div>
-        <div v-if="isDeleteTargetManual" class="mb-3">
+        <div class="mb-3">
           <label class="form-label small fw-semibold">
             Alasan Hapus Nota
             <span class="text-danger">*</span>
@@ -387,7 +387,7 @@
             v-model="deleteReason"
             class="form-control form-control-sm"
             rows="2"
-            placeholder="Wajib diisi: jelaskan alasan penghapusan nota manual..."
+            placeholder="Wajib diisi: jelaskan alasan penghapusan nota..."
           ></textarea>
         </div>
         <div class="mt-3">
@@ -665,19 +665,13 @@ const deleteReason = ref("");
 const supervisorPass = ref("");
 const isDeleting = ref(false);
 const kasirList = ref([...DEFAULT_KASIR_HAPUS_LIST]);
+const kasirListLoadedFloor = ref("");
 const isLoadingKasirList = ref(false);
 const showKasirCrud = ref(false);
 const newKasirName = ref("");
 const editingKasirIndex = ref(-1);
 const editingKasirName = ref("");
 const isSavingKasirList = ref(false);
-const isDeleteTargetManual = computed(() => {
-  if (!deleteTarget.value) return false;
-  return (
-    deleteTarget.value.jenisPenjualan === "manual" ||
-    (deleteTarget.value.items ?? []).some((i) => i.tipe === "manual")
-  );
-});
 
 // Edit verify state
 const showEditVerifyModal = ref(false);
@@ -982,10 +976,13 @@ async function loadMore() {
 }
 
 // --- Delete -------------------------------------------------------------------
-async function loadKasirList() {
+async function loadKasirList(force = false) {
+  const floor = activeFloor.value;
+  if (!force && kasirListLoadedFloor.value === floor) return;
   isLoadingKasirList.value = true;
   try {
-    kasirList.value = await fetchKasirHapusList(activeFloor.value);
+    kasirList.value = await fetchKasirHapusList(floor);
+    kasirListLoadedFloor.value = floor;
   } catch (_) {
     // Keep current list on transient read error
   } finally {
@@ -999,6 +996,7 @@ async function persistKasirList(nextList) {
   try {
     const saved = await saveKasirHapusList(nextList, activeFloor.value);
     kasirList.value = saved;
+    kasirListLoadedFloor.value = activeFloor.value;
     return saved;
   } catch (err) {
     showError("Gagal menyimpan daftar kasir", err.message);
@@ -1078,18 +1076,16 @@ function confirmDelete(trx) {
   newKasirName.value = "";
   cancelEditKasir();
   showDeleteModal.value = true;
-  if (isDeleteTargetManual.value) {
-    loadKasirList();
-  }
+  loadKasirList();
 }
 
 async function executeDelete() {
-  if (isDeleteTargetManual.value && !deleteKasir.value) {
-    swal("Nama kasir wajib dipilih untuk penjualan manual", "warning");
+  if (!deleteKasir.value) {
+    swal("Nama kasir wajib dipilih", "warning");
     return;
   }
-  if (isDeleteTargetManual.value && !deleteReason.value.trim()) {
-    swal("Alasan hapus nota wajib diisi untuk penjualan manual", "warning");
+  if (!deleteReason.value.trim()) {
+    swal("Alasan hapus nota wajib diisi", "warning");
     return;
   }
   if (!supervisorPass.value) {
@@ -1244,13 +1240,22 @@ async function saveEdit() {
       };
     });
 
+    const totalHarga = updatedItems.reduce((sum, item) => sum + Number(item.subtotal ?? 0), 0);
     const updates = {
       customerName: editForm.value.customerName,
       customerPhone: editForm.value.customerPhone,
       customerNumber: editForm.value.customerPhone,
       items: updatedItems,
-      totalHarga: updatedItems.reduce((sum, item) => sum + Number(item.subtotal ?? 0), 0),
+      totalHarga,
     };
+    if (getMetode(editTarget.value) === "dp") {
+      const dp = getSafeAmount(editTarget.value?.nominalDP);
+      const bayar = getSafeAmount(editTarget.value?.jumlahBayar);
+      const sisa = Math.max(0, totalHarga - dp);
+      updates.sisaPembayaran = sisa;
+      updates.kembalian = dp >= totalHarga ? dp - totalHarga + bayar : Math.max(0, bayar - sisa);
+      updates.isDPComplete = dp >= totalHarga;
+    }
 
     await store.updateTransactionFull(editTarget.value.id, updates);
     showEditModal.value = false;
@@ -1358,20 +1363,20 @@ async function reprintTransaction(trx, type = "receipt") {
     if (!items.length) throw new Error("Tidak ada item untuk dicetak");
 
     const endpoint = type === "invoice" ? "/api/print/invoice" : "/api/print/receipt";
-    const { jumlahBayar, kembalian } = resolveReprintReceiptPayment(trx);
+    const payment = resolveReprintReceiptPayment(trx);
     const baseData = {
       transactionId: trx.id,
       transactionType,
       tanggal: trx.tanggal,
       jam: trx.jam ?? "",
-      sales: trx.salesName ?? "",
+      sales: trx.salesName ?? trx.sales ?? "",
       customerName: trx.customerName ?? "",
       customerPhone: trx.customerPhone ?? "",
-      metodeBayar: trx.metodePembayaran ?? "",
-      nominalDP: trx.nominalDP ?? 0,
-      sisaPembayaran: trx.sisaPembayaran ?? 0,
-      jumlahBayar,
-      kembalian,
+      metodeBayar: payment.metodeBayar,
+      nominalDP: payment.nominalDP,
+      sisaPembayaran: payment.sisaPembayaran,
+      jumlahBayar: payment.jumlahBayar,
+      kembalian: payment.kembalian,
       notes: trx.keterangan || "",
     };
 
@@ -1386,7 +1391,7 @@ async function reprintTransaction(trx, type = "receipt") {
       await postPrintRequest(endpoint, {
         ...baseData,
         items,
-        totalHarga: getSafeAmount(trx.totalHarga),
+        totalHarga: payment.totalHarga,
         notes: mergedNotes,
       });
       swal(type === "invoice" ? "Invoice dikirim ke printer" : "Struk dikirim ke printer", "success");

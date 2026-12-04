@@ -4,13 +4,13 @@
     <div class="page-header mb-3">
       <h1>
         <i class="bi bi-file-earmark-x me-2 text-danger"></i>
-        Laporan Hapus Nota Manual
+        Laporan Hapus Nota
       </h1>
       <nav aria-label="breadcrumb">
         <ol class="breadcrumb mb-0">
           <li class="breadcrumb-item"><router-link to="/dashboard">Home</router-link></li>
           <li class="breadcrumb-item"><router-link to="/aksesoris/penjualan">Aksesoris</router-link></li>
-          <li class="breadcrumb-item active" aria-current="page">Laporan Hapus Nota Manual</li>
+          <li class="breadcrumb-item active" aria-current="page">Laporan Hapus Nota</li>
         </ol>
       </nav>
     </div>
@@ -70,7 +70,7 @@
         <div class="d-flex align-items-center gap-2">
           <span class="fw-semibold small">
             <i class="bi bi-table me-1 text-primary"></i>
-            Daftar Nota Manual Dihapus
+            Daftar Nota Dihapus
           </span>
         </div>
         <div class="d-flex gap-2 align-items-center">
@@ -80,7 +80,7 @@
               v-model="searchText"
               type="search"
               class="form-control"
-              placeholder="Cari sales, kasir, kode, alasan..."
+              placeholder="Cari jenis, sales, kasir, kode..."
               autocomplete="off"
             />
           </div>
@@ -90,7 +90,7 @@
       <div class="card-body p-0">
         <div v-if="isLoading" class="text-center py-5">
           <div class="spinner-border text-primary"></div>
-          <div class="small text-muted mt-2">Memuat data nota manual...</div>
+          <div class="small text-muted mt-2">Memuat data nota dihapus...</div>
         </div>
         <div v-else-if="!hasLoaded" class="text-center py-5 text-muted">
           <i class="bi bi-calendar-range display-4 d-block mb-2 opacity-25"></i>
@@ -98,7 +98,7 @@
         </div>
         <div v-else-if="flattenedRows.length === 0" class="text-center py-5 text-muted">
           <i class="bi bi-check-circle display-4 d-block mb-2 text-success opacity-50"></i>
-          Tidak ada nota manual yang dihapus pada periode ini
+          Tidak ada nota yang dihapus pada periode ini
         </div>
         <div v-else class="table-responsive">
           <table class="table table-sm table-hover table-bordered mb-0 align-middle">
@@ -108,8 +108,10 @@
                 <th style="min-width: 80px">Tanggal</th>
                 <th style="min-width: 80px">Jam</th>
                 <th class="text-center" style="min-width: 80px">Sales</th>
+                <th class="text-center" style="min-width: 90px">Jenis</th>
                 <th style="min-width: 70px">Kode</th>
                 <th style="min-width: 180px">Nama Barang</th>
+                <th class="text-center" style="min-width: 55px">Pcs</th>
                 <th class="text-center" style="min-width: 65px">Berat</th>
                 <th class="text-center" style="min-width: 65px">Kadar</th>
                 <th class="text-end" style="min-width: 100px">Harga</th>
@@ -133,8 +135,10 @@
                   </span>
                 </td>
                 <td class="text-center small fw-semibold" style="font-size: 0.8rem;">{{ row.trx.salesName || row.trx.sales || "—" }}</td>
+                <td class="text-center small">{{ formatJenis(row.trx, row.item) }}</td>
                 <td class="small font-monospace">{{ row.item ? row.item.kode || row.item.kodeText || "—" : "—" }}</td>
                 <td class="small fw-semibold text-dark">{{ row.item ? row.item.namaBarang || row.item.nama || "—" : "—" }}</td>
+                <td class="text-center small">{{ row.item ? (row.item.qty ?? row.item.jumlah ?? 1) : "—" }}</td>
                 <td class="text-center small">
                   {{ formatBerat(row.item ? (row.item.totalBerat ?? row.item.berat) : "—") }}
                 </td>
@@ -256,7 +260,7 @@ async function loadData() {
     hasLoaded.value = true;
     currentPage.value = 1;
   } catch (err) {
-    swal(err.message || "Gagal memuat laporan nota manual yang dihapus", "error");
+    swal(err.message || "Gagal memuat laporan hapus nota", "error");
   } finally {
     isLoading.value = false;
   }
@@ -284,6 +288,7 @@ const flattenedRows = computed(() => {
     const trx = r.trx;
     const item = r.item;
     const textTarget = [
+      formatJenis(trx, item),
       trx.salesName,
       trx.sales,
       trx.alasanHapus,
@@ -351,6 +356,22 @@ watch([searchText, pageSize], () => {
 });
 
 // Formatters
+function formatJenis(trx, item = null) {
+  const raw = String(trx?.jenisPenjualan || trx?.jenis || item?.tipe || "manual")
+    .trim()
+    .toLowerCase();
+  const jenis = raw === "gantilock" ? "manual" : raw || "manual";
+  if (jenis !== "manual") return jenis;
+  const lockCodes = [
+    ...new Set(
+      (trx?.items ?? [])
+        .map((it) => String(it?.kodeLock || "").trim())
+        .filter((kode) => kode && kode !== "-"),
+    ),
+  ];
+  return lockCodes.length ? `manual (${lockCodes.join(", ")})` : "manual";
+}
+
 function formatCurrency(val) {
   return new Intl.NumberFormat("id-ID", {
     style: "currency",

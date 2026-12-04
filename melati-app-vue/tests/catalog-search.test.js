@@ -17,6 +17,9 @@ import {
   resolveTupleLastUpdatedMs,
   reconcileCategoryDetailsCounts,
   applyCategoryDecrementUpdate,
+  extractLatestPhysicalStockStamp,
+  isStockStampSynced,
+  validateCatalogSearchFilters,
   searchCatalogItems,
   summarizeCatalogResults,
 } from "../src/utils/catalog-search.js";
@@ -338,4 +341,80 @@ test("applyCategoryDecrementUpdate decrements quantity, details, and prepends ca
   assert.deepEqual(updatedCategory.details, { PUTIH: 4, KUNING: 4 });
   assert.equal(updatedCategory.history[0].quantity, 2);
   assert.equal(updatedCategory.history[0].origin, "posting");
+});
+
+test("extractLatestPhysicalStockStamp skips stok-komputer and detects any physical timestamp change", () => {
+  assert.deepEqual(
+    extractLatestPhysicalStockStamp({
+      "stok-komputer": { ANTING: { quantity: 50, lastUpdated: "2026-12-03T12:00:00.000Z" } },
+    }),
+    { expectedMinAtMs: 0, stampValue: "" }
+  );
+
+  const stampA = extractLatestPhysicalStockStamp({
+    "stok-komputer": { ANTING: { quantity: 50, lastUpdated: "2026-12-03T15:00:00.000Z" } },
+    brankas: { ANTING: { quantity: 30, lastUpdated: "2026-12-03T10:00:00.000Z" } },
+    posting: { CINCIN: { quantity: 10, lastUpdated: "2026-12-03T09:00:00.000Z" } },
+  });
+  const stampB = extractLatestPhysicalStockStamp({
+    "stok-komputer": { ANTING: { quantity: 55, lastUpdated: "2026-12-03T16:00:00.000Z" } },
+    brankas: { ANTING: { quantity: 29, lastUpdated: "2026-12-03T10:00:30.000Z" } },
+    posting: { CINCIN: { quantity: 10, lastUpdated: "2026-12-03T09:00:00.000Z" } },
+  });
+  const stampEarlierLocUpdated = extractLatestPhysicalStockStamp({
+    brankas: { ANTING: { quantity: 29, lastUpdated: "2026-12-03T10:00:30.000Z" } },
+    posting: { CINCIN: { quantity: 9, lastUpdated: "2026-12-03T09:05:00.000Z" } },
+  });
+
+  assert.equal(stampA.expectedMinAtMs, Date.parse("2026-12-03T10:00:00.000Z"));
+  assert.equal(stampB.expectedMinAtMs, Date.parse("2026-12-03T10:00:30.000Z"));
+  assert.notEqual(stampA.stampValue, stampB.stampValue);
+  assert.notEqual(stampB.stampValue, stampEarlierLocUpdated.stampValue);
+});
+
+test("isStockStampSynced prevents clock-skew false positives and flags newer stock changes", () => {
+  const stampMs = 1_796_277_630_900;
+  // Acknowledged stamp stays synced even if server barcode commit timestamp is 200ms earlier
+  assert.equal(
+    isStockStampSynced({
+      stampValue: `${stampMs}:123`,
+      expectedMinAtMs: stampMs,
+      hasAckedKey: true,
+      ackedStampValue: `${stampMs}:123`,
+      lastBarcodesAtMs: stampMs - 200,
+    }),
+    true
+  );
+
+  // Newer background sale updates stampValue -> immediately marked pending
+  assert.equal(
+    isStockStampSynced({
+      stampValue: `${stampMs + 30000}:456`,
+      expectedMinAtMs: stampMs + 30000,
+      hasAckedKey: true,
+      ackedStampValue: `${stampMs}:123`,
+      lastBarcodesAtMs: stampMs + 30000,
+    }),
+    false
+  );
+
+  // Cold state not yet acked with older index
+  assert.equal(
+    isStockStampSynced({
+      stampValue: `${stampMs}:123`,
+      expectedMinAtMs: stampMs,
+      hasAckedKey: false,
+      lastBarcodesAtMs: stampMs - 60000,
+    }),
+    false
+  );
+});
+
+test("validateCatalogSearchFilters requires category and location unless name or barcode query is filled", () => {
+  assert.equal(validateCatalogSearchFilters({ category: "", location: "all_active", query: "" }).valid, false);
+  assert.equal(validateCatalogSearchFilters({ category: "CINCIN", location: "all_active", query: "" }).valid, false);
+  assert.equal(validateCatalogSearchFilters({ category: "", location: "brankas", kadar: "37.5", query: "" }).valid, false);
+  assert.equal(validateCatalogSearchFilters({ category: "CINCIN", location: "brankas", query: "" }).valid, true);
+  assert.equal(validateCatalogSearchFilters({ category: "", location: "all_active", query: "cartier" }).valid, true);
+  assert.equal(validateCatalogSearchFilters({ category: "", location: "all_active", query: "CM-007116" }).valid, true);
 });

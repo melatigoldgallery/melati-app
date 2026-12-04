@@ -410,6 +410,7 @@
           :active-floor="auth.activeFloor"
           :table-rows="tableRows"
           :cards="nonComputerCards"
+          :stock-stamp="latestPhysicalStockStamp"
         />
       </div>
     </template>
@@ -532,7 +533,7 @@ import {
   subscribeInventorySettings,
   readSettingsCache,
 } from "@/services/inventory-setting-service";
-import { hasFeatureUserAccess } from "@/utils/catalog-search";
+import { extractLatestPhysicalStockStamp, hasFeatureUserAccess } from "@/utils/catalog-search";
 
 const { toast, error: showError } = useAlert();
 const auth = useAuthStore();
@@ -694,6 +695,7 @@ const canAccessDiscrepancy = computed(() =>
 const canAccessCatalog = computed(() =>
   hasFeatureUserAccess(displaySettings.value?.catalogAccessUsers, auth.userRole, auth.user)
 );
+const latestPhysicalStockStamp = computed(() => extractLatestPhysicalStockStamp(stockData.value));
 const barcodeDiscrepanciesStore = useBarcodeDiscrepancies();
 const unresolvedDiscrepanciesCount = barcodeDiscrepanciesStore.unresolvedCount;
 

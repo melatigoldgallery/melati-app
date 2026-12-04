@@ -243,25 +243,51 @@ export async function deleteSale(saleId, saleData, floorId = "", alasanHapus = "
   txLogSnap.docs.forEach((d) => refsToDelete.set(d.ref.path, d.ref));
 
   // Legacy fallback: old records may not have kodeTransaksi.
-  // In that case, locate stock logs from the same day by kode+jenis(+jumlah) and delete them.
+  // Build target stock items first so manual sales without kodeLock skip the day-wide log query.
   if (txLogSnap.empty) {
-    const txDate = (() => {
-      const ts = saleData?.timestamp;
-      if (ts && typeof ts.toDate === "function") return ts.toDate();
-      if (ts?.seconds) return new Date(ts.seconds * 1000);
-      if (ts instanceof Date) return ts;
-      if (saleData?.tanggal) {
-        if (/^\d{4}-\d{2}-\d{2}$/.test(saleData.tanggal)) {
-          return new Date(`${saleData.tanggal}T00:00:00`);
+    const targets = [];
+    const metode = String(saleData?.metodePembayaran || saleData?.metodeBayar || "").toLowerCase();
+    (saleData.items ?? []).forEach((item) => {
+      if (item?.tipe === "manual") {
+        if (item?.kodeLock && item.kodeLock !== "-") {
+          targets.push({
+            kode: item.kodeLock,
+            jenis: "gantiLock",
+            jumlah: Number(item.qty ?? item.jumlah ?? 1) || 1,
+          });
         }
-        const parts = String(saleData.tanggal).split("/");
-        if (parts.length === 3) {
-          const [dd, mm, yyyy] = parts;
-          return new Date(`${yyyy}-${mm}-${dd}T00:00:00`);
-        }
+        return;
       }
-      return null;
-    })();
+
+      const kode = item?.kode || item?.kodeText;
+      if (!kode || kode === "-") return;
+      targets.push({
+        kode,
+        jenis: metode === "free" ? "free" : "laku",
+        jumlah: Number(item.qty ?? item.jumlah ?? 1) || 1,
+      });
+    });
+
+    const txDate =
+      targets.length > 0
+        ? (() => {
+            const ts = saleData?.timestamp;
+            if (ts && typeof ts.toDate === "function") return ts.toDate();
+            if (ts?.seconds) return new Date(ts.seconds * 1000);
+            if (ts instanceof Date) return ts;
+            if (saleData?.tanggal) {
+              if (/^\d{4}-\d{2}-\d{2}$/.test(saleData.tanggal)) {
+                return new Date(`${saleData.tanggal}T00:00:00`);
+              }
+              const parts = String(saleData.tanggal).split("/");
+              if (parts.length === 3) {
+                const [dd, mm, yyyy] = parts;
+                return new Date(`${yyyy}-${mm}-${dd}T00:00:00`);
+              }
+            }
+            return null;
+          })()
+        : null;
 
     if (txDate) {
       const startOfDay = new Date(txDate);
@@ -278,29 +304,6 @@ export async function deleteSale(saleId, saleData, floorId = "", alasanHapus = "
           limit(2000),
         ),
       );
-
-      const targets = [];
-      const metode = String(saleData?.metodePembayaran || saleData?.metodeBayar || "").toLowerCase();
-      (saleData.items ?? []).forEach((item) => {
-        if (item?.tipe === "manual") {
-          if (item?.kodeLock && item.kodeLock !== "-") {
-            targets.push({
-              kode: item.kodeLock,
-              jenis: "gantiLock",
-              jumlah: Number(item.qty ?? item.jumlah ?? 1) || 1,
-            });
-          }
-          return;
-        }
-
-        const kode = item?.kode || item?.kodeText;
-        if (!kode || kode === "-") return;
-        targets.push({
-          kode,
-          jenis: metode === "free" ? "free" : "laku",
-          jumlah: Number(item.qty ?? item.jumlah ?? 1) || 1,
-        });
-      });
 
       const candidates = daySnap.docs.filter((d) => {
         const data = d.data();
@@ -360,28 +363,22 @@ export async function deleteSale(saleId, saleData, floorId = "", alasanHapus = "
     // So delete the original stock logs tied to this sale, do not create reverse logs.
     refsToDelete.forEach((ref) => txn.delete(ref));
 
-    // ── Archive manual sale to penjualanManualHapus if manual sale ────────
-    const isManual =
-      saleData?.jenisPenjualan === "manual" ||
-      (saleData?.items ?? []).some((i) => i?.tipe === "manual");
-
-    if (isManual) {
-      const now = new Date();
-      const pad = (n) => String(n).padStart(2, "0");
-      const tanggalHapus = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-      const jamHapus = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
-      const archiveRef = floorDoc(db, "penjualanManualHapus", saleId, floorId);
-      txn.set(archiveRef, {
-        ...saleData,
-        originalId: saleId,
-        alasanHapus: alasanHapus || "-",
-        kasirHapus: String(kasirHapus || "").trim().toUpperCase(),
-        deletedBy: deletedBy || "Supervisor",
-        tanggalHapus,
-        jamHapus,
-        deletedAt: serverTimestamp(),
-      });
-    }
+    // ── Archive every deleted sale to penjualanManualHapus for Laporan Hapus Nota ──
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+    const tanggalHapus = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+    const jamHapus = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+    const archiveRef = floorDoc(db, "penjualanManualHapus", saleId, floorId);
+    txn.set(archiveRef, {
+      ...saleData,
+      originalId: saleId,
+      alasanHapus: alasanHapus || "-",
+      kasirHapus: String(kasirHapus || "").trim().toUpperCase(),
+      deletedBy: deletedBy || "Supervisor",
+      tanggalHapus,
+      jamHapus,
+      deletedAt: serverTimestamp(),
+    });
 
     // ── Delete sale document (also remove legacy copy) ─────────────────────
     txn.delete(floorDoc(db, "penjualanAksesoris", saleId, floorId));

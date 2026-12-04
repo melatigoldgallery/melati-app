@@ -24,13 +24,16 @@
 
       <button
         type="button"
-        class="btn btn-outline-primary btn-sm rounded-pill px-3 d-inline-flex align-items-center gap-2"
+        class="btn btn-sm rounded-pill px-3 d-inline-flex align-items-center gap-2"
+        :class="hasPendingStockUpdate ? 'btn-primary shadow-sm' : 'btn-outline-primary'"
         :disabled="syncing"
+        :title="hasPendingStockUpdate ? 'Ada transaksi atau mutasi stok baru — klik untuk menyegarkan daftar' : 'Muat ulang delta terbaru dari server'"
         @click="refreshCatalog(true)"
       >
         <span v-if="syncing" class="spinner-border spinner-border-sm" aria-hidden="true"></span>
         <i v-else class="bi bi-arrow-clockwise" aria-hidden="true"></i>
         <span>{{ syncing ? "Menyinkronkan..." : "Muat Terbaru" }}</span>
+        <span v-if="hasPendingStockUpdate && !syncing" class="badge bg-warning text-dark rounded-pill">Update</span>
       </button>
     </header>
 
@@ -184,7 +187,7 @@
       <div v-else-if="!hasSubmittedSearch" class="state-box">
         <i class="bi bi-funnel fs-2 text-primary opacity-75 d-block mb-2" aria-hidden="true"></i>
         <p class="text-secondary small mb-0">
-          Masukkan nama/barcode atau pilih minimal satu filter (Lokasi, Kategori, Kadar, Berat, atau Size), lalu klik <strong>Cari</strong>.
+          Pilih <strong>Kategori</strong> dan <strong>Lokasi Fisik</strong> (atau isi kolom <strong>Nama Barang / Barcode</strong>), lalu klik <strong>Cari</strong>.
         </p>
       </div>
 
@@ -204,20 +207,39 @@
             </div>
             <div class="summary-count-group">
               <span class="summary-lead">Ditemukan</span>
-              <span class="summary-count-num tabular">{{ resultSummary.totalCount.toLocaleString("id-ID") }}</span>
+              <span class="summary-count-num tabular">{{ filteredItems.length.toLocaleString("id-ID") }}</span>
               <span class="summary-unit-pill">pcs</span>
             </div>
 
-            <template v-if="resultSummary.weighedCount > 0">
-              <span class="summary-divider" aria-hidden="true"></span>
-              <div class="summary-weight-group">
-                <span class="summary-weight-label">Total Berat</span>
-                <span class="summary-weight-value tabular">
-                  {{ resultSummary.hasPartialWeight ? "~" : "" }}{{ formattedTotalWeight }} gr
-                </span>
-                <span v-if="resultSummary.hasPartialWeight" class="summary-weight-note tabular">
-                  ({{ resultSummary.weighedCount.toLocaleString("id-ID") }}/{{ resultSummary.totalCount.toLocaleString("id-ID") }} terdata)
-                </span>
+            <template v-if="isDesktop">
+              <span class="summary-divider summary-metrics-divider" aria-hidden="true"></span>
+              <div
+                class="view-mode-switch"
+                role="group"
+                aria-label="Mode tampilan hasil pencarian"
+              >
+                <button
+                  type="button"
+                  class="view-mode-btn"
+                  :class="{ active: viewMode === 'table' }"
+                  :aria-pressed="viewMode === 'table'"
+                  title="Tampilan Tabel"
+                  @click="setViewMode('table')"
+                >
+                  <i class="bi bi-table" aria-hidden="true"></i>
+                  <span>Tabel</span>
+                </button>
+                <button
+                  type="button"
+                  class="view-mode-btn"
+                  :class="{ active: viewMode === 'grid' }"
+                  :aria-pressed="viewMode === 'grid'"
+                  title="Tampilan Grid Gambar"
+                  @click="setViewMode('grid')"
+                >
+                  <i class="bi bi-grid-fill" aria-hidden="true"></i>
+                  <span>Grid</span>
+                </button>
               </div>
             </template>
           </div>
@@ -227,25 +249,6 @@
               <i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>
               <span>Filter berubah · klik Cari</span>
             </span>
-
-            <ul v-if="appliedFilterChips.length > 0" class="summary-chips" role="list" aria-label="Filter aktif">
-              <li
-                v-for="chip in appliedFilterChips"
-                :key="chip.key"
-                class="summary-chip"
-              >
-                <span class="summary-chip-label">{{ chip.label }}:</span>
-                <strong class="summary-chip-value">{{ chip.value }}</strong>
-                <button
-                  type="button"
-                  class="summary-chip-remove"
-                  :aria-label="`Hapus filter ${chip.label} ${chip.value}`"
-                  @click="removeAppliedFilter(chip.key)"
-                >
-                  <i class="bi bi-x" aria-hidden="true"></i>
-                </button>
-              </li>
-            </ul>
 
             <button
               type="button"
@@ -258,7 +261,13 @@
           </div>
         </div>
 
-        <div tabindex="0" role="region" :aria-labelledby="ids.caption" class="catalog-table-wrapper">
+        <div
+          v-if="effectiveViewMode === 'table'"
+          tabindex="0"
+          role="region"
+          :aria-labelledby="ids.caption"
+          class="catalog-table-wrapper"
+        >
           <table class="table table-hover align-middle mb-0 catalog-table">
             <caption :id="ids.caption" class="visually-hidden">Hasil pencarian katalog barang inventori</caption>
             <thead>
@@ -339,6 +348,70 @@
           </table>
         </div>
 
+        <div
+          v-else
+          role="region"
+          :aria-labelledby="ids.caption"
+          class="catalog-grid"
+        >
+          <p :id="ids.caption" class="visually-hidden">Hasil pencarian katalog barang inventori (grid gambar)</p>
+          <article
+            v-for="item in paged.items"
+            :key="item.barcode"
+            class="catalog-grid-card"
+          >
+            <img
+              v-if="item.photoUrl && !brokenPhotos[item.barcode]"
+              :src="item.photoUrl"
+              :alt="item.n || item.barcode"
+              width="240"
+              height="240"
+              loading="lazy"
+              decoding="async"
+              class="grid-card-media"
+              @error="markBroken(item.barcode)"
+            />
+            <div v-else class="grid-card-media grid-card-placeholder" aria-hidden="true">
+              <i class="bi bi-image"></i>
+              <span>Tanpa Foto</span>
+            </div>
+
+            <div class="grid-card-body">
+              <button
+                type="button"
+                class="grid-card-title-btn"
+                aria-description="Buka pratinjau foto dan detail barang"
+                @click="openPreview(item)"
+              >
+                {{ item.n || "-" }}
+              </button>
+
+              <p class="grid-card-specs tabular">
+                <span>{{ formatKadar(item.k) }}</span>
+                <span aria-hidden="true">&middot;</span>
+                <span>{{ formatWeight(item.b) }}</span>
+                <template v-if="!item.hasDetail">
+                  <span aria-hidden="true">&middot;</span>
+                  <span class="text-warning-emphasis">Belum sync</span>
+                </template>
+              </p>
+            </div>
+
+            <footer class="grid-card-footer">
+              <span class="grid-card-barcode font-monospace tabular">{{ item.barcode }}</span>
+              <span class="grid-card-loc">{{ getLocLabel(item.location) }}</span>
+              <button
+                type="button"
+                class="btn btn-link btn-sm p-1 text-secondary border-0 copy-btn grid-card-copy"
+                :aria-label="copiedBarcode === item.barcode ? `Barcode ${item.barcode} disalin` : `Salin barcode ${item.barcode}`"
+                @click.stop="copyBarcode(item.barcode)"
+              >
+                <i :class="copiedBarcode === item.barcode ? 'bi bi-check2 text-success' : 'bi bi-clipboard'" aria-hidden="true"></i>
+              </button>
+            </footer>
+          </article>
+        </div>
+
         <div class="d-flex justify-content-between align-items-center mt-3 flex-wrap gap-2">
           <div class="d-flex align-items-center gap-2 small text-secondary tabular">
             <label :for="ids.pageSize" class="visually-hidden">Jumlah item per halaman</label>
@@ -412,10 +485,11 @@ import {
   getActiveCatalogItems,
   getCatalogFilterOptions,
   getCatalogSyncMeta,
+  isCatalogStockStampSynced,
   searchCatalogItems,
   syncCatalogIndex,
 } from "@/services/catalog-index-service";
-import { canonicalizeLocation, formatKadar, formatWeight, summarizeCatalogResults } from "@/utils/catalog-search";
+import { canonicalizeLocation, formatKadar, formatWeight, validateCatalogSearchFilters } from "@/utils/catalog-search";
 import { getVisiblePages, paginateItems } from "@/utils/pagination";
 import BarcodePhotoPreviewModal from "@/components/inventory/BarcodePhotoPreviewModal.vue";
 
@@ -423,7 +497,9 @@ const props = defineProps({
   activeFloor: { type: String, default: "L1" },
   tableRows: { type: Array, default: () => [] },
   cards: { type: Array, default: () => [] },
+  stockStamp: { type: Object, default: () => ({ expectedMinAtMs: 0, stampValue: "" }) },
 });
+const CATALOG_STAMP_KEY = "catalog_all";
 
 const { toast } = useAlert();
 const uid = useId();
@@ -442,16 +518,44 @@ const ids = {
   pageSize: `${uid}-psize`,
 };
 
+const VIEW_MODE_STORAGE_KEY = "melati_catalog_search_view_mode";
+function readStoredViewMode() {
+  try {
+    return localStorage.getItem(VIEW_MODE_STORAGE_KEY) === "grid" ? "grid" : "table";
+  } catch {
+    return "table";
+  }
+}
+
 const searchInputRef = ref(null);
 const syncing = ref(false);
 const syncError = ref("");
 const currentPage = ref(1);
 const pageSize = ref(15);
+const viewMode = ref(readStoredViewMode());
+const isDesktop = ref(true);
 const copiedBarcode = ref("");
 const previewItem = ref(null);
 const brokenPhotos = reactive({});
 const appliedFilters = ref(null);
 let copyTimer = null;
+let desktopMql = null;
+
+const effectiveViewMode = computed(() => (isDesktop.value ? viewMode.value : "table"));
+
+function setViewMode(nextMode) {
+  const normalized = nextMode === "grid" ? "grid" : "table";
+  viewMode.value = normalized;
+  try {
+    localStorage.setItem(VIEW_MODE_STORAGE_KEY, normalized);
+  } catch {
+    // Ignore storage quota or private mode errors
+  }
+}
+
+function handleDesktopMediaChange(e) {
+  isDesktop.value = e.matches;
+}
 
 const filters = reactive({
   query: "",
@@ -466,6 +570,14 @@ const filters = reactive({
 const syncMeta = computed(() => {
   catalogRevision.value;
   return getCatalogSyncMeta(props.activeFloor);
+});
+
+const hasPendingStockUpdate = computed(() => {
+  if (syncing.value) return false;
+  const expectedMs = Number(props.stockStamp?.expectedMinAtMs) || 0;
+  const stampVal = String(props.stockStamp?.stampValue || "");
+  if (!stampVal && !(expectedMs > 0)) return false;
+  return !isCatalogStockStampSynced(props.activeFloor, CATALOG_STAMP_KEY, stampVal, expectedMs);
 });
 
 const allActiveItems = computed(() => {
@@ -505,59 +617,10 @@ const categoryOptions = computed(() => {
   return [...set].sort((a, b) => a.localeCompare(b, "id"));
 });
 
-function hasActiveFilterValues(state) {
-  if (!state) return false;
-  return Boolean(
-    String(state.query || "").trim() ||
-      state.location !== "all_active" ||
-      state.category ||
-      state.kadar !== "" ||
-      state.beratMin !== "" ||
-      state.beratMax !== "" ||
-      String(state.sizeQuery || "").trim()
-  );
-}
-
-const hasDraftFilters = computed(() => hasActiveFilterValues(filters));
-
 const hasSubmittedSearch = computed(() => appliedFilters.value !== null);
 const filteredItems = computed(() =>
   appliedFilters.value ? searchCatalogItems(allActiveItems.value, appliedFilters.value) : []
 );
-const resultSummary = computed(() => summarizeCatalogResults(filteredItems.value));
-const formattedTotalWeight = computed(() =>
-  resultSummary.value.totalWeightGrams.toLocaleString("id-ID", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })
-);
-
-const appliedFilterChips = computed(() => {
-  const af = appliedFilters.value;
-  if (!af) return [];
-  const chips = [];
-  const q = String(af.query || "").trim();
-  if (q) chips.push({ key: "query", label: "Kata kunci", value: `"${q}"` });
-  if (af.category) chips.push({ key: "category", label: "Kategori", value: af.category });
-  if (af.location && af.location !== "all_active") {
-    chips.push({ key: "location", label: "Lokasi", value: getLocLabel(af.location) });
-  }
-  if (af.kadar !== "" && af.kadar !== null && af.kadar !== undefined) {
-    chips.push({ key: "kadar", label: "Kadar", value: `${af.kadar}K` });
-  }
-  const hasMin = af.beratMin !== "" && af.beratMin !== null && af.beratMin !== undefined;
-  const hasMax = af.beratMax !== "" && af.beratMax !== null && af.beratMax !== undefined;
-  if (hasMin || hasMax) {
-    let weightLabel = "";
-    if (hasMin && hasMax) weightLabel = `${af.beratMin} – ${af.beratMax} gr`;
-    else if (hasMin) weightLabel = `≥ ${af.beratMin} gr`;
-    else weightLabel = `≤ ${af.beratMax} gr`;
-    chips.push({ key: "weight", label: "Berat", value: weightLabel });
-  }
-  const size = String(af.sizeQuery || "").trim();
-  if (size) chips.push({ key: "sizeQuery", label: "Size", value: size });
-  return chips;
-});
 
 const isDirtySinceSearch = computed(() => {
   const af = appliedFilters.value;
@@ -578,15 +641,7 @@ const liveStatusMessage = computed(() => {
   if (filteredItems.value.length === 0) {
     return "Tidak ada barang aktif yang cocok dengan filter pencarian.";
   }
-  const countText = `${resultSummary.value.totalCount.toLocaleString("id-ID")} pcs`;
-  const weightText =
-    resultSummary.value.weighedCount > 0
-      ? `, total berat ${formattedTotalWeight.value} gram`
-      : "";
-  const filterText = appliedFilterChips.value.map((c) => `${c.label} ${c.value}`).join(", ");
-  return filterText
-    ? `Ditemukan ${countText}${weightText} untuk ${filterText}.`
-    : `Ditemukan ${countText}${weightText}.`;
+  return `Ditemukan ${filteredItems.value.length.toLocaleString("id-ID")} pcs barang aktif.`;
 });
 
 const paged = computed(() => paginateItems(filteredItems.value, currentPage.value, pageSize.value));
@@ -606,8 +661,9 @@ function getLocLabel(locKey) {
 }
 
 function applySearch() {
-  if (!hasDraftFilters.value) {
-    toast("Isi kata kunci atau pilih minimal 1 filter terlebih dahulu.", "info");
+  const check = validateCatalogSearchFilters(filters);
+  if (!check.valid) {
+    toast(check.reason, "info");
     return;
   }
   currentPage.value = 1;
@@ -617,34 +673,6 @@ function applySearch() {
 function clearQuery() {
   filters.query = "";
   searchInputRef.value?.focus();
-}
-
-function removeAppliedFilter(key) {
-  if (!appliedFilters.value) return;
-  const nextApplied = { ...appliedFilters.value };
-  if (key === "query") {
-    filters.query = "";
-    nextApplied.query = "";
-  } else if (key === "category") {
-    filters.category = "";
-    nextApplied.category = "";
-  } else if (key === "location") {
-    filters.location = "all_active";
-    nextApplied.location = "all_active";
-  } else if (key === "kadar") {
-    filters.kadar = "";
-    nextApplied.kadar = "";
-  } else if (key === "weight") {
-    filters.beratMin = "";
-    filters.beratMax = "";
-    nextApplied.beratMin = "";
-    nextApplied.beratMax = "";
-  } else if (key === "sizeQuery") {
-    filters.sizeQuery = "";
-    nextApplied.sizeQuery = "";
-  }
-  currentPage.value = 1;
-  appliedFilters.value = hasActiveFilterValues(nextApplied) ? nextApplied : null;
 }
 
 function resetFilters() {
@@ -683,7 +711,12 @@ async function refreshCatalog(force = false) {
   syncing.value = true;
   syncError.value = "";
   try {
-    await syncCatalogIndex(props.activeFloor, { force });
+    await syncCatalogIndex(props.activeFloor, {
+      force,
+      expectedMinAtMs: Number(props.stockStamp?.expectedMinAtMs) || 0,
+      stockStampKey: CATALOG_STAMP_KEY,
+      stockStampValue: String(props.stockStamp?.stampValue || ""),
+    });
     Object.keys(brokenPhotos).forEach((k) => delete brokenPhotos[k]);
   } catch (err) {
     syncError.value = err?.message || "Gagal menyinkronkan index katalog.";
@@ -701,8 +734,18 @@ watch(
   }
 );
 
-onMounted(() => refreshCatalog(false));
-onUnmounted(() => clearTimeout(copyTimer));
+onMounted(() => {
+  if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+    desktopMql = window.matchMedia("(min-width: 768px)");
+    isDesktop.value = desktopMql.matches;
+    desktopMql.addEventListener("change", handleDesktopMediaChange);
+  }
+  refreshCatalog(false);
+});
+onUnmounted(() => {
+  clearTimeout(copyTimer);
+  desktopMql?.removeEventListener("change", handleDesktopMediaChange);
+});
 </script>
 
 <style scoped>
@@ -813,8 +856,8 @@ onUnmounted(() => clearTimeout(copyTimer));
 .item-title-btn:focus-visible,
 .catalog-table-wrapper:focus-visible,
 .page-link:focus-visible,
-.summary-chip-remove:focus-visible,
-.summary-reset-btn:focus-visible {
+.summary-reset-btn:focus-visible,
+.view-mode-btn:focus-visible {
   outline: 2px solid #3f37c9;
   outline-offset: 2px;
   box-shadow: none;
@@ -994,33 +1037,6 @@ onUnmounted(() => clearTimeout(copyTimer));
   flex-shrink: 0;
 }
 
-.summary-weight-group {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 0.35rem;
-}
-
-.summary-weight-label {
-  font-size: 0.75rem;
-  font-weight: 600;
-  line-height: 1.2;
-  color: #475569;
-}
-
-.summary-weight-value {
-  font-size: 0.875rem;
-  font-weight: 700;
-  line-height: 1.2;
-  color: #0f172a;
-}
-
-.summary-weight-note {
-  font-size: 0.75rem;
-  font-weight: 500;
-  line-height: 1.2;
-  color: #475569;
-}
-
 .summary-controls {
   display: flex;
   align-items: center;
@@ -1047,59 +1063,6 @@ onUnmounted(() => clearTimeout(copyTimer));
   line-height: 1.2;
 }
 
-.summary-chips {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  flex-wrap: balance;
-  gap: 0.4rem;
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-.summary-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-  padding-block: 0.15rem;
-  padding-inline: 0.6rem 0.2rem;
-  min-block-size: 28px;
-  border-radius: 999px;
-  background: #ffffff;
-  border: 1px solid var(--summary-border);
-  font-size: 0.75rem;
-  line-height: 1.25;
-  color: #0f172a;
-}
-
-.summary-chip-label {
-  font-weight: 500;
-  color: #475569;
-}
-
-.summary-chip-value {
-  font-weight: 700;
-  color: #0f172a;
-}
-
-.summary-chip-remove {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-inline-size: 24px;
-  min-block-size: 24px;
-  padding: 0;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: #475569;
-  font-size: 0.95rem;
-  line-height: 1;
-  cursor: pointer;
-}
-
 .summary-reset-btn {
   display: inline-flex;
   align-items: center;
@@ -1119,30 +1082,32 @@ onUnmounted(() => clearTimeout(copyTimer));
 }
 
 @media (hover: hover) {
-  .summary-chip-remove:hover:not(:disabled) {
-    background: #fee2e2;
-    color: #991b1b;
-  }
-
   .summary-reset-btn:hover:not(:disabled) {
     border-color: var(--summary-accent);
     color: var(--summary-accent);
     background: #ffffff;
   }
+
+  .view-mode-btn:hover:not(.active) {
+    color: #0f172a;
+    background: rgba(63, 55, 201, 0.08);
+  }
 }
 
 @media (forced-colors: active) {
   .results-summary-bar,
-  .summary-chip,
   .summary-reset-btn,
-  .summary-dirty-pill {
+  .summary-dirty-pill,
+  .view-mode-switch,
+  .catalog-grid-card {
     background: Canvas;
     color: CanvasText;
     border-color: CanvasText;
   }
 
   .summary-icon-box,
-  .summary-unit-pill {
+  .summary-unit-pill,
+  .view-mode-btn.active {
     background: Canvas;
     color: CanvasText;
     border: 1px solid CanvasText;
@@ -1151,6 +1116,185 @@ onUnmounted(() => clearTimeout(copyTimer));
   .summary-divider {
     background: CanvasText;
   }
+}
+
+.view-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.15rem;
+  gap: 0.15rem;
+  border-radius: 999px;
+  border: 1px solid var(--summary-border);
+  background: #ffffff;
+}
+
+.view-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-block-size: 24px;
+  padding-block: 0.15rem;
+  padding-inline: 0.6rem;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #475569;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.view-mode-btn.active {
+  background: var(--summary-accent);
+  color: #ffffff;
+}
+
+@container catalog-panel (inline-size < 720px) {
+  .summary-metrics-divider,
+  .view-mode-switch {
+    display: none;
+  }
+}
+
+/* ─── Desktop Image Grid ─────────────────────────────────────────── */
+.catalog-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
+  gap: 0.85rem;
+}
+
+.catalog-grid-card {
+  position: relative;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  border: 1px solid #e2e8f0;
+  border-radius: 0.875rem;
+  background: #ffffff;
+  overflow: clip;
+}
+
+@supports (content-visibility: auto) {
+  .catalog-grid-card {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 280px;
+  }
+}
+
+@supports not (content-visibility: auto) {
+  .catalog-grid-card {
+    contain: layout style paint;
+  }
+}
+
+.catalog-grid-card:has(.grid-card-title-btn:focus-visible) {
+  outline: 2px solid #3f37c9;
+  outline-offset: -2px;
+}
+
+@media (hover: hover) {
+  .catalog-grid-card:has(.grid-card-title-btn:hover) {
+    border-color: var(--summary-border);
+    box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08);
+  }
+}
+
+.grid-card-media {
+  display: block;
+  inline-size: 100%;
+  block-size: auto;
+  aspect-ratio: 1;
+  object-fit: cover;
+  background: #f8fafc;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.grid-card-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  color: #64748b;
+  font-size: 0.75rem;
+}
+
+.grid-card-placeholder i {
+  font-size: 1.5rem;
+}
+
+.grid-card-body {
+  padding: 0.6rem 0.7rem 0.35rem;
+  min-inline-size: 0;
+}
+
+.grid-card-title-btn {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  line-clamp: 2;
+  overflow: clip;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #0f172a;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: start;
+  cursor: pointer;
+}
+
+.grid-card-title-btn:focus-visible {
+  outline: none;
+}
+
+.grid-card-title-btn::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.grid-card-specs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin: 0.25rem 0 0;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: #334155;
+  line-height: 1.25;
+}
+
+.grid-card-footer {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.35rem 0.7rem 0.55rem;
+  border-top: 1px solid #f1f5f9;
+  font-size: 0.7rem;
+  color: #475569;
+  min-inline-size: 0;
+}
+
+.grid-card-barcode {
+  font-weight: 700;
+  color: #0f172a;
+  white-space: nowrap;
+}
+
+.grid-card-loc {
+  margin-inline-start: auto;
+  white-space: nowrap;
+  overflow: clip;
+  text-overflow: ellipsis;
+}
+
+.grid-card-copy {
+  position: relative;
+  z-index: 1;
+  flex-shrink: 0;
 }
 
 /* ─── Empty States & Table ───────────────────────────────────────── */

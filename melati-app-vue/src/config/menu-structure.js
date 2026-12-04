@@ -89,7 +89,7 @@ export const menuStructure = [
         roles: ALL,
       },
       {
-        label: "Laporan Hapus Manual",
+        label: "Laporan Hapus Nota",
         to: "/aksesoris/laporan-nota-manual",
         pageKey: "aksesoris.laporan-nota-manual",
         roles: ALL,

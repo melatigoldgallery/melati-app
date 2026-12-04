@@ -257,7 +257,7 @@ const PERMISSION_GROUPS = {
     { key: "return", label: "Return" },
     { key: "kelola-sales", label: "Kelola Sales" },
     { key: "laporan-penjualan", label: "Laporan Penjualan" },
-    { key: "laporan-nota-manual", label: "Laporan Hapus Manual" },
+    { key: "laporan-nota-manual", label: "Laporan Hapus Nota" },
     { key: "laporan-stok", label: "Laporan Stok" },
   ],
   antrian: [

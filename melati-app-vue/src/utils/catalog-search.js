@@ -526,3 +526,66 @@ export function applyCategoryDecrementUpdate(
     },
   };
 }
+
+/**
+ * Compute max physical stock update timestamp & compact digest, ignoring `stok-komputer`.
+ */
+export function extractLatestPhysicalStockStamp(stockData = {}) {
+  let maxMs = 0;
+  let digest = 0;
+
+  for (const [locKey, locDoc] of Object.entries(stockData || {})) {
+    if (locKey === "stok-komputer" || !locDoc || typeof locDoc !== "object") continue;
+    for (const catObj of Object.values(locDoc)) {
+      if (!catObj || typeof catObj !== "object" || !catObj.lastUpdated) continue;
+      const ms = toMillisSafe(catObj.lastUpdated);
+      if (ms > 0) {
+        if (ms > maxMs) maxMs = ms;
+        digest = (digest + ms) % 1_000_000_000_000;
+      }
+    }
+  }
+
+  return {
+    expectedMinAtMs: maxMs,
+    stampValue: maxMs > 0 ? `${maxMs}:${digest}` : "",
+  };
+}
+
+/**
+ * Evaluate whether local barcode index already covers the given stock stamp without clock-skew false positives.
+ */
+export function isStockStampSynced({
+  stampValue = "",
+  expectedMinAtMs = 0,
+  ackedStampValue = "",
+  hasAckedKey = false,
+  lastBarcodesAtMs = 0,
+} = {}) {
+  if (!stampValue && !(expectedMinAtMs > 0)) return true;
+  if (stampValue && hasAckedKey && ackedStampValue === stampValue) return true;
+  if (expectedMinAtMs > 0 && lastBarcodesAtMs >= expectedMinAtMs) {
+    return !(stampValue && hasAckedKey && ackedStampValue !== stampValue);
+  }
+  return false;
+}
+
+/**
+ * Require both Category and specific Location unless free-text Name/Barcode query is provided.
+ */
+export function validateCatalogSearchFilters(state = {}) {
+  const queryText = String(state?.query || "").trim();
+  if (queryText.length > 0) {
+    return { valid: true, reason: "" };
+  }
+  const hasCategory = Boolean(String(state?.category || "").trim());
+  const loc = String(state?.location || "").trim();
+  const hasLocation = Boolean(loc && loc !== "all_active");
+  if (hasCategory && hasLocation) {
+    return { valid: true, reason: "" };
+  }
+  return {
+    valid: false,
+    reason: "Pilih Kategori dan Lokasi Fisik terlebih dahulu, atau isi kolom Nama Barang / Barcode.",
+  };
+}

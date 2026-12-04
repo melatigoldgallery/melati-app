@@ -2246,6 +2246,8 @@ async function printReceipt() {
     const payment = resolveReceiptPayment({
       metodeBayar: form.metodePembayaran,
       totalHarga: lastSaleData.value?.totalHarga,
+      nominalDP: form.metodePembayaran === "DP" ? nominalDP.value : 0,
+      sisaPembayaran: form.metodePembayaran === "DP" ? lastSaleData.value.sisaPembayaran : 0,
       jumlahBayar: jumlahBayar.value,
       kembalian: kembalian.value,
     });
@@ -2259,8 +2261,8 @@ async function printReceipt() {
       items,
       totalHarga: payment.totalHarga,
       metodeBayar: payment.metodeBayar,
-      nominalDP: form.metodePembayaran === "DP" ? nominalDP.value : 0,
-      sisaPembayaran: form.metodePembayaran === "DP" ? lastSaleData.value.sisaPembayaran : 0,
+      nominalDP: payment.nominalDP,
+      sisaPembayaran: payment.sisaPembayaran,
       jumlahBayar: payment.jumlahBayar,
       kembalian: payment.kembalian,
     };

@@ -13,6 +13,7 @@ import {
   getCatalogFilterOptions,
   INACTIVE_LOCATIONS,
   isActiveLocation,
+  isStockStampSynced,
   normalizeDetailRecord,
   resolveCatalogSyncPlan,
   resolveSyncedLastCheckedAt,
@@ -413,6 +414,28 @@ export function markCatalogLocDirty(floorId = "") {
   }
 }
 
+function acknowledgeStockStamp(stampFullKey, stockStampValue) {
+  if (!stampFullKey || !stockStampValue) return;
+  if (ackedStockStamps.get(stampFullKey) !== stockStampValue) {
+    ackedStockStamps.set(stampFullKey, stockStampValue);
+    syncMetaRevision.value++;
+  }
+}
+
+export function isCatalogStockStampSynced(floorId = "", stockStampKey = "", stockStampValue = "", expectedMinAtMs = 0) {
+  syncMetaRevision.value;
+  const effectiveFloor = resolveCatalogFloor(floorId);
+  const stampFullKey = stockStampKey ? `${effectiveFloor}:${stockStampKey}` : "";
+  const state = memoryCache.get(effectiveFloor);
+  return isStockStampSynced({
+    stampValue: stockStampValue,
+    expectedMinAtMs,
+    hasAckedKey: Boolean(stampFullKey && ackedStockStamps.has(stampFullKey)),
+    ackedStampValue: stampFullKey ? ackedStockStamps.get(stampFullKey) || "" : "",
+    lastBarcodesAtMs: state?.lastBarcodesAtMs || 0,
+  });
+}
+
 export async function syncCatalogIndex(
   floorId = "",
   { force = false, expectedMinAtMs = 0, stockStampKey = "", stockStampValue = "", syncDetails = true } = {}
@@ -434,9 +457,7 @@ export async function syncCatalogIndex(
   });
 
   if (!shouldSync) {
-    if (stampFullKey && stockStampValue) {
-      ackedStockStamps.set(stampFullKey, stockStampValue);
-    }
+    acknowledgeStockStamp(stampFullKey, stockStampValue);
     return state;
   }
 
@@ -444,9 +465,7 @@ export async function syncCatalogIndex(
     const pending = inFlightSyncs.get(effectiveFloor);
     const res = await pending.promise;
     if (!effectiveSyncDetails || pending.syncDetails) {
-      if (stampFullKey && stockStampValue) {
-        ackedStockStamps.set(stampFullKey, stockStampValue);
-      }
+      acknowledgeStockStamp(stampFullKey, stockStampValue);
       return res;
     }
   }
@@ -456,9 +475,7 @@ export async function syncCatalogIndex(
       const result = isDryRunCatalogMode()
         ? await syncDryRunFloor(effectiveFloor, state, { syncDetails: effectiveSyncDetails })
         : await syncCloudFloor(effectiveFloor, state, { syncDetails: effectiveSyncDetails });
-      if (stampFullKey && stockStampValue) {
-        ackedStockStamps.set(stampFullKey, stockStampValue);
-      }
+      acknowledgeStockStamp(stampFullKey, stockStampValue);
       return result;
     } finally {
       inFlightSyncs.delete(effectiveFloor);
@@ -813,6 +830,7 @@ export {
   searchCatalogItems,
   getCachedCatalogFilterOptions as getCatalogFilterOptions,
   isActiveLocation,
+  isStockStampSynced,
   normalizeDetailRecord,
   canonicalizeLocation,
 };

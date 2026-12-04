@@ -89,13 +89,21 @@
       <span>DP:</span>
       <span>{{nominalDPFormatted}}</span>
     </div>
-    {{#if isLunas}}
-    <div class="center bold">* * *  Lunas  * * *</div>
-    {{else}}
+    {{#unless isLunas}}
     <div class="flex-row">
       <span>Sisa:</span>
       <span>{{sisaPembayaranFormatted}}</span>
     </div>
+    {{/unless}}
+    {{#if hasKembalian}}
+    <div class="flex-row">
+      <span>Kembalian:</span>
+      <span>{{kembalianFormatted}}</span>
+    </div>
+    {{else}}
+    {{#if isLunas}}
+    <div class="center bold">* * *  Lunas  * * *</div>
+    {{/if}}
     {{/if}}
     {{else}}
     {{#unless isFree}}

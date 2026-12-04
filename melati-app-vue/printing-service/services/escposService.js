@@ -29,15 +29,22 @@ class ESCPOSService {
 
     const metode = String(metodeBayar || "").toLowerCase();
     const totalNum = Number(totalHarga || 0) || 0;
+    const dpNum = Number(nominalDP || 0) || 0;
     const bayarNum = Number(jumlahBayar || 0) || 0;
     const effectiveJumlahBayar = metode !== "dp" && metode !== "free" && bayarNum <= 0 ? totalNum : bayarNum;
-    const kembalianNum = Number(kembalian);
+    const hasExplicitChange = kembalian !== null && kembalian !== undefined && kembalian !== "";
+    const kembalianNum = hasExplicitChange ? Number(kembalian) : NaN;
+    const minDpKembalian = Math.max(0, dpNum - totalNum);
     const effectiveKembalian =
-      metode !== "dp" && metode !== "free"
-        ? Number.isFinite(kembalianNum) && kembalianNum >= 0
-          ? kembalianNum
-          : Math.max(0, effectiveJumlahBayar - totalNum)
-        : 0;
+      metode === "free"
+        ? 0
+        : metode === "dp"
+          ? Number.isFinite(kembalianNum) && kembalianNum >= 0
+            ? Math.max(kembalianNum, minDpKembalian)
+            : minDpKembalian
+          : Number.isFinite(kembalianNum) && kembalianNum >= 0
+            ? kembalianNum
+            : Math.max(0, effectiveJumlahBayar - totalNum);
 
     let output = "";
     const width = 38; // Character width for 76mm paper
@@ -110,17 +117,18 @@ class ESCPOSService {
     output += "==================================\n";
     // Payment details
     if (metode === "dp") {
-      const dpAmount = parseInt(nominalDP || 0);
-      const total = parseInt(totalHarga || 0);
+      output += padLine("Total Harga:", this.formatRupiah(totalNum));
+      output += padLine("DP:", this.formatRupiah(dpNum));
 
-      output += padLine("Total Harga:", this.formatRupiah(total));
-      output += padLine("DP:", this.formatRupiah(dpAmount));
-
-      if (dpAmount >= total) {
-        output += centerText("* * *  Lunas  * * *");
-      } else {
-        const sisa = parseInt(sisaPembayaran || 0);
+      if (dpNum < totalNum) {
+        const sisa = Number(sisaPembayaran || 0) || 0;
         output += padLine("Sisa:", this.formatRupiah(sisa));
+      }
+
+      if (effectiveKembalian > 0) {
+        output += padLine("Kembalian:", this.formatRupiah(effectiveKembalian));
+      } else if (dpNum >= totalNum) {
+        output += centerText("* * *  Lunas  * * *");
       }
     } else if (metode !== "free") {
       output += padLine("Bayar:", this.formatRupiah(effectiveJumlahBayar));

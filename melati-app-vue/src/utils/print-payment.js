@@ -9,57 +9,80 @@ export function normalizePaymentMethod(value) {
     .toLowerCase();
 }
 
-export function resolveReceiptPayment({ metodeBayar, totalHarga, jumlahBayar, kembalian }) {
+export function resolveReceiptPayment({
+  metodeBayar,
+  totalHarga,
+  jumlahBayar,
+  kembalian,
+  nominalDP,
+  sisaPembayaran,
+}) {
   const metode = normalizePaymentMethod(metodeBayar);
   const total = getSafeAmount(totalHarga);
 
-  if (metode === "dp" || metode === "free") {
+  if (metode === "free") {
     return {
       metodeBayar: metode,
       totalHarga: total,
+      nominalDP: 0,
+      sisaPembayaran: 0,
       jumlahBayar: 0,
       kembalian: 0,
     };
   }
 
   const paidInput = getSafeAmount(jumlahBayar);
-  const effectiveJumlahBayar = paidInput > 0 ? paidInput : total;
+  const hasExplicitChange = kembalian !== null && kembalian !== undefined && kembalian !== "";
+  const changeInput = hasExplicitChange ? Number(kembalian) : NaN;
 
-  const changeInput = Number(kembalian);
+  if (metode === "dp") {
+    const dp = getSafeAmount(nominalDP);
+    const minDpKembalian = Math.max(0, dp - total);
+    const effectiveKembalian =
+      dp >= total
+        ? Number.isFinite(changeInput) && changeInput >= 0
+          ? Math.max(changeInput, minDpKembalian)
+          : minDpKembalian
+        : paidInput > 0 && Number.isFinite(changeInput) && changeInput >= 0
+          ? changeInput
+          : 0;
+
+    const hasExplicitSisa = sisaPembayaran !== null && sisaPembayaran !== undefined && sisaPembayaran !== "";
+    const sisaNum = hasExplicitSisa ? Number(sisaPembayaran) : NaN;
+    const effectiveSisa =
+      dp >= total ? 0 : Number.isFinite(sisaNum) && sisaNum >= 0 ? sisaNum : Math.max(0, total - dp);
+
+    return {
+      metodeBayar: metode,
+      totalHarga: total,
+      nominalDP: dp,
+      sisaPembayaran: effectiveSisa,
+      jumlahBayar: paidInput,
+      kembalian: effectiveKembalian,
+    };
+  }
+
+  const effectiveJumlahBayar = paidInput > 0 ? paidInput : total;
   const effectiveKembalian =
     Number.isFinite(changeInput) && changeInput >= 0 ? changeInput : Math.max(0, effectiveJumlahBayar - total);
 
   return {
     metodeBayar: metode,
     totalHarga: total,
+    nominalDP: 0,
+    sisaPembayaran: 0,
     jumlahBayar: effectiveJumlahBayar,
     kembalian: effectiveKembalian,
   };
 }
 
 export function resolveReprintReceiptPayment(trx) {
-  const metodeBayar = normalizePaymentMethod(trx?.metodePembayaran || trx?.metodeBayar);
-  const totalHarga = getSafeAmount(trx?.totalHarga);
-
-  if (metodeBayar === "dp" || metodeBayar === "free") {
-    return {
-      metodeBayar,
-      totalHarga,
-      jumlahBayar: 0,
-      kembalian: 0,
-    };
-  }
-
-  const paidRaw = Number(trx?.jumlahBayar ?? trx?.bayar ?? trx?.nominalBayar ?? 0);
-  const jumlahBayar = Number.isFinite(paidRaw) && paidRaw > 0 ? paidRaw : totalHarga;
-
-  const changeRaw = Number(trx?.kembalian ?? 0);
-  const kembalian = Number.isFinite(changeRaw) && changeRaw >= 0 ? changeRaw : Math.max(0, jumlahBayar - totalHarga);
-
-  return {
-    metodeBayar,
-    totalHarga,
-    jumlahBayar,
-    kembalian,
-  };
+  return resolveReceiptPayment({
+    metodeBayar: trx?.metodePembayaran || trx?.metodeBayar,
+    totalHarga: trx?.totalHarga,
+    jumlahBayar: trx?.jumlahBayar ?? trx?.bayar ?? trx?.nominalBayar ?? 0,
+    kembalian: trx?.kembalian,
+    nominalDP: trx?.nominalDP,
+    sisaPembayaran: trx?.sisaPembayaran,
+  });
 }

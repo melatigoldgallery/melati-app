@@ -834,13 +834,23 @@ ipcMain.handle("print-job", async (event, { type, payload, printerName }) => {
 
       const metode = String(metodeBayar || "").toLowerCase();
       const totalNum = Number(totalHarga || 0) || 0;
+      const dpNum = Number(nominalDP || 0) || 0;
       const bayarNum = Number(jumlahBayar || 0) || 0;
       const effectiveJumlahBayar = metode !== "dp" && metode !== "free" && bayarNum <= 0 ? totalNum : bayarNum;
-      
-      const kembalianNum = Number(kembalian);
-      const effectiveKembalian = (metode !== "dp" && metode !== "free")
-        ? (Number.isFinite(kembalianNum) && kembalianNum >= 0 ? kembalianNum : Math.max(0, effectiveJumlahBayar - totalNum))
-        : 0;
+
+      const hasExplicitChange = kembalian !== null && kembalian !== undefined && kembalian !== "";
+      const kembalianNum = hasExplicitChange ? Number(kembalian) : NaN;
+      const minDpKembalian = Math.max(0, dpNum - totalNum);
+      const effectiveKembalian =
+        metode === "free"
+          ? 0
+          : metode === "dp"
+            ? Number.isFinite(kembalianNum) && kembalianNum >= 0
+              ? Math.max(kembalianNum, minDpKembalian)
+              : minDpKembalian
+            : Number.isFinite(kembalianNum) && kembalianNum >= 0
+              ? kembalianNum
+              : Math.max(0, effectiveJumlahBayar - totalNum);
 
       const formattedItems = items.map(item => {
         const nama = (item.nama || item.kode || "Item").toUpperCase();

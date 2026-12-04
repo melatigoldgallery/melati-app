@@ -59,7 +59,7 @@ export const PAGE_ACCESS_SECTIONS = [
       },
       {
         key: "aksesoris.laporan-nota-manual",
-        label: "Laporan Nota Manual",
+        label: "Laporan Hapus Nota",
         route: "/aksesoris/laporan-nota-manual",
       },
       { key: "aksesoris.tambah-barang", label: "Tambah Barang", route: "/aksesoris/tambah-barang" },
