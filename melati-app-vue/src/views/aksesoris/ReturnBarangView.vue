@@ -1,4 +1,4 @@
-﻿<template>
+<template>
   <div class="container-fluid py-3">
     <!-- Page Header -->
     <div class="page-header mb-3">
@@ -352,8 +352,9 @@ async function simpanReturn() {
   try {
     const items = validRows.map((r) => ({ kode: r.kode, nama: r.nama, jumlah: r.jumlah, keterangan: r.keterangan }));
     await processReturn(items, { tanggal: form.value.tanggal, kasir: form.value.kasir, jenis: form.value.jenis });
-    await Promise.all(items.map((i) => store.refreshSingleStock(i.kode)));
-    store.notifyStockChanged(items.map((i) => i.kode));
+    const affectedKodes = [...new Set(items.map((i) => i.kode).filter(Boolean))];
+    await store.refreshComputedStocks(affectedKodes);
+    store.notifyStockChanged(affectedKodes);
     swal(`Return ${items.reduce((s, i) => s + i.jumlah, 0)} item berhasil disimpan`);
     resetForm();
     await loadHistory();

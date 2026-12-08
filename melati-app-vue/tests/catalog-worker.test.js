@@ -20,6 +20,7 @@ const {
   refreshLocBaseSnapshot,
   syncArchiveShards,
   runBackfillArchive,
+  deleteDocRefsInSmallBatches,
   EDIT_SCAN_INTERVAL_MS,
 } = require("../sync-agent/sync-catalog-details.cjs");
 const sharp = require("../sync-agent/node_modules/sharp");
@@ -556,4 +557,131 @@ test("buildPhotoCandidatePaths skips raw UNC fallback when existing localDirs ar
   assert.deepEqual(uncFallback, [uncPath]);
 
   assert.equal(EDIT_SCAN_INTERVAL_MS, 2 * 60 * 60 * 1000);
+});
+
+test("refreshLocBaseSnapshot removes recentDeleted items and clears stale recentDeleted keys via FieldValue.delete", async () => {
+  let savedBuffer = null;
+  let mergedMeta = null;
+  const initialGz = zlib.gzipSync(
+    Buffer.from(
+      JSON.stringify({
+        version: "20261201-020000",
+        items: {
+          "CM-KEEP": ["brankas", "CINCIN", null, 10],
+          "CM-DEL": ["posting", "CINCIN", null, 10],
+        },
+      })
+    )
+  );
+
+  const mockDb = {
+    collection: () => ({
+      doc: () => ({
+        collection: (name) => {
+          if (name === "meta") {
+            return {
+              doc: () => ({
+                async get() {
+                  return {
+                    exists: true,
+                    data: () => ({
+                      locPath: "floors/L1/catalog/loc-base.json.gz",
+                      locVersion: "20261201-020000",
+                      locAt: { toMillis: () => 4000 },
+                      recentDeleted: { "CM-DEL": 20000 },
+                    }),
+                  };
+                },
+                async set(payload) {
+                  mergedMeta = payload;
+                },
+              }),
+            };
+          }
+          const chain = {
+            where: () => chain,
+            select: () => chain,
+            async get() {
+              return { size: 0, forEach: () => {} };
+            },
+          };
+          return chain;
+        },
+      }),
+    }),
+  };
+
+  const res = await refreshLocBaseSnapshot({
+    admin: {
+      firestore: {
+        Timestamp: { fromMillis: (ms) => ({ toMillis: () => ms }) },
+        FieldValue: { delete: () => "__DELETE_SENTINEL__" },
+      },
+    },
+    db: mockDb,
+    bucket: {
+      file: () => ({
+        async download() {
+          return [initialGz];
+        },
+        async save(buf) {
+          savedBuffer = buf;
+        },
+      }),
+    },
+    floorId: "L1",
+  });
+
+  assert.equal(res.updated, true);
+  assert.equal(res.recentDeletedApplied, 1);
+  assert.equal(res.totalActiveLocations, 1);
+  const unpacked = JSON.parse(zlib.gunzipSync(savedBuffer).toString("utf8"));
+  assert.deepEqual(unpacked.items, { "CM-KEEP": ["brankas", "CINCIN", null, 10] });
+  assert.equal(mergedMeta.recentDeleted["CM-DEL"], "__DELETE_SENTINEL__");
+});
+
+test("deleteDocRefsInSmallBatches chunks deletes and falls back to single-doc delete on Transaction too big", async () => {
+  const batchSizes = [];
+  const singleDeletes = [];
+  const makeRefs = (n) =>
+    Array.from({ length: n }, (_, idx) => ({
+      id: `d_${idx}`,
+      async delete() {
+        singleDeletes.push(`d_${idx}`);
+      },
+    }));
+
+  // 1. Normal chunking into batches of 5
+  const mockDbNormal = {
+    batch() {
+      const ops = [];
+      return {
+        delete(ref) {
+          ops.push(ref.id);
+        },
+        async commit() {
+          batchSizes.push(ops.length);
+        },
+      };
+    },
+  };
+  await deleteDocRefsInSmallBatches(mockDbNormal, makeRefs(12), 5);
+  assert.deepEqual(batchSizes, [5, 5, 2]);
+  assert.deepEqual(singleDeletes, []);
+
+  // 2. Oversized batch throws INVALID_ARGUMENT: Transaction too big -> falls back to ref.delete()
+  const mockDbTooBig = {
+    batch() {
+      return {
+        delete() {},
+        async commit() {
+          const err = new Error("3 INVALID_ARGUMENT: Transaction too big. Decrease transaction size.");
+          err.code = 3;
+          throw err;
+        },
+      };
+    },
+  };
+  await deleteDocRefsInSmallBatches(mockDbTooBig, makeRefs(3), 5);
+  assert.deepEqual(singleDeletes, ["d_0", "d_1", "d_2"]);
 });

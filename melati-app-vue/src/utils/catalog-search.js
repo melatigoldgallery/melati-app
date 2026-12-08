@@ -589,3 +589,310 @@ export function validateCatalogSearchFilters(state = {}) {
     reason: "Pilih Kategori dan Lokasi Fisik terlebih dahulu, atau isi kolom Nama Barang / Barcode.",
   };
 }
+
+const CATEGORY_PREFIX_RE = /^(?:CINCIN|KALUNG|GELANG|LIONTIN|ANTING|GIWANG)\b\s*/;
+const MODEL_TYPO_RULES = [
+  [/\bSOLIT(?:ARE|RE)\b|\bSLITAIRE\b/g, "SOLITAIRE"],
+  [/\bVANCLEEF\b/g, "VAN CLEEF"],
+  [/\bBOTEGA\b/g, "BOTTEGA"],
+  [/\bBAZEL\b/g, "BEZEL"],
+  [/\bCLIP\b/g, "KLIP"],
+  [/\bENDLOOP\b/g, "END LOOP"],
+  [/\bKERAWANG\b/g, "KARAWANG"],
+  [/\bHELLOKIT+Y\b/g, "HELLO KITTY"],
+  [/\bCLASIC\b/g, "CLASSIC"],
+  [/\bTIFANY\b/g, "TIFFANY"],
+  [/\bBRACLET\b/g, "BRACELET"],
+  [/\bSUPER\s+THIN\b/g, "SUPERTHIN"],
+  [/\b(?:HOLLOW|HOLOW|HOLO)\s+KOS(?:ONGAN)?\b|\b(?:HOLLOW|HOLOW|HOLO|KOS)\b/g, "KOSONGAN"],
+  [/\bONG\s+KARA\b/g, "ONGKARA"],
+  [/\b(?:2|TWO)\s*LAYERS?\b/g, "2 LAYER"],
+  [/\bRANTAI\s+LILIT\b/g, "LILIT"],
+  [/\bLISTRING\s+KLIP\b/g, "KLIP LISTRING"],
+];
+const MODEL_NOISE_RE =
+  /\b(?:WHITE\s*GOLD|WHITEGOLD|RED\s*GOLD|ROSE\s*GOLD|GOLD|WG|WHITE|PTH|PUTIH|RED|ROSE|BT|AD|COR|KWTN|KWTAN|KWT|KAWATAN|ANAK|BABY|KIDS|(?:6|SIX|4|FOUR)\s*PRONGS?|SIX)\b|\b\d+(?:[.,]\d+)?(?:\s*-\s*\d+(?:[.,]\d+)?)?\s*CM\b/g;
+const LENGTH_CATEGORIES = new Set(["KALUNG", "GELANG"]);
+const MODEL_CATEGORIES = new Set(["LIONTIN", "ANTING", "GIWANG"]);
+const DETAIL_TYPE_CATEGORIES = new Set(["HALA & SDW", "HALA", "KENDARI & EMAS BALI"]);
+
+function formatCompactLengthNum(num) {
+  return Number.isInteger(num) ? String(num) : String(Number(num.toFixed(2)));
+}
+
+function compareLengthKeys(a, b) {
+  const isSpecialA = a === "__none__" || a === "__kids__";
+  const isSpecialB = b === "__none__" || b === "__kids__";
+  if (isSpecialA && isSpecialB) return 0;
+  if (isSpecialA) return 1;
+  if (isSpecialB) return -1;
+  const numA = parseFloat(String(a).replace(/^D/i, ""));
+  const numB = parseFloat(String(b).replace(/^D/i, ""));
+  if (Number.isFinite(numA) && Number.isFinite(numB) && numA !== numB) {
+    return numA - numB;
+  }
+  return String(a).localeCompare(String(b), "id", { numeric: true });
+}
+
+function isChildOrEmptyRingSize(item = {}) {
+  const rawS = String(item?.s || "").trim();
+  if (!rawS) return true;
+  const match = rawS.match(/^(\d+(?:[.,]\d+)?)(?:\s*-\s*(\d+(?:[.,]\d+)?))?$/);
+  if (!match) return false;
+  const minVal = parseFloat(match[1].replace(",", "."));
+  const maxVal = match[2] ? parseFloat(match[2].replace(",", ".")) : minVal;
+  return Number.isFinite(minVal) && Number.isFinite(maxVal) && minVal >= 1 && maxVal <= 6;
+}
+
+/**
+ * Resolve normalized length/size label for summary breakdown, with client fallback for KALUNG/GELANG Pabrik codes lacking CM.
+ */
+export function resolveCatalogLengthLabel(item = {}) {
+  const cat = String(item?.category || "").trim().toUpperCase();
+  const rawS = String(item?.s || "").trim();
+  if (rawS) {
+    if (LENGTH_CATEGORIES.has(cat) && /^\d+(?:[.,]\d+)?(?:\s*-\s*\d+(?:[.,]\d+)?)?$/.test(rawS)) {
+      return `${rawS.replace(/,/g, ".").replace(/\s+/g, "")}cm`;
+    }
+    return rawS;
+  }
+
+  if (!LENGTH_CATEGORIES.has(cat)) return "";
+  const rawP = String(item?.p || "").trim();
+  if (!rawP || rawP === "-") return "";
+
+  const diamMatch = rawP.match(/\bD\s*(\d+(?:[.,]\d+)?)\s*(?:CM)?\b/i);
+  if (diamMatch) {
+    const d = parseFloat(diamMatch[1].replace(",", "."));
+    if (Number.isFinite(d) && d >= 3 && d <= 15) {
+      return `D${formatCompactLengthNum(d)}cm`;
+    }
+  }
+
+  const rangeMatch = rawP.match(/\b(\d+(?:[.,]\d+)?)\s*-\s*(\d+(?:[.,]\d+)?)\s*$/);
+  if (rangeMatch) {
+    const a = parseFloat(rangeMatch[1].replace(",", "."));
+    const b = parseFloat(rangeMatch[2].replace(",", "."));
+    if (Number.isFinite(a) && Number.isFinite(b) && a >= 3 && b <= 90 && a <= b) {
+      return `${formatCompactLengthNum(a)}-${formatCompactLengthNum(b)}cm`;
+    }
+  }
+
+  const tailMatch = rawP.match(/\b(\d+(?:[.,]\d+)?)\s*$/);
+  if (tailMatch) {
+    const num = parseFloat(tailMatch[1].replace(",", "."));
+    const minVal = cat === "KALUNG" ? 25 : 3;
+    const maxVal = cat === "KALUNG" ? 90 : 30;
+    if (Number.isFinite(num) && num >= minVal && num <= maxVal) {
+      return `${formatCompactLengthNum(num)}cm`;
+    }
+  }
+
+  return "";
+}
+
+/**
+ * Normalize free-text item description (`n`) into a clean model label for stock breakdown grouping.
+ */
+export function extractCatalogModelLabel(item = {}) {
+  let text = String(item?.n || "")
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, " ");
+  if (!text) return item?.hasDetail === false ? "Belum Sync Detail" : "Tanpa Nama";
+
+  text = text.replace(CATEGORY_PREFIX_RE, "");
+  for (const [pattern, replacement] of MODEL_TYPO_RULES) {
+    text = text.replace(pattern, replacement);
+  }
+  text = text.replace(MODEL_NOISE_RE, " ").replace(/\s+/g, " ").trim();
+  text = text.replace(/^[-X/\s]+|[-X/\s]+$/g, "").trim();
+
+  if (!text) return "POLOS / UMUM";
+  if (/\bHURUF\b|\bINISIAL\s+[A-Z]\b/.test(text)) return "HURUF";
+  if (/\b(?:LOGAM MULIA|LM|ANTAM)\b/.test(text)) return "LOGAM MULIA";
+  return text;
+}
+
+/**
+ * Check whether an item matches an active breakdown summary filter chip/bar.
+ */
+export function matchesCatalogBreakdownFilter(item, activeFilter) {
+  if (!activeFilter) return true;
+  if (activeFilter.kind === "size") {
+    if (activeFilter.key === "__kids__") return isChildOrEmptyRingSize(item);
+    return !isChildOrEmptyRingSize(item) && String(item?.s || "").trim() === activeFilter.key;
+  }
+  if (activeFilter.kind === "model") {
+    return extractCatalogModelLabel(item) === activeFilter.key;
+  }
+  if (activeFilter.kind === "modelSize") {
+    return (
+      extractCatalogModelLabel(item) === activeFilter.modelKey &&
+      (resolveCatalogLengthLabel(item) || "__none__") === activeFilter.sizeKey
+    );
+  }
+  if (activeFilter.kind === "detailType") {
+    return (String(item?.detailType || "").trim().toUpperCase() || "__none__") === activeFilter.key;
+  }
+  if (activeFilter.kind === "otherModels") {
+    return !activeFilter.excludedModels?.includes(extractCatalogModelLabel(item));
+  }
+  return true;
+}
+
+/**
+ * Build client-side stock summary breakdown for the selected category (0 extra Firebase reads).
+ */
+export function buildCatalogBreakdown(items = [], category = "", { detailTypeLabels = {}, maxModels = 10 } = {}) {
+  const cat = String(category || "").trim().toUpperCase();
+  const list = Array.isArray(items) ? items : [];
+  if (!cat || list.length === 0) return null;
+
+  const totalItems = list.length;
+
+  if (cat === "CINCIN") {
+    const counts = new Map();
+    for (const item of list) {
+      const key = isChildOrEmptyRingSize(item) ? "__kids__" : String(item?.s || "").trim();
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+    const maxCount = Math.max(...counts.values(), 1);
+    const rows = [...counts.entries()]
+      .sort(([a], [b]) => compareLengthKeys(a, b))
+      .map(([key, count]) => {
+        const label = key === "__kids__" ? "Cincin Bayi / Anak" : `Uk ${key}`;
+        return {
+          key,
+          label,
+          count,
+          pct: Math.round((count / totalItems) * 100),
+          barPct: Math.max(4, Math.round((count / maxCount) * 100)),
+          filter: { kind: "size", key, label },
+        };
+      });
+    return { mode: "ring_size", category: cat, totalItems, rows };
+  }
+
+  if (LENGTH_CATEGORIES.has(cat)) {
+    const modelMap = new Map();
+    for (const item of list) {
+      const mKey = extractCatalogModelLabel(item);
+      const lKey = resolveCatalogLengthLabel(item) || "__none__";
+      let bucket = modelMap.get(mKey);
+      if (!bucket) {
+        bucket = { key: mKey, count: 0, lengths: new Map() };
+        modelMap.set(mKey, bucket);
+      }
+      bucket.count++;
+      bucket.lengths.set(lKey, (bucket.lengths.get(lKey) || 0) + 1);
+    }
+
+    const sorted = [...modelMap.values()].sort((a, b) => b.count - a.count || a.key.localeCompare(b.key, "id"));
+    const selected = sorted.slice(0, maxModels);
+    const remaining = sorted.slice(maxModels);
+    const otherItemsCount = remaining.reduce((sum, m) => sum + m.count, 0);
+    const maxCount = Math.max(...selected.map((m) => m.count), 1);
+
+    const rows = selected.map((m) => ({
+      key: m.key,
+      label: m.key,
+      count: m.count,
+      pct: Math.round((m.count / totalItems) * 100),
+      barPct: Math.max(6, Math.round((m.count / maxCount) * 100)),
+      filter: { kind: "model", key: m.key, label: m.key },
+      lengths: [...m.lengths.entries()]
+        .sort(([a], [b]) => compareLengthKeys(a, b))
+        .map(([lKey, lCount]) => {
+          const lLabel = lKey === "__none__" ? "Tanpa Panjang" : lKey;
+          return {
+            key: lKey,
+            label: lLabel,
+            count: lCount,
+            filter: { kind: "modelSize", modelKey: m.key, sizeKey: lKey, label: `${m.key} · ${lLabel}` },
+          };
+        }),
+    }));
+
+    return {
+      mode: "model_length",
+      category: cat,
+      totalItems,
+      totalModels: sorted.length,
+      otherModelsCount: remaining.length,
+      otherItemsCount,
+      otherFilter:
+        remaining.length > 0
+          ? { kind: "otherModels", excludedModels: selected.map((m) => m.key), label: "Model Lainnya" }
+          : null,
+      rows,
+    };
+  }
+
+  if (MODEL_CATEGORIES.has(cat)) {
+    const modelMap = new Map();
+    for (const item of list) {
+      const mKey = extractCatalogModelLabel(item);
+      modelMap.set(mKey, (modelMap.get(mKey) || 0) + 1);
+    }
+    const sorted = [...modelMap.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "id"));
+    const selected = sorted.slice(0, maxModels);
+    const remaining = sorted.slice(maxModels);
+    const otherItemsCount = remaining.reduce((sum, [, c]) => sum + c, 0);
+    const maxCount = Math.max(...selected.map(([, c]) => c), 1);
+
+    const rows = selected.map(([key, count]) => ({
+      key,
+      label: key,
+      count,
+      pct: Math.round((count / totalItems) * 100),
+      barPct: Math.max(6, Math.round((count / maxCount) * 100)),
+      filter: { kind: "model", key, label: key },
+    }));
+
+    return {
+      mode: "model",
+      category: cat,
+      totalItems,
+      totalModels: sorted.length,
+      otherModelsCount: remaining.length,
+      otherItemsCount,
+      otherFilter:
+        remaining.length > 0
+          ? { kind: "otherModels", excludedModels: selected.map(([key]) => key), label: "Model Lainnya" }
+          : null,
+      rows,
+    };
+  }
+
+  if (DETAIL_TYPE_CATEGORIES.has(cat)) {
+    const counts = new Map();
+    for (const item of list) {
+      const key = String(item?.detailType || "").trim().toUpperCase() || "__none__";
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+    const maxCount = Math.max(...counts.values(), 1);
+    const rows = [...counts.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "id"))
+      .map(([key, count]) => {
+        const label = key === "__none__" ? "Tanpa Sub-Tipe" : detailTypeLabels[key] || key;
+        return {
+          key,
+          label,
+          count,
+          pct: Math.round((count / totalItems) * 100),
+          barPct: Math.max(6, Math.round((count / maxCount) * 100)),
+          filter: { kind: "detailType", key, label },
+        };
+      });
+    return {
+      mode: "detail_type",
+      category: cat,
+      totalItems,
+      missingDetailsOnly: list.every((i) => !i.hasDetail),
+      rows,
+    };
+  }
+
+  return null;
+}

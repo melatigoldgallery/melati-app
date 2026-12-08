@@ -28,8 +28,8 @@ export {
 // 4. Daily Stock Snapshots & Periodic Reports Service
 export {
   scheduledCreateDailySnapshot,
-  ensureYesterdaySnapshotOnFirstTxFloor,
-  scheduledCreateDailyStockReports,
+  scheduledEnsureYesterdaySnapshotMidnight,
+  scheduledEnsureYesterdaySnapshotMorning,
   saveDailySnapshot,
   backfillSnapshots,
   migrateToFloorScoped,

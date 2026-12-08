@@ -401,7 +401,6 @@ import {
   groupServisByMonth,
   invalidateCache as invalidateManagementCache,
   DEFAULT_MANAGEMENT_USER,
-  cleanupLegacyServisManagementDocs,
 } from "@/services/servis-management-service.js";
 import { fetchServisByMonth, fetchServisByRange } from "@/services/servis-service";
 
@@ -872,6 +871,7 @@ async function refreshDashboard() {
 
 function handleStorageSync(e) {
   if (e.key !== "servisDataChanged") return;
+  if (typeof document !== "undefined" && document.hidden) return;
   refreshDashboard();
 }
 
@@ -1007,7 +1007,6 @@ function capitalizeFirst(str) {
 
 onMounted(async () => {
   try {
-    cleanupLegacyServisManagementDocs();
     // Load management snapshot first so first paint is not blocked by full servis query.
     await loadManagementData(true);
   } catch (error) {

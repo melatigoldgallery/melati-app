@@ -21,6 +21,7 @@ function matchesFilter(docData, filter) {
 function createMockFirestore(initialDocs = {}) {
   const store = new Map(Object.entries(initialDocs));
   const queryLog = [];
+  const deleteLog = [];
   let autoId = 0;
 
   function buildQuery(colName, filters = []) {
@@ -97,11 +98,12 @@ function createMockFirestore(initialDocs = {}) {
       store.set(ref.path, { ...(store.get(ref.path) || {}), ...data });
     },
     delete(ref) {
+      deleteLog.push(ref.path);
       store.delete(ref.path);
     },
   };
 
-  return { store, queryLog, dbFloorRef, t };
+  return { store, queryLog, deleteLog, dbFloorRef, t };
 }
 
 test("isRevertOrigin excludes empty, destination-same, and sistem_baru origins", () => {
@@ -147,9 +149,8 @@ test("executeMutationLogic allows unregistered barcodes when allowNewBarcode is 
 });
 
 test("executeMutationLogic moves registered barcode and updates origin and destination stock counts", async () => {
-  const { store, dbFloorRef, t } = createMockFirestore({
+  const { store, deleteLog, dbFloorRef, t } = createMockFirestore({
     "barcodes/C-00100": { barcode: "C-00100", category: "CINCIN", detailType: null, location: "brankas" },
-    "barcodesHistory/C-00100": { barcode: "C-00100" },
     "stocks/brankas": { CINCIN: { quantity: 3 } },
     "stocks/posting": { CINCIN: { quantity: 1 } },
   });
@@ -157,10 +158,26 @@ test("executeMutationLogic moves registered barcode and updates origin and desti
   await executeMutationLogic(t, dbFloorRef, ["c-00100"], "posting", "StaffA", "Pindah posting");
 
   assert.equal(store.get("barcodes/C-00100")?.location, "posting");
-  assert.equal(store.has("barcodesHistory/C-00100"), false);
+  assert.equal(deleteLog.includes("barcodesHistory/C-00100"), false);
   assert.equal(store.get("stocks/brankas")?.CINCIN?.quantity, 2);
   assert.equal(store.get("stocks/posting")?.CINCIN?.quantity, 2);
   assert.equal(store.get("barcodeMutationLogs/auto_1")?.origin, "brankas");
+});
+
+test("executeMutationLogic deletes barcodesHistory only when restoring an inactive barcode (!info.exists)", async () => {
+  const { store, deleteLog, dbFloorRef, t } = createMockFirestore({
+    "barcodesHistory/C-RESTORE": { barcode: "C-RESTORE", location: "mutasi" },
+    "stocks/posting": { CINCIN: { quantity: 1 } },
+  });
+
+  await executeMutationLogic(
+    t, dbFloorRef, ["C-RESTORE"], "posting", "StaffA", "Restore",
+    "any", null, "CINCIN", false, false, "", true,
+  );
+
+  assert.equal(store.get("barcodes/C-RESTORE")?.location, "posting");
+  assert.equal(deleteLog.includes("barcodesHistory/C-RESTORE"), true);
+  assert.equal(store.has("barcodesHistory/C-RESTORE"), false);
 });
 
 test("parseBarcodeCategoryAndType resolves HALA on L2 and HALA & SDW on L1", () => {

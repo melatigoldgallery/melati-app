@@ -14,6 +14,7 @@ import {
   query,
   where,
   orderBy,
+  limit,
   onSnapshot,
   collection,
   Timestamp,
@@ -134,7 +135,7 @@ export async function fetchServisByRange(startDate, endDate) {
 // ── onSnapshot (real-time, for current month in DataServis) ───────────────
 
 export function subscribeServisByMonth(year, month, callback) {
-  return onSnapshot(_buildMonthQuery(year, month), (snap) => {
+  return onSnapshot(query(_buildMonthQuery(year, month), limit(1000)), (snap) => {
     callback(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
   });
 }
@@ -145,6 +146,7 @@ export function subscribeServisByRange(startDate, endDate, callback) {
     where("tanggal", ">=", startDate),
     where("tanggal", "<=", endDate + "T23:59:59.999Z"),
     orderBy("tanggal", "desc"),
+    limit(1000),
   );
   return onSnapshot(q, (snap) => {
     callback(snap.docs.map((d) => ({ id: d.id, ...d.data() })));

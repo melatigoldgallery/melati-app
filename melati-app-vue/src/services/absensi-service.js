@@ -958,11 +958,13 @@ export async function consumeLatePermissionCode(
   return { code: normalizedCode, used: true };
 }
 
-/** Subscribe to today's approved leave requests (izin libur). Returns unsubscribe fn.
- *  Uses single equality filter (no composite index needed), date range filtered client-side.
- */
+/** Subscribe to today's approved leave requests (izin libur). Returns unsubscribe fn. */
 export function subscribeTodayLeaves(today, callback, floorId = "") {
-  const q = query(floorCollection(db, "leaveRequests", floorId), where("status", "==", "Disetujui"));
+  const q = query(
+    floorCollection(db, "leaveRequests", floorId),
+    where("status", "==", "Disetujui"),
+    where("leaveEndDate", ">=", today),
+  );
   return onSnapshot(q, (snap) => {
     const all = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     callback(all.filter((r) => (r.leaveStartDate || "") <= today && (r.leaveEndDate || "") >= today));
@@ -1088,6 +1090,44 @@ export async function fetchAllLeaves(floorId = "") {
     }
     return { id: d.id, ...data };
   });
+}
+
+/**
+ * Fetch leave requests for a single YYYY-MM month, covering both leaveStartDate and legacy leaveDate.
+ */
+export async function fetchLeavesByMonth(month, floorId = "") {
+  const cleanMonth = String(month || "").trim();
+  if (!/^\d{4}-\d{2}$/.test(cleanMonth)) return [];
+
+  const startDate = `${cleanMonth}-01`;
+  const endDate = `${cleanMonth}-31`;
+  const colRef = floorCollection(db, "leaveRequests", floorId);
+
+  const [rangeRows, legacySnap] = await Promise.all([
+    fetchLeavesByRange(startDate, endDate, floorId),
+    getDocs(query(colRef, where("leaveDate", ">=", startDate), where("leaveDate", "<=", endDate))),
+  ]);
+
+  const byId = new Map();
+  const ingest = (row) => {
+    if (!row?.id || byId.has(row.id)) return;
+    const item = { ...row };
+    if (!item.status) item.status = "Pending";
+    if (item.leaveStartDate && item.leaveEndDate && !item.leaveDate) {
+      item.leaveDate = item.leaveStartDate;
+    }
+    const effectiveDate = item.leaveStartDate || item.leaveDate || "";
+    if (effectiveDate.startsWith(cleanMonth)) {
+      byId.set(item.id, item);
+    }
+  };
+
+  rangeRows.forEach(ingest);
+  legacySnap.docs.forEach((d) => ingest({ id: d.id, ...d.data() }));
+
+  return Array.from(byId.values()).sort((a, b) =>
+    String(b.submitDate || "").localeCompare(String(a.submitDate || "")),
+  );
 }
 
 /** Fetch a single leave request by its doc ID. */

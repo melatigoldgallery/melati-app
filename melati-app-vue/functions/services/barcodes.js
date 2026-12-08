@@ -14,12 +14,12 @@ import {
 } from "../helpers/barcode-helpers.js";
 
 export const checkBarcodesStatus = onCall(
-  { region: "asia-southeast2", memory: "512MiB", cors: true },
+  { region: "asia-southeast2", memory: "256MiB", cors: true },
   async (request) => {
     const role = await resolveCallerRole(request);
     if (!role) throw new HttpsError("unauthenticated", "Akses ditolak.");
 
-    const { barcodes = [], floorId = "L1" } = request.data || {};
+    const { barcodes = [], floorId = "L1", skipHistory = false } = request.data || {};
     if (!Array.isArray(barcodes) || barcodes.length === 0) {
       return { results: [] };
     }
@@ -40,7 +40,7 @@ export const checkBarcodesStatus = onCall(
     });
 
     let historySnaps = [];
-    if (missingIndices.length > 0) {
+    if (!skipHistory && missingIndices.length > 0) {
       const historyRefs = missingIndices.map(idx => 
         db.collection("floors").doc(floorId).collection("barcodesHistory").doc(uniqueBarcodes[idx])
       );

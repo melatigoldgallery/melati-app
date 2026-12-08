@@ -684,6 +684,7 @@ import { ref, reactive, onMounted, onUnmounted, computed, watch } from "vue";
 import { useAuthStore } from "@/stores/auth";
 import { useAlert } from "@/composables/useAlert";
 import { fetchBarcodeDiscrepancies, resolveBarcodeDiscrepancy, fetchBarcodeCategory, fetchDailySyncStatsByDate, fetchStaffOptions, resolveSingleIgnoredSyncBarcode, resolveAllBarcodeDiscrepancies } from "@/services/inventory-service";
+import { checkBarcodesStatus } from "@/services/barcode-service";
 import { syncCatalogIndex, getCatalogLocationEntry } from "@/services/catalog-index-service";
 import {
   formatLocationLabel,
@@ -1068,11 +1069,34 @@ async function loadData({ silent = false } = {}) {
       });
 
       if (unindexedBarcodes.length > 0) {
-        await Promise.all(
-          unindexedBarcodes.map(async (bc) => {
-            categoryMap[bc] = await fetchBarcodeCategory(floorId, bc);
-          })
-        );
+        const missingFallback = [];
+        for (let i = 0; i < unindexedBarcodes.length; i += 200) {
+          const chunk = unindexedBarcodes.slice(i, i + 200);
+          try {
+            const res = await checkBarcodesStatus(chunk, floorId);
+            const resolvedSet = new Set();
+            if (res && Array.isArray(res.results)) {
+              res.results.forEach((item) => {
+                if (item.category) {
+                  categoryMap[item.barcode] = String(item.category).trim().toUpperCase();
+                  resolvedSet.add(item.barcode);
+                }
+              });
+            }
+            chunk.forEach((bc) => {
+              if (!resolvedSet.has(bc) && !categoryMap[bc]) missingFallback.push(bc);
+            });
+          } catch {
+            missingFallback.push(...chunk);
+          }
+        }
+        if (missingFallback.length > 0) {
+          await Promise.all(
+            missingFallback.map(async (bc) => {
+              categoryMap[bc] = await fetchBarcodeCategory(floorId, bc);
+            })
+          );
+        }
       }
     }
 

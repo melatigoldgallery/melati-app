@@ -671,21 +671,48 @@ const filteredClips = computed(() => {
 });
 
 let lastClipId = null;
-// Watcher to load default note when selected clip changes
+const sessionStatusCache = new Map();
+
+function getCachedStatusesForList(barcodesList = []) {
+  const floorPrefix = `${auth.activeFloor || ""}:`;
+  const hydrated = {};
+  (barcodesList || []).forEach((bc) => {
+    const cached = sessionStatusCache.get(`${floorPrefix}${bc}`);
+    if (cached) hydrated[bc] = cached;
+  });
+  return hydrated;
+}
+
+function setSessionCachedStatuses(statusMap = {}) {
+  const floorPrefix = `${auth.activeFloor || ""}:`;
+  Object.entries(statusMap).forEach(([bc, val]) => {
+    if (bc && val) sessionStatusCache.set(`${floorPrefix}${bc}`, val);
+  });
+}
+
+function removeSessionCachedBarcodes(barcodesList = []) {
+  const floorPrefix = `${auth.activeFloor || ""}:`;
+  (barcodesList || []).forEach((bc) => {
+    sessionStatusCache.delete(`${floorPrefix}${bc}`);
+  });
+}
+
+// Watcher to load default note and keep cached statuses when selected clip updates
 watch(selectedClip, (newClip) => {
-  barcodeStatuses.value = {}; // Clear status cache to force fresh verification!
   if (newClip) {
     notesInput.value = `Pindah data klip ${newClip.code}`;
-    // Verify barcode statuses
+    const isSameClip = newClip.id === lastClipId;
+    const cached = getCachedStatusesForList(newClip.barcodes || []);
+    barcodeStatuses.value = isSameClip ? { ...cached, ...barcodeStatuses.value } : cached;
     triggerBarcodeVerification(newClip.barcodes || []);
-    
-    // Only reset/update inputDetailType if a different clip is selected
-    if (newClip.id !== lastClipId) {
+
+    if (!isSameClip) {
       lastClipId = newClip.id;
       inputDetailType.value = getClipSubType(newClip);
     }
   } else {
     lastClipId = null;
+    barcodeStatuses.value = {};
     notesInput.value = "";
     inputDetailType.value = "";
   }
@@ -815,6 +842,7 @@ function triggerBarcodeVerification(barcodesArray) {
             }
           }
         }
+        setSessionCachedStatuses(statuses);
         barcodeStatuses.value = statuses;
       }
 
@@ -851,6 +879,7 @@ function triggerBarcodeVerification(barcodesArray) {
               }
             });
             barcodeStatuses.value = { ...statuses };
+            setSessionCachedStatuses(statuses);
             invalidateBarcodeCache(auth.activeFloor, targetCategory, [belumPostingKey.value]);
 
             toast(`${mismatchedBarcodes.length} barcode otomatis disinkronkan ke jenis ${getClipBadgeLabel(selectedClip.value)}.`);
@@ -980,9 +1009,18 @@ async function addBarcodesToClip() {
 
     // Check barcode status to filter out those already in the target location AND matching category/detailType
     let barcodesToRegister = [...addedList];
+    const resolvedAddedStatuses = {};
     try {
       const statusRes = await checkBarcodesStatus(addedList, auth.activeFloor);
       if (statusRes && Array.isArray(statusRes.results)) {
+        statusRes.results.forEach((item) => {
+          resolvedAddedStatuses[item.barcode] = {
+            exists: item.exists,
+            location: item.location || (item.exists ? "Ada" : "Belum Terdaftar"),
+            category: item.category || "",
+            detailType: item.detailType || "",
+          };
+        });
         barcodesToRegister = statusRes.results
           .filter(item => {
             if (!item.exists) return true;
@@ -997,9 +1035,10 @@ async function addBarcodesToClip() {
       console.warn("Gagal mengecek status barcode, memproses semua secara default:", err);
     }
 
+    const mutationGroups = [];
     if (barcodesToRegister.length > 0) {
       if (targetDetailType) {
-        // If a specific type is selected/bound to this clip, use it for all barcodes in this addition
+        mutationGroups.push({ type: targetDetailType, list: barcodesToRegister });
         await executeBarcodeMutation({
           barcodes: barcodesToRegister,
           origin: "",
@@ -1013,15 +1052,15 @@ async function addBarcodesToClip() {
           allowNewBarcode: true,
         });
       } else {
-        // Deteksi Otomatis: Group barcodes by their fallback detail type
         const groups = {};
         for (const bc of barcodesToRegister) {
           const type = getFallbackDetailType(category, bc);
           if (!groups[type]) groups[type] = [];
           groups[type].push(bc);
         }
-        
+
         for (const [type, list] of Object.entries(groups)) {
+          mutationGroups.push({ type, list });
           await executeBarcodeMutation({
             barcodes: list,
             origin: "",
@@ -1036,6 +1075,22 @@ async function addBarcodesToClip() {
           });
         }
       }
+    }
+
+    // Seed status cache immediately so the snapshot listener does not re-verify the same barcodes.
+    for (const group of mutationGroups) {
+      for (const bc of group.list) {
+        resolvedAddedStatuses[bc] = {
+          exists: true,
+          location: belumPostingKey.value,
+          category,
+          detailType: group.type || "",
+        };
+      }
+    }
+    if (Object.keys(resolvedAddedStatuses).length > 0) {
+      setSessionCachedStatuses(resolvedAddedStatuses);
+      barcodeStatuses.value = { ...barcodeStatuses.value, ...resolvedAddedStatuses };
     }
 
     // Save clip document with updated list
@@ -1114,6 +1169,10 @@ async function deleteSingleBarcodeFromClip(barcode) {
   try {
     // 1. Delete from database first via Cloud Function
     await deleteSingleBarcode({ barcodeId: barcode, floorId: auth.activeFloor });
+    removeSessionCachedBarcodes([barcode]);
+    const nextStatuses = { ...barcodeStatuses.value };
+    delete nextStatuses[barcode];
+    barcodeStatuses.value = nextStatuses;
     
     // 2. Remove from clip local list and update
     const nextList = (selectedClip.value.barcodes || []).filter(b => b !== barcode);
@@ -1160,6 +1219,8 @@ async function clearAllBarcodes() {
     }
 
     await updateClip(auth.activeFloor, selectedClip.value.id, { barcodes: [] });
+    removeSessionCachedBarcodes(barcodesList);
+    barcodeStatuses.value = {};
     invalidateBarcodeCache(auth.activeFloor, selectedClip.value.category, [belumPostingKey.value]);
     toast("Klip dikosongkan dan semua barcode berhasil dihapus dari database.");
     
@@ -1289,6 +1350,17 @@ async function executeMoveData() {
     }
 
     invalidateBarcodeCache(auth.activeFloor, category, [belumPostingKey.value, sudahPostingKey.value]);
+    const movedStatusUpdates = { ...statuses };
+    barcodesToMutate.forEach((bc) => {
+      movedStatusUpdates[bc] = {
+        exists: true,
+        location: sudahPostingKey.value,
+        category,
+        detailType: targetDetailType || "",
+      };
+    });
+    setSessionCachedStatuses(movedStatusUpdates);
+    barcodeStatuses.value = { ...barcodeStatuses.value, ...movedStatusUpdates };
 
     toast(`Data klip ${selectedClip.value.code} berhasil dipindahkan.`);
 
@@ -1456,6 +1528,8 @@ onMounted(() => {
 
 watch(() => auth.activeFloor, (newFloor, oldFloor) => {
   if (newFloor && newFloor !== oldFloor) {
+    sessionStatusCache.clear();
+    barcodeStatuses.value = {};
     selectedClip.value = null;
     setupClipsListener();
   }

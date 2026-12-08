@@ -5,6 +5,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   onSnapshot,
   orderBy,
   query,
@@ -21,6 +22,8 @@ import { verifyStoredSecret } from "@/utils/security";
 
 import { getCachedSettings } from "./inventory-setting-service";
 import { batchAdjustManualStock } from "./inventory-service";
+import { syncCatalogIndex, getCatalogLocationEntry, hasCatalogLocationIndex } from "./catalog-index-service";
+import { hasMatchingMutasiBarcodeData, shouldSyncMutasiBarcodeDoc } from "@/utils/inventory-ops";
 import { runTransaction } from "firebase/firestore";
 
 const CACHE_KEY = "kodeDataCache";
@@ -199,6 +202,9 @@ export function resolveCategoryFromPrefix(code, name = "", explicitPrefix = "") 
  */
 export async function syncActiveMutasiKodeToBarcodes(floorId = "") {
   try {
+    await syncCatalogIndex(floorId, { syncDetails: false }).catch(() => {});
+    const hasIndex = hasCatalogLocationIndex(floorId);
+
     const q = query(
       floorCollection(db, "mutasiKode", floorId),
       where("isMutated", "==", false)
@@ -206,26 +212,14 @@ export async function syncActiveMutasiKodeToBarcodes(floorId = "") {
     const snap = await getDocs(q);
 
     const batchPromises = [];
-    const catCounts = {};
-    const activeBarcodeSet = new Set();
 
-    snap.docs.forEach((docSnap) => {
+    for (const docSnap of snap.docs) {
       const data = docSnap.data();
       const rawKode = String(data.kode || "").trim();
-      if (!rawKode || rawKode === "-") return;
+      if (!rawKode || rawKode === "-") continue;
 
       const cleanBarcode = rawKode.toUpperCase();
-      activeBarcodeSet.add(cleanBarcode);
       const resolved = resolveCategoryFromPrefix(cleanBarcode, data.namaBarang, data.jenisPrefix);
-
-      const mainCat = resolved.mainCat || "LAINNYA";
-      if (!catCounts[mainCat]) {
-        catCounts[mainCat] = { total: 0, details: {} };
-      }
-      catCounts[mainCat].total += 1;
-      if (resolved.detailType) {
-        catCounts[mainCat].details[resolved.detailType] = (catCounts[mainCat].details[resolved.detailType] || 0) + 1;
-      }
 
       if (data.mainCat !== resolved.mainCat || data.jenisPrefix !== resolved.jenisPrefix) {
         batchPromises.push(
@@ -240,6 +234,18 @@ export async function syncActiveMutasiKodeToBarcodes(floorId = "") {
       }
 
       const barcodeRef = floorDoc(db, "barcodes", cleanBarcode, floorId);
+      if (hasIndex) {
+        const existingEntry = getCatalogLocationEntry(floorId, cleanBarcode);
+        if (!shouldSyncMutasiBarcodeDoc(existingEntry, resolved)) {
+          continue;
+        }
+      } else {
+        const existingSnap = await getDoc(barcodeRef).catch(() => null);
+        if (existingSnap?.exists() && hasMatchingMutasiBarcodeData(existingSnap.data(), resolved)) {
+          continue;
+        }
+      }
+
       batchPromises.push(
         setDoc(
           barcodeRef,
@@ -255,7 +261,7 @@ export async function syncActiveMutasiKodeToBarcodes(floorId = "") {
           { merge: true }
         ).catch(() => {})
       );
-    });
+    }
 
     await Promise.all(batchPromises);
   } catch (err) {
@@ -604,10 +610,13 @@ async function loadFromPenjualanAksesoris(floorId = "") {
 }
 
 async function loadFromMutasiKode(floorId = "") {
-  const mutasiQuery = query(floorCollection(db, "mutasiKode", floorId), orderBy("timestamp", "desc"));
-  const querySnapshot = await getDocs(mutasiQuery);
+  const colRef = floorCollection(db, "mutasiKode", floorId);
+  const [activeSnap, mutatedSnap] = await Promise.all([
+    getDocs(query(colRef, where("isMutated", "==", false), orderBy("timestamp", "desc"))),
+    getDocs(query(colRef, where("isMutated", "==", true), orderBy("timestamp", "desc"), limit(500))),
+  ]);
 
-  if (querySnapshot.empty) {
+  if (activeSnap.empty && mutatedSnap.empty) {
     return {
       data: { active: [], mutated: [] },
       source: "mutasiKode",
@@ -615,7 +624,7 @@ async function loadFromMutasiKode(floorId = "") {
   }
 
   return {
-    data: processMutasiKodeData(querySnapshot.docs),
+    data: processMutasiKodeData([...activeSnap.docs, ...mutatedSnap.docs]),
     source: "mutasiKode",
   };
 }
@@ -796,7 +805,7 @@ function handlePenjualanChanges(baseData, changes) {
   });
 }
 
-function handleMutasiKodeChanges(baseData, changes) {
+function handleMutasiKodeChanges(baseData, changes, onlyArrayKey = null) {
   changes.forEach((change) => {
     const docData = { id: change.doc.id, ...change.doc.data() };
     const kode = String(docData.kode || "").trim() || "-";
@@ -832,8 +841,12 @@ function handleMutasiKodeChanges(baseData, changes) {
     };
 
     if (change.type === "removed") {
-      baseData.active = baseData.active.filter((item) => item.id !== docData.id);
-      baseData.mutated = baseData.mutated.filter((item) => item.id !== docData.id);
+      if (!onlyArrayKey || onlyArrayKey === "active") {
+        baseData.active = baseData.active.filter((item) => item.id !== docData.id);
+      }
+      if (!onlyArrayKey || onlyArrayKey === "mutated") {
+        baseData.mutated = baseData.mutated.filter((item) => item.id !== docData.id);
+      }
       return;
     }
 
@@ -898,57 +911,87 @@ export function setupRealtimeListener({ source, initialData, onUpdate, onError, 
     };
   }
 
-  const mutasiQuery = query(floorCollection(db, "mutasiKode", floorId), orderBy("timestamp", "desc"));
-  const unsub = onSnapshot(
-    mutasiQuery,
-    async (snapshot) => {
-      if (snapshot.metadata.hasPendingWrites) return;
+  const colRef = floorCollection(db, "mutasiKode", floorId);
+  const activeQuery = query(colRef, where("isMutated", "==", false), orderBy("timestamp", "desc"));
+  const mutatedQuery = query(colRef, where("isMutated", "==", true), orderBy("timestamp", "desc"), limit(500));
 
-      if (isFirstSnapshot) {
-        isFirstSnapshot = false;
-        if (snapshot.empty) {
-          try {
-            const fallback = await loadFromPenjualanAksesoris(floorId);
-            if (unsubscribed) return;
-            if (fallback) {
-              currentData.active = fallback.data.active;
-              currentData.mutated = fallback.data.mutated;
-              activeSource = fallback.source;
-            } else {
-              currentData.active = [];
-              currentData.mutated = [];
-              activeSource = "mutasiKode";
-            }
-          } catch (err) {
-            if (!unsubscribed) onError?.(err);
-            return;
-          }
-        } else {
-          const processed = processMutasiKodeData(snapshot.docs);
-          currentData.active = processed.active;
-          currentData.mutated = processed.mutated;
-          activeSource = "mutasiKode";
-        }
-        runUpdate();
-        return;
-      }
+  let hasActiveInit = false;
+  let hasMutatedInit = false;
+  let activeEmptyInit = true;
+  let mutatedEmptyInit = true;
 
-      if (activeSource !== "mutasiKode") {
-        if (snapshot.empty) return;
-        const processed = processMutasiKodeData(snapshot.docs);
-        currentData.active = processed.active;
-        currentData.mutated = processed.mutated;
-        activeSource = "mutasiKode";
+  const maybeLoadLegacyFallback = async () => {
+    if (!hasActiveInit || !hasMutatedInit) return;
+    if (!activeEmptyInit || !mutatedEmptyInit) return;
+    try {
+      const fallback = await loadFromPenjualanAksesoris(floorId);
+      if (unsubscribed) return;
+      if (fallback) {
+        currentData.active = fallback.data.active;
+        currentData.mutated = fallback.data.mutated;
+        activeSource = fallback.source;
       } else {
-        handleMutasiKodeChanges(currentData, snapshot.docChanges());
+        currentData.active = [];
+        currentData.mutated = [];
+        activeSource = "mutasiKode";
       }
       runUpdate();
-    },
+    } catch (err) {
+      if (!unsubscribed) onError?.(err);
+    }
+  };
+
+  const handleSliceSnapshot = (sliceKey, snapshot) => {
+    if (snapshot.metadata.hasPendingWrites) return;
+    const isSliceFirst = sliceKey === "active" ? !hasActiveInit : !hasMutatedInit;
+
+    if (isSliceFirst) {
+      if (sliceKey === "active") {
+        hasActiveInit = true;
+        activeEmptyInit = snapshot.empty;
+      } else {
+        hasMutatedInit = true;
+        mutatedEmptyInit = snapshot.empty;
+      }
+
+      if (!snapshot.empty) {
+        currentData[sliceKey] = processMutasiKodeData(snapshot.docs)[sliceKey];
+        activeSource = "mutasiKode";
+        runUpdate();
+      } else {
+        currentData[sliceKey] = [];
+        if (!hasActiveInit || !hasMutatedInit || !activeEmptyInit || !mutatedEmptyInit) {
+          runUpdate();
+        }
+        maybeLoadLegacyFallback();
+      }
+      return;
+    }
+
+    if (activeSource !== "mutasiKode") {
+      if (snapshot.empty) return;
+      currentData[sliceKey] = processMutasiKodeData(snapshot.docs)[sliceKey];
+      activeSource = "mutasiKode";
+    } else {
+      handleMutasiKodeChanges(currentData, snapshot.docChanges(), sliceKey);
+    }
+    runUpdate();
+  };
+
+  const unsubActive = onSnapshot(
+    activeQuery,
+    (snapshot) => handleSliceSnapshot("active", snapshot),
+    (error) => onError?.(error),
+  );
+  const unsubMutated = onSnapshot(
+    mutatedQuery,
+    (snapshot) => handleSliceSnapshot("mutated", snapshot),
     (error) => onError?.(error),
   );
   return () => {
     unsubscribed = true;
-    unsub();
+    unsubActive();
+    unsubMutated();
   };
 }
 

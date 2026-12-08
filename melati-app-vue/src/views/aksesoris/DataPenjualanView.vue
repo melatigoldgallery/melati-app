@@ -1431,7 +1431,9 @@ async function handleStockSync(e) {
   if (e.key !== "stokAksesorisChanged") return;
   try {
     const { kodes } = JSON.parse(e.newValue);
-    await Promise.all(kodes.map((k) => store.refreshSingleStock(k)));
+    if (Array.isArray(kodes) && kodes.length > 0) {
+      await store.refreshComputedStocks([...new Set(kodes)]);
+    }
   } catch (_) {
     /* silent */
   }

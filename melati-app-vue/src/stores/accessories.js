@@ -46,7 +46,8 @@ export const useAccessoriesStore = defineStore("accessories", () => {
     if (!force && catalog.value.length > 0) return;
     isLoading.value = true;
     try {
-      const [items, stockMap] = await Promise.all([fetchCatalog(), fetchCurrentStockMap()]);
+      const items = await fetchCatalog();
+      const stockMap = await fetchCurrentStockMap("", items);
       catalog.value = items.map((item) => ({
         ...item,
         stok: stockMap.get(item.kode) ?? item.stok ?? 0,
@@ -68,14 +69,25 @@ export const useAccessoriesStore = defineStore("accessories", () => {
     }
   }
 
+  let inFlightStockRefresh = null;
+
   /**
    * Refresh stock values from computed stock map for selected kodes.
-   * Uses one batched read path instead of per-kode document reads.
+   * Reuses precomputed map when supplied and deduplicates concurrent fetches.
    * @param {string[]} kodes
+   * @param {Map<string, number>|null} precomputedMap
    */
-  async function refreshComputedStocks(kodes = []) {
+  async function refreshComputedStocks(kodes = [], precomputedMap = null) {
     if (!catalog.value.length && !salesCatalog.value.length) return;
-    const stockMap = await fetchCurrentStockMap();
+    let stockMap = precomputedMap instanceof Map ? precomputedMap : null;
+    if (!stockMap) {
+      if (!inFlightStockRefresh) {
+        inFlightStockRefresh = fetchCurrentStockMap().finally(() => {
+          inFlightStockRefresh = null;
+        });
+      }
+      stockMap = await inFlightStockRefresh;
+    }
     const filter = kodes.length ? new Set(kodes) : null;
 
     const applyMap = (items) =>
@@ -196,16 +208,23 @@ export const useAccessoriesStore = defineStore("accessories", () => {
    * @returns {string} new sale ID
    */
   async function saveTransaction(cartItems, transactionData) {
-    const saleId = await processSale(cartItems, transactionData, authStore.activeFloor || "");
+    const { saleId, updatedStockMap } = await processSale(
+      cartItems,
+      transactionData,
+      authStore.activeFloor || "",
+      { returnStockMap: true },
+    );
 
     const affectedKodes = [
-      ...cartItems.filter((i) => i.tipe !== "manual" && i.kode).map((i) => i.kode),
-      ...cartItems.filter((i) => i.tipe === "manual" && i.kodeLock).map((i) => i.kodeLock),
+      ...new Set([
+        ...cartItems.filter((i) => i.tipe !== "manual" && i.kode).map((i) => i.kode),
+        ...cartItems.filter((i) => i.tipe === "manual" && i.kodeLock).map((i) => i.kodeLock),
+      ]),
     ];
-    await refreshComputedStocks([...new Set(affectedKodes)]);
-
-    // Notify cross-tab
-    notifyStockChanged(affectedKodes);
+    if (affectedKodes.length > 0) {
+      await refreshComputedStocks(affectedKodes, updatedStockMap);
+      notifyStockChanged(affectedKodes);
+    }
     clearSalesReportCache();
 
     return saleId;
@@ -221,14 +240,18 @@ export const useAccessoriesStore = defineStore("accessories", () => {
     await deleteSale(saleId, saleData, authStore.activeFloor || "", alasanHapus, deletedBy, kasirHapus);
 
     const affectedKodes = [
-      ...(saleData.items ?? [])
-        .filter((i) => i.tipe !== "manual")
-        .map((i) => i.kode || i.kodeText)
-        .filter(Boolean),
-      ...(saleData.items ?? []).filter((i) => i.tipe === "manual" && i.kodeLock).map((i) => i.kodeLock),
+      ...new Set([
+        ...(saleData.items ?? [])
+          .filter((i) => i.tipe !== "manual")
+          .map((i) => i.kode || i.kodeText)
+          .filter(Boolean),
+        ...(saleData.items ?? []).filter((i) => i.tipe === "manual" && i.kodeLock).map((i) => i.kodeLock),
+      ]),
     ];
-    await refreshComputedStocks([...new Set(affectedKodes)]);
-    notifyStockChanged(affectedKodes);
+    if (affectedKodes.length > 0) {
+      await refreshComputedStocks(affectedKodes);
+      notifyStockChanged(affectedKodes);
+    }
     clearSalesReportCache();
   }
 

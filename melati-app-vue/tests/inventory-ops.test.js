@@ -2,11 +2,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { canonicalizeLocation } from "../src/utils/catalog-search.js";
 import {
+  buildPostSaleStockMap,
   canSkipDiscrepancyAutoResolve,
   chunkArray,
+  extractSaleStockLines,
+  hasMatchingMutasiBarcodeData,
+  loadCategoryBarcodesWithCountGuard,
   planDiscrepancyLakuMoves,
   runAutoResolveDiscrepancies,
   runSyncStockCounter,
+  shouldSyncMutasiBarcodeDoc,
 } from "../src/utils/inventory-ops.js";
 
 const DELETE_MARKER = Symbol("DELETE_FIELD");
@@ -168,4 +173,134 @@ test("runAutoResolveDiscrepancies skips when listener guarantees zero unresolved
   assert.deepEqual(committedSizes, [400, 50]);
   assert.deepEqual(result, { resolvedCount: 450, skipped: false, queriedChunks: 3, committedBatches: 2 });
   assert.equal(chunkArray([1, 2, 3, 4, 5], 2).length, 3);
+});
+
+test("loadCategoryBarcodesWithCountGuard skips full fetch when serverCount matches local index and caches session marker", async () => {
+  let fullFetches = 0;
+  let countChecks = 0;
+  let reconciled = 0;
+  const memoryMap = new Map();
+  const sessStore = new Map();
+  const mockStorage = {
+    getItem: (k) => sessStore.get(k) || null,
+    setItem: (k, v) => sessStore.set(k, v),
+  };
+
+  const localItems = [{ barcode: "C-1" }, { barcode: "C-2" }];
+  const forceMatched = await loadCategoryBarcodesWithCountGuard({
+    force: true,
+    hasLocalIndex: true,
+    canonicalLoc: "brankas",
+    stockQty: 2,
+    rawStamp: "ts1",
+    mismatchKey: "L1:brankas:CINCIN",
+    memoryMap,
+    storage: mockStorage,
+    getLocalItems: () => localItems,
+    fetchServerCount: async () => {
+      countChecks++;
+      return 2;
+    },
+    fetchServerItems: async () => {
+      fullFetches++;
+      return [];
+    },
+    reconcileLocal: async () => {
+      reconciled++;
+    },
+  });
+  assert.equal(forceMatched.length, 2);
+  assert.equal(countChecks, 1);
+  assert.equal(fullFetches, 0);
+  assert.equal(reconciled, 0);
+
+  // Mismatch with stockQty=3 while serverCount matches local index (counter drift) should check once and cache in sessionStorage.
+  countChecks = 0;
+  await loadCategoryBarcodesWithCountGuard({
+    force: false,
+    hasLocalIndex: true,
+    canonicalLoc: "brankas",
+    stockQty: 3,
+    rawStamp: "ts2",
+    mismatchKey: "L1:brankas:CINCIN",
+    memoryMap: new Map(),
+    storage: mockStorage,
+    getLocalItems: () => localItems,
+    fetchServerCount: async () => {
+      countChecks++;
+      return 2;
+    },
+    fetchServerItems: async () => {
+      fullFetches++;
+      return [];
+    },
+    reconcileLocal: async () => {
+      reconciled++;
+    },
+  });
+  assert.equal(countChecks, 1);
+  assert.equal(fullFetches, 0);
+
+  // Repeat open with empty memoryMap still respects sessionStorage marker -> 0 server calls.
+  await loadCategoryBarcodesWithCountGuard({
+    force: false,
+    hasLocalIndex: true,
+    canonicalLoc: "brankas",
+    stockQty: 3,
+    rawStamp: "ts2",
+    mismatchKey: "L1:brankas:CINCIN",
+    memoryMap: new Map(),
+    storage: mockStorage,
+    getLocalItems: () => localItems,
+    fetchServerCount: async () => {
+      countChecks++;
+      return 2;
+    },
+    fetchServerItems: async () => {
+      fullFetches++;
+      return [];
+    },
+  });
+  assert.equal(countChecks, 1);
+});
+
+test("mutasi barcode no-op guards and kotak sale extraction helpers behave accurately", () => {
+  assert.equal(shouldSyncMutasiBarcodeDoc(["manual", "CINCIN", null, 123], { mainCat: "CINCIN", detailType: null }), false);
+  assert.equal(shouldSyncMutasiBarcodeDoc(["brankas", "CINCIN", null, 123], { mainCat: "CINCIN", detailType: null }), true);
+  assert.equal(shouldSyncMutasiBarcodeDoc(null, { mainCat: "CINCIN", detailType: null }), true);
+
+  assert.equal(
+    hasMatchingMutasiBarcodeData(
+      { location: "manual", category: "KALUNG", detailType: "PUTIH", in_display: false, in_mutasi: false },
+      { mainCat: "KALUNG", detailType: "PUTIH" },
+    ),
+    true,
+  );
+  assert.equal(
+    hasMatchingMutasiBarcodeData(
+      { location: "manual", category: "KALUNG", detailType: "PUTIH", in_display: true, in_mutasi: false },
+      { mainCat: "KALUNG", detailType: "PUTIH" },
+    ),
+    false,
+  );
+
+  // Kotak-only and plain manual without lock require zero stock lines
+  assert.deepEqual(
+    extractSaleStockLines([{ tipe: "manual", kode: "K1" }], { jenisPenjualan: "manual" }),
+    [],
+  );
+
+  const lines = extractSaleStockLines(
+    [{ tipe: "aksesoris", kode: "AK-01", qty: 2 }],
+    { jenisPenjualan: "aksesoris" },
+  );
+  assert.equal(lines.length, 1);
+  const running = new Map([["ak-01::aksesoris", 8]]);
+  const postMap = buildPostSaleStockMap(
+    [{ kode: "AK-01", stokAkhir: 10 }, { kode: "AK-02", stokAkhir: 5 }],
+    [{ ...lines[0], stockKey: "ak-01::aksesoris" }],
+    running,
+  );
+  assert.equal(postMap.get("AK-01"), 8);
+  assert.equal(postMap.get("AK-02"), 5);
 });

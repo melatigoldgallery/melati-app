@@ -238,9 +238,11 @@ export async function executeMutationLogic(t, dbFloorRef, barcodes, destination,
     }
     t.set(ref, updateData, { merge: true });
 
-    // Ensure we delete it from history since it is now active again
-    const historyRef = dbFloorRef.collection("barcodesHistory").doc(info.id);
-    t.delete(historyRef);
+    if (!info.exists) {
+      // Ensure we delete it from history only when restoring/creating an inactive barcode
+      const historyRef = dbFloorRef.collection("barcodesHistory").doc(info.id);
+      t.delete(historyRef);
+    }
   });
 
   // Update clip codes (auto-cleanup moved barcodes)

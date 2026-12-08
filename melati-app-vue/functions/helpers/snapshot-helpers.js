@@ -61,14 +61,10 @@ export function getSnapshotScopes() {
   return scopes;
 }
 
-export async function aggregateTransactionsUntilByScope(endDate, scopeConfig) {
-  const endTs = admin.firestore.Timestamp.fromDate(endDate);
-  const snap = await scopeConfig.txRef.where("timestamp", "<=", endTs).get();
-
-  const map = new Map();
-  for (const docSnap of snap.docs) {
-    const tx = docSnap.data();
-    const kode = tx.kode;
+export function applyTransactionsToStockMap(map, txEntries = []) {
+  for (const entry of txEntries) {
+    const tx = typeof entry?.data === "function" ? entry.data() : entry;
+    const kode = tx?.kode;
     if (!kode) continue;
 
     if (!map.has(kode)) {
@@ -100,10 +96,56 @@ export async function aggregateTransactionsUntilByScope(endDate, scopeConfig) {
   return map;
 }
 
+export function buildIncrementalStockMap(prevStockData = [], deltaTxEntries = []) {
+  const map = new Map();
+  for (const entry of prevStockData) {
+    if (!entry?.kode) continue;
+    map.set(entry.kode, Number(entry.stokAkhir || 0));
+  }
+  return applyTransactionsToStockMap(map, deltaTxEntries);
+}
+
+export async function aggregateTransactionsUntilByScope(endDate, scopeConfig) {
+  const endTs = admin.firestore.Timestamp.fromDate(endDate);
+  const snap = await scopeConfig.txRef.where("timestamp", "<=", endTs).get();
+  return applyTransactionsToStockMap(new Map(), snap.docs);
+}
+
+async function getPreviousSnapshotData(prevYmd, scopeConfig) {
+  const prevDocSnap = await scopeConfig.snapshotRef.doc(prevYmd).get();
+  if (prevDocSnap.exists) {
+    return prevDocSnap.data();
+  }
+
+  const prevDateKey = formatDmy(toWitaParts(toDateFromYmd(prevYmd, "00:00:00")));
+  const prevByDateSnap = await scopeConfig.snapshotRef.where("date", "==", prevDateKey).limit(1).get();
+  return prevByDateSnap.empty ? null : prevByDateSnap.docs[0].data();
+}
+
 export async function buildSnapshotStockDataByScope({ yesterdayYmd, scopeConfig }) {
   const endOfYesterday = toDateFromYmd(yesterdayYmd, "23:59:59");
-  const catalogSnap = await scopeConfig.catalogRef.get();
-  const stockByKode = await aggregateTransactionsUntilByScope(endOfYesterday, scopeConfig);
+  const prevYmd = shiftYmd(yesterdayYmd, -1);
+
+  const [catalogSnap, prevData] = await Promise.all([
+    scopeConfig.catalogRef.get(),
+    getPreviousSnapshotData(prevYmd, scopeConfig),
+  ]);
+
+  let stockByKode;
+  let mode = "full-history";
+
+  if (prevData && Array.isArray(prevData.stockData)) {
+    const startTs = admin.firestore.Timestamp.fromDate(toDateFromYmd(prevYmd, "23:59:59"));
+    const endTs = admin.firestore.Timestamp.fromDate(endOfYesterday);
+    const deltaSnap = await scopeConfig.txRef
+      .where("timestamp", ">", startTs)
+      .where("timestamp", "<=", endTs)
+      .get();
+    stockByKode = buildIncrementalStockMap(prevData.stockData, deltaSnap.docs);
+    mode = "incremental";
+  } else {
+    stockByKode = await aggregateTransactionsUntilByScope(endOfYesterday, scopeConfig);
+  }
 
   const stockData = [];
   const catalogKodes = new Set();
@@ -138,6 +180,7 @@ export async function buildSnapshotStockDataByScope({ yesterdayYmd, scopeConfig 
   logger.info("Snapshot stockData built", {
     scopeKey: scopeConfig.scopeKey,
     yesterdayYmd,
+    mode,
     totalItems: stockData.length,
     txCodesCount: stockByKode.size,
   });

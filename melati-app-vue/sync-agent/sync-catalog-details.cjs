@@ -11,7 +11,9 @@ const INCREMENTAL_INTERVAL_MS = 5 * 60 * 1000;
 const EDIT_SCAN_INTERVAL_MS = 2 * 60 * 60 * 1000;
 const DAILY_REBUILD_WITA_HOUR = 2;
 const DAILY_REBUILD_WITA_MINUTE = 30;
-const DELTA_RETENTION_MS = 2 * 24 * 60 * 60 * 1000;
+const DELTA_RETENTION_MS = 1 * 60 * 60 * 1000;
+const LOC_BASE_DELTA_THRESHOLD = 50;
+const DETAILS_DELTA_DOC_THRESHOLD = 15;
 const MASTER_COLUMNS =
   "SELECT `Primary`, `ID Barang`, `Keterangan`, `Berat EK`, `Berat EP`, `Persen Kadar`, `Pabrik`, `No Nota Reg`, `AlamatFoto` FROM tblmasterbarang2";
 
@@ -692,6 +694,26 @@ async function processItemsBatch(rowsList, state, opts, firebaseCtx) {
   return { updatedItems, failedItems, webpStats };
 }
 
+async function deleteDocRefsInSmallBatches(db, refs = [], batchSize = 5) {
+  for (let i = 0; i < refs.length; i += batchSize) {
+    const chunk = refs.slice(i, i + batchSize);
+    const batch = db.batch();
+    chunk.forEach((ref) => batch.delete(ref));
+    try {
+      await batch.commit();
+    } catch (err) {
+      const msg = String(err?.message || "");
+      if (chunk.length > 1 && (/Transaction too big/i.test(msg) || err?.code === 3)) {
+        for (const ref of chunk) {
+          await ref.delete();
+        }
+      } else {
+        throw err;
+      }
+    }
+  }
+}
+
 async function uploadDetailsBase(opts, state, firebaseCtx, dryLocMap = null) {
   const generatedAt = Date.now();
   const payload = buildBaseIndexPayload(opts.targetFloor, state.items, state.lastPrimary, generatedAt);
@@ -757,8 +779,10 @@ async function uploadDetailsBase(opts, state, firebaseCtx, dryLocMap = null) {
     { merge: true }
   );
 
-  // Hapus seluruh dokumen delta lama (> 2 hari sebelum base.generatedAt)
+  // Hapus seluruh dokumen delta lama (> 1 jam sebelum base.generatedAt)
   const cutoffTs = firebaseCtx.admin.firestore.Timestamp.fromMillis(generatedAt - DELTA_RETENTION_MS);
+  const DELETE_DELTA_QUERY_LIMIT = 200;
+  const DELETE_DELTA_BATCH_SIZE = 5;
   let deletedDeltas = 0;
   while (true) {
     const oldDeltasSnap = await firebaseCtx.db
@@ -766,15 +790,15 @@ async function uploadDetailsBase(opts, state, firebaseCtx, dryLocMap = null) {
       .doc(opts.targetFloor)
       .collection("catalogDeltas")
       .where("createdAt", "<", cutoffTs)
-      .limit(400)
+      .select()
+      .limit(DELETE_DELTA_QUERY_LIMIT)
       .get();
     if (oldDeltasSnap.empty) break;
 
-    const batch = firebaseCtx.db.batch();
-    oldDeltasSnap.forEach((d) => batch.delete(d.ref));
-    await batch.commit();
-    deletedDeltas += oldDeltasSnap.size;
-    if (oldDeltasSnap.size < 400) break;
+    const refs = oldDeltasSnap.docs.map((d) => d.ref);
+    await deleteDocRefsInSmallBatches(firebaseCtx.db, refs, DELETE_DELTA_BATCH_SIZE);
+    deletedDeltas += refs.length;
+    if (refs.length < DELETE_DELTA_QUERY_LIMIT) break;
   }
   if (deletedDeltas > 0) {
     console.log(`[RETENTION] Menghapus ${deletedDeltas} dokumen catalogDeltas lama.`);
@@ -1062,7 +1086,32 @@ async function loadLocBaseWithDelta({ db, bucket, floorId }) {
   }
 
   if (!items) {
-    return { exists: false, metaRef, metaData, locPath, items: null, deltaCount: 0, maxDeltaAtMs: 0 };
+    return {
+      exists: false,
+      metaRef,
+      metaData,
+      locPath,
+      items: null,
+      deltaCount: 0,
+      maxDeltaAtMs: 0,
+      recentDeleted: {},
+      recentDeletedApplied: 0,
+    };
+  }
+
+  const recentDeleted =
+    metaData.recentDeleted && typeof metaData.recentDeleted === "object" ? metaData.recentDeleted : {};
+  let recentDeletedApplied = 0;
+  for (const [rawBc, delVal] of Object.entries(recentDeleted)) {
+    const bc = String(rawBc || "").trim().toUpperCase();
+    if (!bc || !Object.prototype.hasOwnProperty.call(items, bc)) continue;
+    const delMs = toMillisSafe(delVal);
+    const tuple = items[bc];
+    const itemUpdatedSec = Array.isArray(tuple) ? Number(tuple[3]) || 0 : 0;
+    if (!delMs || !itemUpdatedSec || Math.floor(delMs / 1000) >= itemUpdatedSec) {
+      delete items[bc];
+      recentDeletedApplied++;
+    }
   }
 
   const deltaSnap = await db
@@ -1087,7 +1136,17 @@ async function loadLocBaseWithDelta({ db, bucket, floorId }) {
     }
   });
 
-  return { exists: true, metaRef, metaData, locPath, items, deltaCount: deltaSnap.size, maxDeltaAtMs };
+  return {
+    exists: true,
+    metaRef,
+    metaData,
+    locPath,
+    items,
+    deltaCount: deltaSnap.size,
+    maxDeltaAtMs,
+    recentDeleted,
+    recentDeletedApplied,
+  };
 }
 
 async function fetchActiveBarcodeSetForPrune(opts, firebaseCtx) {
@@ -1109,8 +1168,25 @@ async function fetchActiveBarcodeSetForPrune(opts, firebaseCtx) {
 async function refreshLocBaseSnapshot({ admin, db, bucket, floorId }) {
   const capturedAtMs = Date.now();
   const res = await loadLocBaseWithDelta({ db, bucket, floorId });
-  if (!res.exists || !res.items || res.deltaCount === 0) {
-    return { updated: false, reason: !res.exists ? "no_loc_base" : "no_delta" };
+  if (!res.exists || !res.items) {
+    return { updated: false, reason: "no_loc_base" };
+  }
+
+  const fieldDelete = admin?.firestore?.FieldValue?.delete;
+  const staleDeletedKeys = [];
+  for (const [rawBc, delVal] of Object.entries(res.recentDeleted || {})) {
+    if (toMillisSafe(delVal) <= capturedAtMs) {
+      staleDeletedKeys.push(rawBc);
+    }
+  }
+
+  if (res.deltaCount === 0 && (res.recentDeletedApplied || 0) === 0) {
+    if (staleDeletedKeys.length > 0 && typeof fieldDelete === "function") {
+      const recentDeletedPatch = {};
+      for (const k of staleDeletedKeys) recentDeletedPatch[k] = fieldDelete();
+      await res.metaRef.set({ recentDeleted: recentDeletedPatch }, { merge: true });
+    }
+    return { updated: false, reason: "no_delta" };
   }
 
   const prevLocAtMs =
@@ -1134,18 +1210,26 @@ async function refreshLocBaseSnapshot({ admin, db, bucket, floorId }) {
   });
 
   const totalActiveLocations = Object.keys(res.items).length;
-  await res.metaRef.set(
-    {
-      locVersion,
-      locAt: admin.firestore.Timestamp.fromMillis(nextLocAtMs),
-      locPath: res.locPath,
-      locToken,
-      totalActiveLocations,
-    },
-    { merge: true }
-  );
+  const metaPatch = {
+    locVersion,
+    locAt: admin.firestore.Timestamp.fromMillis(nextLocAtMs),
+    locPath: res.locPath,
+    locToken,
+    totalActiveLocations,
+  };
+  if (staleDeletedKeys.length > 0 && typeof fieldDelete === "function") {
+    metaPatch.recentDeleted = {};
+    for (const k of staleDeletedKeys) metaPatch.recentDeleted[k] = fieldDelete();
+  }
+  await res.metaRef.set(metaPatch, { merge: true });
 
-  return { updated: true, locVersion, totalActiveLocations, deltaApplied: res.deltaCount };
+  return {
+    updated: true,
+    locVersion,
+    totalActiveLocations,
+    deltaApplied: res.deltaCount,
+    recentDeletedApplied: res.recentDeletedApplied || 0,
+  };
 }
 
 async function fetchActiveBarcodesFromFirestore(opts, firebaseCtx) {
@@ -1656,6 +1740,46 @@ async function cleanupTestFloor(opts, firebaseCtx) {
   console.log(`[CLEANUP TEST] Selesai membersihkan floors/${opts.targetFloor}.`);
 }
 
+async function maybeCompactCatalogSnapshots(opts, state, stateFile, firebaseCtx, { detailsRebuilt = false } = {}) {
+  const floorRef = firebaseCtx.db.collection("floors").doc(opts.targetFloor);
+  const metaSnap = await floorRef.collection("meta").doc("catalogIndex").get();
+  if (!metaSnap.exists) return;
+
+  const metaData = metaSnap.data() || {};
+  if (metaData.locAt && metaData.locVersion) {
+    const locDeltaSnap = await floorRef.collection("barcodes").where("lastUpdated", ">", metaData.locAt).count().get();
+    const pendingLocDeltas = Number(locDeltaSnap.data()?.count || 0);
+    const pendingDeletes = Object.keys(metaData.recentDeleted || {}).length;
+    if (pendingLocDeltas >= LOC_BASE_DELTA_THRESHOLD || pendingDeletes >= 20) {
+      const refreshRes = await refreshLocBaseSnapshot({
+        admin: firebaseCtx.admin,
+        db: firebaseCtx.db,
+        bucket: firebaseCtx.bucket,
+        floorId: opts.targetFloor,
+      });
+      if (refreshRes?.updated) {
+        console.log(
+          `[LOC COMPACT] loc-base.json.gz diperbarui lebih awal (${refreshRes.deltaApplied} delta, ${refreshRes.recentDeletedApplied} deleted).`
+        );
+      }
+    }
+  }
+
+  if (!detailsRebuilt && metaData.detailsAt) {
+    const detailsDeltaSnap = await floorRef
+      .collection("catalogDeltas")
+      .where("createdAt", ">", metaData.detailsAt)
+      .count()
+      .get();
+    const pendingDeltaDocs = Number(detailsDeltaSnap.data()?.count || 0);
+    if (pendingDeltaDocs >= DETAILS_DELTA_DOC_THRESHOLD) {
+      console.log(`[BASE COMPACT] ${pendingDeltaDocs} catalogDeltas menumpuk, membangun ulang details-base lebih awal...`);
+      await uploadDetailsBase(opts, state, firebaseCtx);
+      saveStateAtomic(stateFile, state);
+    }
+  }
+}
+
 async function executeSingleCycle(opts, { includeEditCheck = false } = {}) {
   let conn;
   try {
@@ -1702,6 +1826,7 @@ async function executeSingleCycle(opts, { includeEditCheck = false } = {}) {
       wita.hour > DAILY_REBUILD_WITA_HOUR ||
       (wita.hour === DAILY_REBUILD_WITA_HOUR && wita.minute >= DAILY_REBUILD_WITA_MINUTE);
 
+    let detailsRebuilt = false;
     if (
       opts.rebuildBase ||
       (pastDailyRebuild && state.lastBaseRebuildDate !== wita.dateStr && Object.keys(state.items).length > 0)
@@ -1723,6 +1848,11 @@ async function executeSingleCycle(opts, { includeEditCheck = false } = {}) {
       }
       await uploadDetailsBase(opts, state, firebaseCtx);
       saveStateAtomic(stateFile, state);
+      detailsRebuilt = true;
+    }
+
+    if (!opts.limit && Object.keys(state.items).length > 0) {
+      await maybeCompactCatalogSnapshots(opts, state, stateFile, firebaseCtx, { detailsRebuilt });
     }
   } finally {
     if (conn) {
@@ -1801,4 +1931,5 @@ module.exports = {
   buildArchiveShardPayload,
   syncArchiveShards,
   runBackfillArchive,
+  deleteDocRefsInSmallBatches,
 };

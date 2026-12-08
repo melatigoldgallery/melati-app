@@ -386,19 +386,6 @@
         />
       </div>
 
-      <!-- Klip Barcode Content -->
-      <div v-else-if="mainTab === 'klipBarang'">
-        <ClipManager
-          :staff-options="staffOptions"
-          :cards="nonComputerCards"
-          :table-rows="tableRows"
-          :color-types="COLOR_TYPES"
-          :color-labels="COLOR_LABELS"
-          :hala-types="HALA_TYPES"
-          :hala-labels="HALA_LABELS"
-        />
-      </div>
-
       <!-- Laporan Selisih Content -->
       <div v-else-if="mainTab === 'selisihStok' && canAccessDiscrepancy">
         <DiscrepancyDashboard :table-rows="tableRows" />
@@ -411,6 +398,19 @@
           :table-rows="tableRows"
           :cards="nonComputerCards"
           :stock-stamp="latestPhysicalStockStamp"
+        />
+      </div>
+
+      <!-- Keep ClipManager mounted once visited so tab switches avoid re-subscribing clipCodes -->
+      <div v-if="hasVisitedKlipTab" v-show="mainTab === 'klipBarang'">
+        <ClipManager
+          :staff-options="staffOptions"
+          :cards="nonComputerCards"
+          :table-rows="tableRows"
+          :color-types="COLOR_TYPES"
+          :color-labels="COLOR_LABELS"
+          :hala-types="HALA_TYPES"
+          :hala-labels="HALA_LABELS"
         />
       </div>
     </template>
@@ -637,6 +637,10 @@ let unsubRealtime = null;
 let unsubSettings = null;
 
 const mainTab = ref("agregat"); // "agregat" or "lacakFisik"
+const hasVisitedKlipTab = ref(false);
+watch(mainTab, (tab) => {
+  if (tab === "klipBarang") hasVisitedKlipTab.value = true;
+});
 
 // Modals State Holders
 const updateForm = ref({
@@ -1242,6 +1246,7 @@ watch(
 onUnmounted(() => {
   if (unsubRealtime) unsubRealtime();
   if (unsubSettings) unsubSettings();
+  barcodeDiscrepanciesStore.stopSubscription();
   window.removeEventListener("storage", handleStorageSync);
   window.removeEventListener("melati-stock-reload", handleStockReload);
 });

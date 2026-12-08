@@ -32,9 +32,9 @@ export function parseBarcodeDetails(code, data) {
   };
 }
 
-export async function checkBarcodesStatus(barcodes, floorId) {
+export async function checkBarcodesStatus(barcodes, floorId, { skipHistory = false } = {}) {
   const callable = httpsCallable(functions, "checkBarcodesStatus");
-  const res = await callable({ barcodes, floorId });
+  const res = await callable({ barcodes, floorId, skipHistory });
   return res.data;
 }
 

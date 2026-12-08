@@ -22,6 +22,7 @@ import { db } from "@/config/firebase";
 import { verifyStoredSecret } from "@/utils/security";
 import { floorCollection, floorDoc } from "./floor-scope";
 import { getActiveFloor, normalizeFloorId } from "@/config/floor-config";
+import { buildPostSaleStockMap, extractSaleStockLines } from "@/utils/inventory-ops";
 
 /**
  * Process sale atomically:
@@ -33,7 +34,7 @@ import { getActiveFloor, normalizeFloorId } from "@/config/floor-config";
  * @param {Object} transactionData - Header fields (tanggal, sales, metodePembayaran, etc.)
  * @returns {string} The new sale document ID
  */
-export async function processSale(cartItems, transactionData, floorId = "") {
+export async function processSale(cartItems, transactionData, floorId = "", { returnStockMap = false } = {}) {
   function normalizeKode(value) {
     return String(value || "")
       .trim()
@@ -46,95 +47,67 @@ export async function processSale(cartItems, transactionData, floorId = "") {
       .toLowerCase();
   }
 
-  const stockLines = [];
-  const transaksiManual =
-    String(transactionData?.jenisPenjualan || "")
-      .trim()
-      .toLowerCase() === "manual";
+  const stockLines = extractSaleStockLines(cartItems, transactionData);
 
-  cartItems.forEach((item) => {
-    const tipe = String(item?.tipe || "")
-      .trim()
-      .toLowerCase();
-    const kode = String(item?.kode || "").trim();
-    const kodeLock = String(item?.kodeLock || "").trim();
-    const qty = Number(item?.qty ?? 1) || 1;
+  let stockRows = [];
+  let resolvedLines = [];
+  const runningStock = new Map();
 
-    if (tipe !== "manual" && kode && kode !== "-") {
-      stockLines.push({
-        source: "sale",
-        kode,
-        qty,
-        kategori: tipe || null,
-        item,
-      });
-      return;
+  if (stockLines.length > 0) {
+    const d = new Date();
+    const todayStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    stockRows = await fetchStockReport(todayStr, todayStr, floorId);
+    const rowsByKode = new Map();
+    stockRows.forEach((row) => {
+      const key = normalizeKode(row.kode);
+      if (!key) return;
+      if (!rowsByKode.has(key)) rowsByKode.set(key, []);
+      rowsByKode.get(key).push(row);
+    });
+
+    function selectStockRow(kode, kategori = null) {
+      const normalizedKode = normalizeKode(kode);
+      const candidates = rowsByKode.get(normalizedKode) || [];
+      if (!candidates.length) return null;
+      if (kategori) {
+        const targetKategori = normalizeKategori(kategori);
+        const matched = candidates.find((r) => normalizeKategori(r.kategori) === targetKategori);
+        if (matched) return matched;
+      }
+      return candidates[0];
     }
 
-    if ((tipe === "manual" || transaksiManual) && kodeLock && kodeLock !== "-") {
-      stockLines.push({
-        source: "lock",
-        kode: kodeLock,
-        qty,
-        kategori: null,
-        item,
-      });
-    }
-  });
+    resolvedLines = stockLines.map((line) => {
+      const row = selectStockRow(line.kode, line.kategori);
+      if (!row) {
+        if (line.source === "lock") throw new Error(`Stok kode lock "${line.kode}" tidak cukup`);
+        throw new Error(`Barang "${line.kode}" tidak ditemukan di katalog`);
+      }
+      const key = `${normalizeKode(line.kode)}::${normalizeKategori(row.kategori || line.kategori)}`;
+      return {
+        ...line,
+        stockKey: key,
+        available: Number(row.stokAkhir ?? 0),
+      };
+    });
 
-  const d = new Date();
-  const todayStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-  const stockRows = await fetchStockReport(todayStr, todayStr, floorId);
-  const rowsByKode = new Map();
-  stockRows.forEach((row) => {
-    const key = normalizeKode(row.kode);
-    if (!key) return;
-    if (!rowsByKode.has(key)) rowsByKode.set(key, []);
-    rowsByKode.get(key).push(row);
-  });
+    const requestByKey = new Map();
+    resolvedLines.forEach((line) => {
+      if (!requestByKey.has(line.stockKey)) {
+        requestByKey.set(line.stockKey, { requestedQty: 0, sample: line });
+      }
+      const bucket = requestByKey.get(line.stockKey);
+      bucket.requestedQty += Number(line.qty || 0);
+    });
 
-  function selectStockRow(kode, kategori = null) {
-    const normalizedKode = normalizeKode(kode);
-    const candidates = rowsByKode.get(normalizedKode) || [];
-    if (!candidates.length) return null;
-    if (kategori) {
-      const targetKategori = normalizeKategori(kategori);
-      const matched = candidates.find((r) => normalizeKategori(r.kategori) === targetKategori);
-      if (matched) return matched;
-    }
-    return candidates[0];
+    requestByKey.forEach((bucket) => {
+      const { sample, requestedQty } = bucket;
+      if (sample.available < requestedQty) {
+        if (sample.source === "lock") throw new Error(`Stok kode lock "${sample.kode}" tidak cukup`);
+        throw new Error(`Stok "${sample.kode}" tidak cukup (tersedia: ${sample.available}, diminta: ${requestedQty})`);
+      }
+    });
   }
-
-  const resolvedLines = stockLines.map((line) => {
-    const row = selectStockRow(line.kode, line.kategori);
-    if (!row) {
-      if (line.source === "lock") throw new Error(`Stok kode lock "${line.kode}" tidak cukup`);
-      throw new Error(`Barang "${line.kode}" tidak ditemukan di katalog`);
-    }
-    const key = `${normalizeKode(line.kode)}::${normalizeKategori(row.kategori || line.kategori)}`;
-    return {
-      ...line,
-      stockKey: key,
-      available: Number(row.stokAkhir ?? 0),
-    };
-  });
-
-  const requestByKey = new Map();
-  resolvedLines.forEach((line) => {
-    if (!requestByKey.has(line.stockKey)) {
-      requestByKey.set(line.stockKey, { requestedQty: 0, sample: line });
-    }
-    const bucket = requestByKey.get(line.stockKey);
-    bucket.requestedQty += Number(line.qty || 0);
-  });
-
-  requestByKey.forEach((bucket) => {
-    const { sample, requestedQty } = bucket;
-    if (sample.available < requestedQty) {
-      if (sample.source === "lock") throw new Error(`Stok kode lock "${sample.kode}" tidak cukup`);
-      throw new Error(`Stok "${sample.kode}" tidak cukup (tersedia: ${sample.available}, diminta: ${requestedQty})`);
-    }
-  });
 
   let saleId = null;
 
@@ -148,7 +121,6 @@ export async function processSale(cartItems, transactionData, floorId = "") {
       updatedAt: serverTimestamp(),
     });
 
-    const runningStock = new Map();
     resolvedLines.forEach((line) => {
       if (!runningStock.has(line.stockKey)) runningStock.set(line.stockKey, line.available);
     });
@@ -193,6 +165,13 @@ export async function processSale(cartItems, transactionData, floorId = "") {
       runningStock.set(line.stockKey, after);
     });
   });
+
+  if (returnStockMap) {
+    return {
+      saleId,
+      updatedStockMap: buildPostSaleStockMap(stockRows, resolvedLines, runningStock),
+    };
+  }
 
   return saleId;
 }
@@ -804,7 +783,7 @@ export async function verifyEditPassword(inputPassword, floorId = "") {
  * @param {string} endDate   YYYY-MM-DD
  * @returns {Array}
  */
-export async function fetchStockReport(startDate, endDate, floorId = "") {
+export async function fetchStockReport(startDate, endDate, floorId = "", preloadedCatalog = null) {
   // ── Timestamp bounds ──────────────────────────────────────────────────────
   const startTs = Timestamp.fromDate(
     (() => {
@@ -838,9 +817,9 @@ export async function fetchStockReport(startDate, endDate, floorId = "") {
     prevDay.getUTCFullYear(),
   ].join("/");
 
-  // ── Fetch catalog, snapshot, and period transactions in parallel ──────────
+  // ── Fetch catalog (unless preloaded), snapshot, and period transactions ──
   const [catalogSnap, snapshotSnap, txSnap] = await Promise.all([
-    getDocs(floorCollection(db, "stokAksesoris", floorId)),
+    Array.isArray(preloadedCatalog) ? Promise.resolve(null) : getDocs(floorCollection(db, "stokAksesoris", floorId)),
     getDocs(query(floorCollection(db, "dailyStockSnapshot", floorId), where("date", "==", snapshotDateKey))),
     getDocs(
       query(
@@ -853,7 +832,9 @@ export async function fetchStockReport(startDate, endDate, floorId = "") {
     ),
   ]);
 
-  const catalog = catalogSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const catalog = Array.isArray(preloadedCatalog)
+    ? preloadedCatalog
+    : catalogSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
 
   // ── Build stokAwal map from snapshot (if available) ───────────────────────
   let stokAwalMap = null; // null = no snapshot, fall back to back-calculation
@@ -955,10 +936,10 @@ export async function fetchStockReport(startDate, endDate, floorId = "") {
  * Uses the same snapshot + delta logic as fetchStockReport.
  * @returns {Map<string, number>}
  */
-export async function fetchCurrentStockMap(floorId = "") {
+export async function fetchCurrentStockMap(floorId = "", preloadedCatalog = null) {
   const d = new Date();
   const todayStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-  const items = await fetchStockReport(todayStr, todayStr, floorId);
+  const items = await fetchStockReport(todayStr, todayStr, floorId, preloadedCatalog);
   return new Map(items.map((i) => [i.kode, i.stokAkhir]));
 }
 
@@ -968,7 +949,8 @@ export async function fetchCurrentStockMap(floorId = "") {
  * @returns {Array}
  */
 export async function fetchSalesCatalogWithComputedStock(floorId = "") {
-  const [items, stockMap] = await Promise.all([fetchCatalog(floorId), fetchCurrentStockMap(floorId)]);
+  const items = await fetchCatalog(floorId);
+  const stockMap = await fetchCurrentStockMap(floorId, items);
   return items.map((item) => ({
     ...item,
     stok: stockMap.get(item.kode) ?? item.stok ?? 0,

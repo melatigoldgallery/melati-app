@@ -957,6 +957,7 @@ function setupRealtimeListener() {
     where("timestamp", ">=", Timestamp.fromDate(startOfDay)),
     where("timestamp", "<=", Timestamp.fromDate(endOfDay)),
     orderBy("timestamp", "desc"),
+    limit(1000),
   );
 
   let isFirstSnapshot = true;

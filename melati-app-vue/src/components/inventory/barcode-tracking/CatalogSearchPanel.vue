@@ -24,16 +24,20 @@
 
       <button
         type="button"
-        class="btn btn-sm rounded-pill px-3 d-inline-flex align-items-center gap-2"
-        :class="hasPendingStockUpdate ? 'btn-primary shadow-sm' : 'btn-outline-primary'"
-        :disabled="syncing"
-        :title="hasPendingStockUpdate ? 'Ada transaksi atau mutasi stok baru — klik untuk menyegarkan daftar' : 'Muat ulang delta terbaru dari server'"
+        class="catalog-sync-btn"
+        :class="syncBtn.variant"
+        :disabled="syncBtn.disabled"
+        :aria-busy="syncing"
+        :title="syncBtn.title"
         @click="refreshCatalog(true)"
       >
         <span v-if="syncing" class="spinner-border spinner-border-sm" aria-hidden="true"></span>
-        <i v-else class="bi bi-arrow-clockwise" aria-hidden="true"></i>
-        <span>{{ syncing ? "Menyinkronkan..." : "Muat Terbaru" }}</span>
-        <span v-if="hasPendingStockUpdate && !syncing" class="badge bg-warning text-dark rounded-pill">Update</span>
+        <i v-else class="bi catalog-sync-icon" :class="syncBtn.icon" aria-hidden="true"></i>
+        <span>{{ syncBtn.label }}</span>
+        <span v-if="syncBtn.showUpdateBadge" class="catalog-sync-badge">
+          <span class="catalog-sync-dot" aria-hidden="true"></span>
+          <span>Update</span>
+        </span>
       </button>
     </header>
 
@@ -207,8 +211,11 @@
             </div>
             <div class="summary-count-group">
               <span class="summary-lead">Ditemukan</span>
-              <span class="summary-count-num tabular">{{ filteredItems.length.toLocaleString("id-ID") }}</span>
+              <span class="summary-count-num tabular">{{ displayedItems.length.toLocaleString("id-ID") }}</span>
               <span class="summary-unit-pill">pcs</span>
+              <span v-if="activeBreakdownFilter" class="summary-lead">
+                dari {{ filteredItems.length.toLocaleString("id-ID") }}
+              </span>
             </div>
 
             <template v-if="isDesktop">
@@ -251,6 +258,19 @@
             </span>
 
             <button
+              v-if="breakdownSummary"
+              type="button"
+              class="summary-toggle-btn"
+              :class="{ active: showBreakdown }"
+              :aria-expanded="showBreakdown"
+              :aria-controls="ids.breakdown"
+              @click="showBreakdown = !showBreakdown"
+            >
+              <i class="bi bi-bar-chart-fill" aria-hidden="true"></i>
+              <span>Ringkasan Stok</span>
+            </button>
+
+            <button
               type="button"
               class="summary-reset-btn"
               @click="resetFilters"
@@ -260,6 +280,131 @@
             </button>
           </div>
         </div>
+
+        <section
+          v-if="breakdownSummary && showBreakdown"
+          :id="ids.breakdown"
+          class="breakdown-panel"
+          :aria-label="`Ringkasan stok ${breakdownSummary.category}`"
+        >
+          <div class="breakdown-header">
+            <div class="breakdown-title-group">
+              <span class="breakdown-icon" aria-hidden="true">
+                <i class="bi bi-bar-chart-steps"></i>
+              </span>
+              <div>
+                <h3 class="breakdown-title">Ringkasan {{ breakdownSummary.category }}</h3>
+                <span class="breakdown-subtitle">{{ breakdownSubtitle }}</span>
+              </div>
+            </div>
+
+            <div class="breakdown-header-actions">
+              <button
+                v-if="activeBreakdownFilter"
+                type="button"
+                class="breakdown-active-pill"
+                @click="activeBreakdownFilter = null; currentPage = 1"
+              >
+                <span>Filter: {{ activeBreakdownFilter.label }}</span>
+                <i class="bi bi-x-lg" aria-hidden="true"></i>
+              </button>
+              <span v-else class="breakdown-hint">Klik item untuk filter daftar</span>
+            </div>
+          </div>
+
+          <div class="breakdown-grid">
+            <template v-if="breakdownSummary.mode === 'model_length'">
+              <article
+                v-for="row in breakdownSummary.rows"
+                :key="row.key"
+                class="breakdown-tile breakdown-model-card"
+                :class="{ active: isBreakdownFilterActive(row.filter) }"
+              >
+                <button
+                  type="button"
+                  class="breakdown-model-btn"
+                  :class="{ active: isBreakdownFilterActive(row.filter) }"
+                  :aria-pressed="isBreakdownFilterActive(row.filter)"
+                  @click="toggleBreakdownFilter(row.filter)"
+                >
+                  <div class="breakdown-row-top">
+                    <span class="breakdown-row-label">{{ row.label }}</span>
+                    <span class="breakdown-row-meta tabular">
+                      <span class="breakdown-count-pill">{{ row.count.toLocaleString("id-ID") }} pcs</span>
+                      <span class="breakdown-row-pct">{{ row.pct }}%</span>
+                    </span>
+                  </div>
+                  <span class="breakdown-bar-track" aria-hidden="true">
+                    <span class="breakdown-bar-fill" :style="{ '--bar-w': `${row.barPct}%` }"></span>
+                  </span>
+                </button>
+
+                <div class="breakdown-length-chips">
+                  <button
+                    v-for="len in row.lengths"
+                    :key="len.key"
+                    type="button"
+                    class="breakdown-length-chip"
+                    :class="{ active: isBreakdownFilterActive(len.filter) }"
+                    :aria-pressed="isBreakdownFilterActive(len.filter)"
+                    @click="toggleBreakdownFilter(len.filter)"
+                  >
+                    <span>{{ len.label }}</span>
+                    <span class="breakdown-chip-count tabular">{{ len.count.toLocaleString("id-ID") }}</span>
+                  </button>
+                </div>
+              </article>
+            </template>
+
+            <template v-else>
+              <button
+                v-for="row in breakdownSummary.rows"
+                :key="row.key"
+                type="button"
+                class="breakdown-tile breakdown-tile-btn"
+                :class="{ active: isBreakdownFilterActive(row.filter) }"
+                :aria-pressed="isBreakdownFilterActive(row.filter)"
+                @click="toggleBreakdownFilter(row.filter)"
+              >
+                <div class="breakdown-row-top">
+                  <span class="breakdown-row-label">{{ row.label }}</span>
+                  <span class="breakdown-row-meta tabular">
+                    <span class="breakdown-count-pill">{{ row.count.toLocaleString("id-ID") }} pcs</span>
+                    <span class="breakdown-row-pct">{{ row.pct }}%</span>
+                  </span>
+                </div>
+                <span class="breakdown-bar-track" aria-hidden="true">
+                  <span class="breakdown-bar-fill" :style="{ '--bar-w': `${row.barPct}%` }"></span>
+                </span>
+              </button>
+            </template>
+
+            <button
+              v-if="breakdownSummary.otherFilter"
+              type="button"
+              class="breakdown-other-btn breakdown-grid-span"
+              :class="{ active: isBreakdownFilterActive(breakdownSummary.otherFilter) }"
+              :aria-pressed="isBreakdownFilterActive(breakdownSummary.otherFilter)"
+              @click="toggleBreakdownFilter(breakdownSummary.otherFilter)"
+            >
+              <span class="breakdown-other-text">
+                <i class="bi bi-layers" aria-hidden="true"></i>
+                <span>
+                  + {{ breakdownSummary.otherModelsCount }} model lain
+                  (total {{ breakdownSummary.otherItemsCount.toLocaleString("id-ID") }} pcs)
+                </span>
+              </span>
+              <span class="breakdown-other-action">
+                {{ isBreakdownFilterActive(breakdownSummary.otherFilter) ? "Filter aktif · Lepas" : "Tampilkan" }}
+                <i class="bi bi-arrow-right-short" aria-hidden="true"></i>
+              </span>
+            </button>
+
+            <p v-if="breakdownSummary.missingDetailsOnly" class="breakdown-footnote breakdown-grid-span">
+              Detail nama/ukuran kategori ini belum tersedia di index desktop (menampilkan sub-tipe barang).
+            </p>
+          </div>
+        </section>
 
         <div
           v-if="effectiveViewMode === 'table'"
@@ -489,9 +634,25 @@ import {
   searchCatalogItems,
   syncCatalogIndex,
 } from "@/services/catalog-index-service";
-import { canonicalizeLocation, formatKadar, formatWeight, validateCatalogSearchFilters } from "@/utils/catalog-search";
+import {
+  buildCatalogBreakdown,
+  canonicalizeLocation,
+  formatKadar,
+  formatWeight,
+  matchesCatalogBreakdownFilter,
+  validateCatalogSearchFilters,
+} from "@/utils/catalog-search";
 import { getVisiblePages, paginateItems } from "@/utils/pagination";
 import BarcodePhotoPreviewModal from "@/components/inventory/BarcodePhotoPreviewModal.vue";
+
+const HALA_TYPE_LABELS = {
+  KA: "Kalung",
+  LA: "Liontin",
+  AN: "Anting",
+  CA: "Cincin",
+  SA: "Giwang",
+  GA: "Gelang",
+};
 
 const props = defineProps({
   activeFloor: { type: String, default: "L1" },
@@ -516,6 +677,7 @@ const ids = {
   sizeList: `${uid}-slist`,
   caption: `${uid}-caption`,
   pageSize: `${uid}-psize`,
+  breakdown: `${uid}-breakdown`,
 };
 
 const VIEW_MODE_STORAGE_KEY = "melati_catalog_search_view_mode";
@@ -538,6 +700,8 @@ const copiedBarcode = ref("");
 const previewItem = ref(null);
 const brokenPhotos = reactive({});
 const appliedFilters = ref(null);
+const showBreakdown = ref(true);
+const activeBreakdownFilter = ref(null);
 let copyTimer = null;
 let desktopMql = null;
 
@@ -578,6 +742,47 @@ const hasPendingStockUpdate = computed(() => {
   const stampVal = String(props.stockStamp?.stampValue || "");
   if (!stampVal && !(expectedMs > 0)) return false;
   return !isCatalogStockStampSynced(props.activeFloor, CATALOG_STAMP_KEY, stampVal, expectedMs);
+});
+
+const syncBtn = computed(() => {
+  if (syncing.value) {
+    return {
+      variant: "is-syncing",
+      disabled: true,
+      icon: "",
+      label: "Menyinkronkan...",
+      showUpdateBadge: false,
+      title: "Sedang menyinkronkan index katalog dengan server",
+    };
+  }
+  if (syncError.value) {
+    return {
+      variant: "is-error",
+      disabled: false,
+      icon: "bi-arrow-clockwise",
+      label: "Coba Lagi",
+      showUpdateBadge: false,
+      title: "Sinkronisasi terakhir gagal — klik untuk mencoba ulang",
+    };
+  }
+  if (hasPendingStockUpdate.value) {
+    return {
+      variant: "is-pending",
+      disabled: false,
+      icon: "bi-arrow-clockwise",
+      label: "Refresh Data",
+      showUpdateBadge: true,
+      title: "Ada transaksi atau mutasi stok baru — klik untuk menyegarkan daftar",
+    };
+  }
+  return {
+    variant: "is-synced",
+    disabled: true,
+    icon: "bi-check-circle-fill",
+    label: "Data Sesuai",
+    showUpdateBadge: false,
+    title: "Data katalog sudah sesuai dengan stok terbaru",
+  };
 });
 
 const allActiveItems = computed(() => {
@@ -622,6 +827,30 @@ const filteredItems = computed(() =>
   appliedFilters.value ? searchCatalogItems(allActiveItems.value, appliedFilters.value) : []
 );
 
+const breakdownSummary = computed(() => {
+  const cat = appliedFilters.value?.category;
+  if (!cat || filteredItems.value.length === 0) return null;
+  return buildCatalogBreakdown(filteredItems.value, cat, {
+    detailTypeLabels: HALA_TYPE_LABELS,
+  });
+});
+
+const breakdownSubtitle = computed(() => {
+  const summary = breakdownSummary.value;
+  if (!summary) return "";
+  const loc = appliedFilters.value?.location;
+  const locLabel = !loc || loc === "all_active" ? "Semua Lokasi Aktif" : getLocLabel(loc);
+  if (summary.mode === "ring_size") return `Ukuran siap di ${locLabel}`;
+  if (summary.mode === "model_length") return `Top ${summary.rows.length} model · rincian panjang (${locLabel})`;
+  if (summary.mode === "model") return `Top ${summary.rows.length} model terbanyak (${locLabel})`;
+  return `Rincian sub-tipe (${locLabel})`;
+});
+
+const displayedItems = computed(() => {
+  if (!activeBreakdownFilter.value) return filteredItems.value;
+  return filteredItems.value.filter((item) => matchesCatalogBreakdownFilter(item, activeBreakdownFilter.value));
+});
+
 const isDirtySinceSearch = computed(() => {
   const af = appliedFilters.value;
   if (!af) return false;
@@ -638,13 +867,13 @@ const isDirtySinceSearch = computed(() => {
 
 const liveStatusMessage = computed(() => {
   if (!hasSubmittedSearch.value) return "";
-  if (filteredItems.value.length === 0) {
+  if (displayedItems.value.length === 0) {
     return "Tidak ada barang aktif yang cocok dengan filter pencarian.";
   }
-  return `Ditemukan ${filteredItems.value.length.toLocaleString("id-ID")} pcs barang aktif.`;
+  return `Ditemukan ${displayedItems.value.length.toLocaleString("id-ID")} pcs barang aktif.`;
 });
 
-const paged = computed(() => paginateItems(filteredItems.value, currentPage.value, pageSize.value));
+const paged = computed(() => paginateItems(displayedItems.value, currentPage.value, pageSize.value));
 const visiblePages = computed(() => getVisiblePages(paged.value.page, paged.value.totalPages));
 
 const formattedLastSync = computed(() => {
@@ -654,6 +883,12 @@ const formattedLastSync = computed(() => {
 
 watch(pageSize, () => {
   currentPage.value = 1;
+});
+
+watch(filteredItems, () => {
+  if (activeBreakdownFilter.value && displayedItems.value.length === 0) {
+    activeBreakdownFilter.value = null;
+  }
 });
 
 function getLocLabel(locKey) {
@@ -667,7 +902,22 @@ function applySearch() {
     return;
   }
   currentPage.value = 1;
+  activeBreakdownFilter.value = null;
   appliedFilters.value = { ...filters };
+}
+
+function isBreakdownFilterActive(candidate) {
+  const cur = activeBreakdownFilter.value;
+  if (!cur || !candidate || cur.kind !== candidate.kind) return false;
+  if (cur.kind === "modelSize") {
+    return cur.modelKey === candidate.modelKey && cur.sizeKey === candidate.sizeKey;
+  }
+  return cur.key === candidate.key;
+}
+
+function toggleBreakdownFilter(candidate) {
+  activeBreakdownFilter.value = isBreakdownFilterActive(candidate) ? null : candidate;
+  currentPage.value = 1;
 }
 
 function clearQuery() {
@@ -685,6 +935,7 @@ function resetFilters() {
     beratMax: "",
     sizeQuery: "",
   });
+  activeBreakdownFilter.value = null;
   appliedFilters.value = null;
   currentPage.value = 1;
 }
@@ -728,6 +979,7 @@ async function refreshCatalog(force = false) {
 watch(
   () => props.activeFloor,
   () => {
+    activeBreakdownFilter.value = null;
     appliedFilters.value = null;
     currentPage.value = 1;
     refreshCatalog(false);
@@ -778,6 +1030,150 @@ onUnmounted(() => {
   border: 1px solid rgba(63, 55, 201, 0.2);
   color: #312e81;
   font-variant-numeric: tabular-nums;
+}
+
+/* ─── Header Sync Status & Refresh Button ────────────────────────── */
+.catalog-sync-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  min-block-size: 36px;
+  min-inline-size: 24px;
+  padding-block: 0.375rem;
+  padding-inline: 0.875rem;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.catalog-sync-btn.is-synced {
+  background: #ecfdf5;
+  border-color: rgba(5, 150, 105, 0.28);
+  color: #065f46;
+  cursor: default;
+}
+
+.catalog-sync-btn.is-synced .catalog-sync-icon {
+  color: #059669;
+}
+
+.catalog-sync-btn.is-syncing {
+  background: #eef2ff;
+  border-color: rgba(63, 55, 201, 0.24);
+  color: #312e81;
+  cursor: wait;
+}
+
+.catalog-sync-btn.is-error {
+  background: #fef2f2;
+  border-color: rgba(220, 38, 38, 0.3);
+  color: #991b1b;
+  cursor: pointer;
+}
+
+.catalog-sync-btn.is-pending {
+  --sync-grad-start: #3f37c9;
+  --sync-grad-end: #4361ee;
+  background-color: var(--sync-grad-start);
+  background-image: linear-gradient(135deg, var(--sync-grad-start) 0%, var(--sync-grad-end) 100%);
+  border-color: rgba(30, 27, 75, 0.16);
+  color: #ffffff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    0 4px 12px -2px rgba(63, 55, 201, 0.34);
+  cursor: pointer;
+}
+
+@supports (background: linear-gradient(in oklab, white, black)) {
+  .catalog-sync-btn.is-pending {
+    background-image: linear-gradient(135deg in oklab, var(--sync-grad-start) 0%, var(--sync-grad-end) 100%);
+  }
+}
+
+.catalog-sync-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding-block: 0.14rem;
+  padding-inline: 0.48rem;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.26);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1.2;
+}
+
+.catalog-sync-dot {
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
+  background: #fde047;
+  flex-shrink: 0;
+}
+
+@media (hover: hover) {
+  .catalog-sync-btn.is-pending:hover:not(:disabled) {
+    --sync-grad-start: #342faa;
+    --sync-grad-end: #3751d4;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.28),
+      0 6px 16px -2px rgba(63, 55, 201, 0.42);
+  }
+
+  .catalog-sync-btn.is-error:hover:not(:disabled) {
+    background: #fee2e2;
+    border-color: rgba(220, 38, 38, 0.45);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .catalog-sync-btn {
+    transition:
+      transform 0.16s ease,
+      box-shadow 0.16s ease,
+      background-color 0.16s ease,
+      border-color 0.16s ease,
+      color 0.16s ease;
+  }
+
+  .catalog-sync-icon {
+    transition: transform 0.22s ease;
+  }
+
+  .catalog-sync-btn.is-pending:hover:not(:disabled) {
+    transform: translateY(-1px);
+  }
+
+  .catalog-sync-btn.is-pending:active:not(:disabled) {
+    transform: translateY(0);
+  }
+
+  .catalog-sync-btn.is-pending:hover:not(:disabled) .catalog-sync-icon {
+    transform: rotate(45deg);
+  }
+
+  .catalog-sync-dot {
+    animation: sync-dot-pulse 2.2s ease-in-out infinite;
+  }
+}
+
+@keyframes sync-dot-pulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.55;
+    transform: scale(0.8);
+  }
 }
 
 /* ─── Single-Row Responsive Filter Bar ───────────────────────────── */
@@ -850,6 +1246,7 @@ onUnmounted(() => {
   min-block-size: 34px;
 }
 
+.catalog-sync-btn:focus-visible,
 .filter-input:focus-visible,
 .clear-btn:focus-visible,
 .copy-btn:focus-visible,
@@ -857,6 +1254,12 @@ onUnmounted(() => {
 .catalog-table-wrapper:focus-visible,
 .page-link:focus-visible,
 .summary-reset-btn:focus-visible,
+.summary-toggle-btn:focus-visible,
+.breakdown-active-pill:focus-visible,
+.breakdown-tile-btn:focus-visible,
+.breakdown-model-btn:focus-visible,
+.breakdown-length-chip:focus-visible,
+.breakdown-other-btn:focus-visible,
 .view-mode-btn:focus-visible {
   outline: 2px solid #3f37c9;
   outline-offset: 2px;
@@ -868,6 +1271,12 @@ onUnmounted(() => {
     font-size: max(1rem, 1em);
     min-block-size: 44px;
   }
+  .catalog-sync-btn,
+  .summary-toggle-btn,
+  .breakdown-tile-btn,
+  .breakdown-model-btn,
+  .breakdown-length-chip,
+  .breakdown-other-btn,
   .submit-btn,
   .copy-btn,
   .clear-btn {
@@ -1081,6 +1490,354 @@ onUnmounted(() => {
   cursor: pointer;
 }
 
+.summary-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-block-size: 28px;
+  min-inline-size: 24px;
+  padding-block: 0.2rem;
+  padding-inline: 0.7rem;
+  border-radius: 999px;
+  border: 1px solid var(--summary-border);
+  background: #ffffff;
+  color: var(--summary-accent-ink);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.25;
+  cursor: pointer;
+}
+
+.summary-toggle-btn.active {
+  background: var(--summary-accent);
+  border-color: var(--summary-accent);
+  color: #ffffff;
+}
+
+/* ─── Ringkasan Stok Breakdown Panel ─────────────────────────────── */
+.breakdown-panel {
+  margin-block-end: 0.85rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid rgba(63, 55, 201, 0.16);
+  border-radius: 0.875rem;
+  corner-shape: squircle;
+  background-color: #fbfcff;
+  background-image: linear-gradient(180deg, #ffffff 0%, #f8faff 100%);
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+}
+
+@supports (background: linear-gradient(in oklab, white, black)) {
+  .breakdown-panel {
+    background-image: linear-gradient(180deg in oklab, #ffffff 0%, #f8faff 100%);
+  }
+}
+
+.breakdown-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+  margin-block-end: 0.75rem;
+}
+
+.breakdown-title-group {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.breakdown-icon {
+  inline-size: 28px;
+  block-size: 28px;
+  border-radius: 0.5rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #eef2ff;
+  border: 1px solid rgba(63, 55, 201, 0.18);
+  color: var(--summary-accent);
+  font-size: 0.85rem;
+  flex-shrink: 0;
+}
+
+.breakdown-title {
+  margin: 0;
+  font-size: 0.85rem;
+  font-weight: 700;
+  line-height: 1.2;
+  color: #0f172a;
+}
+
+.breakdown-subtitle,
+.breakdown-hint {
+  font-size: 0.74rem;
+  color: #475569;
+}
+
+.breakdown-active-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-block-size: 26px;
+  padding-block: 0.15rem;
+  padding-inline: 0.65rem;
+  border-radius: 999px;
+  border: 1px solid var(--summary-accent);
+  background: #eef2ff;
+  color: var(--summary-accent-ink);
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.breakdown-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.55rem 0.7rem;
+}
+
+@container catalog-panel (inline-size >= 680px) {
+  .breakdown-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .breakdown-grid-span {
+    grid-column: 1 / -1;
+  }
+}
+
+.breakdown-tile {
+  width: 100%;
+  border-radius: 0.75rem;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.breakdown-tile-btn,
+.breakdown-model-btn {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 0.38rem;
+  text-align: start;
+  cursor: pointer;
+}
+
+.breakdown-tile-btn {
+  padding: 0.6rem 0.75rem;
+}
+
+.breakdown-model-card {
+  padding: 0.6rem 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.breakdown-model-btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.breakdown-tile.active {
+  border-color: var(--summary-accent);
+  background: #f5f7ff;
+  box-shadow:
+    0 0 0 1px var(--summary-accent),
+    0 4px 12px rgba(63, 55, 201, 0.12);
+}
+
+.breakdown-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-inline-size: 0;
+}
+
+.breakdown-row-label {
+  font-size: 0.79rem;
+  font-weight: 700;
+  color: #0f172a;
+  overflow-wrap: break-word;
+}
+
+.breakdown-row-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.breakdown-count-pill {
+  padding-block: 0.1rem;
+  padding-inline: 0.45rem;
+  border-radius: 999px;
+  background: #eef2ff;
+  color: var(--summary-accent-ink);
+  font-size: 0.73rem;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.breakdown-row-pct {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #475569;
+}
+
+.breakdown-bar-track {
+  display: block;
+  inline-size: 100%;
+  block-size: 6px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+}
+
+.breakdown-bar-fill {
+  display: block;
+  inline-size: var(--bar-w, 0%);
+  block-size: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #3f37c9 0%, #4361ee 100%);
+}
+
+@supports (background: linear-gradient(in oklab, white, black)) {
+  .breakdown-bar-fill {
+    background: linear-gradient(90deg in oklab, #3f37c9 0%, #4361ee 100%);
+  }
+}
+
+.breakdown-length-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.breakdown-length-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-block-size: 26px;
+  padding-block: 0.14rem;
+  padding-inline: 0.55rem;
+  border-radius: 999px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #1e293b;
+  font-size: 0.73rem;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.breakdown-chip-count {
+  padding-inline: 0.35rem;
+  border-radius: 999px;
+  background: #eef2ff;
+  color: var(--summary-accent-ink);
+  font-weight: 700;
+}
+
+.breakdown-length-chip.active {
+  border-color: var(--summary-accent);
+  background: var(--summary-accent);
+  color: #ffffff;
+}
+
+.breakdown-length-chip.active .breakdown-chip-count {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+.breakdown-other-btn {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 0.75rem;
+  min-block-size: 36px;
+  padding: 0.45rem 0.75rem;
+  border-radius: 0.65rem;
+  border: 1px dashed rgba(63, 55, 201, 0.36);
+  background: rgba(238, 242, 255, 0.55);
+  color: #1e293b;
+  font-size: 0.76rem;
+  font-weight: 600;
+  text-align: start;
+  cursor: pointer;
+}
+
+.breakdown-other-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.breakdown-other-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  color: var(--summary-accent);
+  font-weight: 700;
+}
+
+.breakdown-other-btn.active {
+  border-style: solid;
+  border-color: var(--summary-accent);
+  background: #eef2ff;
+  color: var(--summary-accent-ink);
+}
+
+.breakdown-footnote {
+  margin: 0.1rem 0 0;
+  font-size: 0.73rem;
+  color: #475569;
+}
+
+@media (hover: hover) {
+  .summary-toggle-btn:hover:not(.active) {
+    background: #eef2ff;
+  }
+
+  .breakdown-tile:not(.active):hover,
+  .breakdown-length-chip:hover:not(.active) {
+    border-color: var(--summary-border);
+    background: #f8faff;
+    box-shadow: 0 4px 12px rgba(63, 55, 201, 0.08);
+  }
+
+  .breakdown-other-btn:hover:not(.active) {
+    border-color: var(--summary-accent);
+    background: #eef2ff;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .breakdown-tile,
+  .breakdown-other-btn,
+  .breakdown-length-chip {
+    transition:
+      transform 0.16s ease,
+      border-color 0.16s ease,
+      background-color 0.16s ease,
+      box-shadow 0.16s ease;
+  }
+
+  .breakdown-tile:not(.active):hover {
+    transform: translateY(-1px);
+  }
+
+  .breakdown-bar-fill {
+    transition: inline-size 0.2s ease-out;
+  }
+}
+
 @media (hover: hover) {
   .summary-reset-btn:hover:not(:disabled) {
     border-color: var(--summary-accent);
@@ -1095,14 +1852,63 @@ onUnmounted(() => {
 }
 
 @media (forced-colors: active) {
+  .catalog-sync-btn,
+  .catalog-sync-badge,
   .results-summary-bar,
   .summary-reset-btn,
+  .summary-toggle-btn,
   .summary-dirty-pill,
+  .breakdown-panel,
+  .breakdown-icon,
+  .breakdown-tile,
+  .breakdown-count-pill,
+  .breakdown-length-chip,
+  .breakdown-other-btn,
+  .breakdown-active-pill,
   .view-mode-switch,
   .catalog-grid-card {
     background: Canvas;
+    background-image: none;
     color: CanvasText;
     border-color: CanvasText;
+    box-shadow: none;
+  }
+
+  .breakdown-bar-track {
+    background: Canvas;
+    border: 1px solid CanvasText;
+  }
+
+  .breakdown-bar-fill {
+    background: Highlight;
+  }
+
+  .summary-toggle-btn.active,
+  .breakdown-tile.active,
+  .breakdown-length-chip.active,
+  .breakdown-other-btn.active {
+    background: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+  }
+
+  .breakdown-tile.active .breakdown-row-label,
+  .breakdown-tile.active .breakdown-row-pct,
+  .breakdown-other-btn.active .breakdown-other-action {
+    color: HighlightText;
+  }
+
+  .catalog-sync-btn:disabled {
+    color: GrayText;
+    border-color: GrayText;
+  }
+
+  .catalog-sync-btn.is-synced .catalog-sync-icon {
+    color: inherit;
+  }
+
+  .catalog-sync-dot {
+    background: ButtonText;
   }
 
   .summary-icon-box,

@@ -285,10 +285,12 @@ const unregisteredBarcodes = computed(() => {
 });
 
 const statusByBarcode = new Map();
+const skippedHistoryBarcodes = new Set();
 
 function resetModalState() {
   if (checkTimeout) clearTimeout(checkTimeout);
   statusByBarcode.clear();
+  skippedHistoryBarcodes.clear();
   barcodes.value = "";
   destination.value = props.isQuickScan ? "" : (props.subDoc || "");
   petugas.value = "";
@@ -371,17 +373,34 @@ function evaluateCheckedResults(parsed, { showToasts = true } = {}) {
 }
 
 async function ensureBarcodesChecked(parsed, { showToasts = true } = {}) {
+  const skipHistory = isInputBaruMode.value;
+  if (!skipHistory) {
+    // Re-check any barcodes previously cached with skipHistory before allowing non-InputBaru moves.
+    for (const bc of parsed) {
+      if (skippedHistoryBarcodes.has(bc)) {
+        statusByBarcode.delete(bc);
+        skippedHistoryBarcodes.delete(bc);
+      }
+    }
+  }
   const missing = parsed.filter((bc) => !statusByBarcode.has(bc));
   if (missing.length > 0) {
-    const res = await checkBarcodesStatus(missing, props.activeFloor);
+    const res = await checkBarcodesStatus(missing, props.activeFloor, { skipHistory });
     if (res && Array.isArray(res.results)) {
-      res.results.forEach((item) => statusByBarcode.set(item.barcode, item));
+      res.results.forEach((item) => {
+        statusByBarcode.set(item.barcode, item);
+        if (skipHistory && !item.exists) {
+          skippedHistoryBarcodes.add(item.barcode);
+        } else {
+          skippedHistoryBarcodes.delete(item.barcode);
+        }
+      });
     }
   }
   evaluateCheckedResults(parsed, { showToasts });
 }
 
-// Watcher barcode scanners (debounce 600ms, checks only unchecked barcodes)
+// Watcher barcode scanners (adaptive debounce avoids checking half-typed manual fragments)
 let checkTimeout = null;
 watch(
   () => barcodes.value,
@@ -396,6 +415,8 @@ watch(
       return;
     }
 
+    const hasIncompleteManualToken = parsed.some((bc) => bc.length < 4);
+    const delayMs = hasIncompleteManualToken ? 1200 : 750;
     barcodeStatus.value = "Memeriksa status barcode...";
     checkTimeout = setTimeout(async () => {
       const seen = new Set();
@@ -419,13 +440,25 @@ watch(
       } finally {
         checkingBarcodes.value = false;
       }
-    }, 600);
+    }, delayMs);
   }
 );
 
-watch([isInputBaruMode, destination, detailType], () => {
+watch([isInputBaruMode, destination, detailType], async () => {
   const parsed = parseBarcodes(barcodes.value);
-  if (parsed.length > 0 && parsed.every((bc) => statusByBarcode.has(bc))) {
+  if (parsed.length === 0) return;
+  if (!isInputBaruMode.value && parsed.some((bc) => skippedHistoryBarcodes.has(bc))) {
+    checkingBarcodes.value = true;
+    try {
+      await ensureBarcodesChecked(parsed, { showToasts: false });
+    } catch (err) {
+      barcodeStatus.value = `Gagal memeriksa database: ${err.message}`;
+    } finally {
+      checkingBarcodes.value = false;
+    }
+    return;
+  }
+  if (parsed.every((bc) => statusByBarcode.has(bc))) {
     evaluateCheckedResults(parsed, { showToasts: false });
   }
 });
@@ -571,6 +604,7 @@ async function submitBarcodeUpdate() {
 
     invalidateBarcodeCache(props.activeFloor, activeCategory, [props.subDoc, destination.value]);
     statusByBarcode.clear();
+    skippedHistoryBarcodes.clear();
     emit("success");
     // Close modal dynamically
     const el = document.getElementById("barcodeUpdateModal");

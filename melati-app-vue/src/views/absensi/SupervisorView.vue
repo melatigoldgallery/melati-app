@@ -1,4 +1,4 @@
-﻿<template>
+<template>
   <div class="page-content">
     <div class="page-header">
       <h1>
@@ -515,7 +515,7 @@ import {
   subscribePendingLeaves,
   updateLeaveStatus,
   deleteLeaveRequest,
-  fetchAllLeaves,
+  fetchLeavesByMonth,
   fetchLeaveById,
   updateLeaveReplacementStatus,
 } from "@/services/absensi-service";
@@ -822,13 +822,7 @@ function switchTab(tab) {
 async function loadAllByMonth(month) {
   loadingAll.value = true;
   try {
-    let data = await fetchAllLeaves();
-    // Client-side month filter — 0 extra Firestore index needed, 1 read per month change
-    data = data.filter((r) => {
-      const d = r.leaveStartDate || r.leaveDate;
-      return d && d.startsWith(month);
-    });
-    allLeaves.value = data;
+    allLeaves.value = await fetchLeavesByMonth(month);
     allPage.value = 1;
   } catch (e) {
     showSwal("danger", `Gagal memuat data: ${e.message}`);

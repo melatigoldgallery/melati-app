@@ -20,6 +20,10 @@ import {
   extractLatestPhysicalStockStamp,
   isStockStampSynced,
   validateCatalogSearchFilters,
+  resolveCatalogLengthLabel,
+  extractCatalogModelLabel,
+  matchesCatalogBreakdownFilter,
+  buildCatalogBreakdown,
   searchCatalogItems,
   summarizeCatalogResults,
 } from "../src/utils/catalog-search.js";
@@ -417,4 +421,115 @@ test("validateCatalogSearchFilters requires category and location unless name or
   assert.equal(validateCatalogSearchFilters({ category: "CINCIN", location: "brankas", query: "" }).valid, true);
   assert.equal(validateCatalogSearchFilters({ category: "", location: "all_active", query: "cartier" }).valid, true);
   assert.equal(validateCatalogSearchFilters({ category: "", location: "all_active", query: "CM-007116" }).valid, true);
+});
+
+test("resolveCatalogLengthLabel and extractCatalogModelLabel normalize real jewelry patterns", () => {
+  assert.equal(resolveCatalogLengthLabel({ category: "KALUNG", s: "", p: "UBS 50" }), "50cm");
+  assert.equal(resolveCatalogLengthLabel({ category: "KALUNG", s: "", p: "AYU 37-43" }), "37-43cm");
+  assert.equal(resolveCatalogLengthLabel({ category: "GELANG", s: "17", p: "P 17" }), "17cm");
+  assert.equal(resolveCatalogLengthLabel({ category: "GELANG", s: "", p: "UBS D5.2" }), "D5.2cm");
+  assert.equal(resolveCatalogLengthLabel({ category: "GELANG", s: "", p: "CP 14-17" }), "14-17cm");
+  assert.equal(resolveCatalogLengthLabel({ category: "CINCIN", s: "10", p: "SIZE 10" }), "10");
+
+  assert.equal(extractCatalogModelLabel({ n: "KALUNG RANTAI LILIT KOREA GOLD" }), "LILIT KOREA");
+  assert.equal(extractCatalogModelLabel({ n: "KALUNG ANAK LILIT KOREA GOLD" }), "LILIT KOREA");
+  assert.equal(extractCatalogModelLabel({ n: "KALUNG RANTAI HOLOW KOS" }), "RANTAI KOSONGAN");
+  assert.equal(extractCatalogModelLabel({ n: "LIONTIN HURUF H BT AD" }), "HURUF");
+  assert.equal(extractCatalogModelLabel({ n: "LIONTIN LOGAM MULIA ANTAM" }), "LOGAM MULIA");
+  assert.equal(extractCatalogModelLabel({ n: "ANTING SOLITARE 6PRONG KWTN PTH" }), "SOLITAIRE");
+  assert.equal(extractCatalogModelLabel({ n: "GELANG VANCLEEF WHITE GOLD" }), "VAN CLEEF");
+});
+
+test("buildCatalogBreakdown and matchesCatalogBreakdownFilter handle CINCIN, KALUNG (top 10 + otherModels), LIONTIN, and HALA", () => {
+  const ringItems = [
+    { barcode: "C1", category: "CINCIN", s: "12" },
+    { barcode: "C2", category: "CINCIN", s: "10" },
+    { barcode: "C3", category: "CINCIN", s: "10" },
+    { barcode: "C4", category: "CINCIN", s: "" },
+    { barcode: "C5", category: "CINCIN", s: "1" },
+    { barcode: "C6", category: "CINCIN", s: "6" },
+    { barcode: "C7", category: "CINCIN", s: "4.5" },
+    { barcode: "C8", category: "CINCIN", s: "7" },
+  ];
+  const ringSummary = buildCatalogBreakdown(ringItems, "CINCIN");
+  assert.equal(ringSummary.mode, "ring_size");
+  assert.deepEqual(
+    ringSummary.rows.map((r) => [r.label, r.count]),
+    [
+      ["Uk 7", 1],
+      ["Uk 10", 2],
+      ["Uk 12", 1],
+      ["Cincin Bayi / Anak", 4],
+    ]
+  );
+  assert.equal(ringItems.filter((it) => matchesCatalogBreakdownFilter(it, ringSummary.rows[3].filter)).length, 4);
+  assert.equal(ringItems.filter((it) => matchesCatalogBreakdownFilter(it, ringSummary.rows[0].filter)).length, 1);
+
+  const kalungItems = [
+    ...Array.from({ length: 6 }, (_, i) => ({
+      barcode: `K42-${i}`,
+      category: "KALUNG",
+      n: "KALUNG RANTAI LILIT KOREA GOLD",
+      s: "42cm",
+      p: "HWT 42CM",
+    })),
+    ...Array.from({ length: 2 }, (_, i) => ({
+      barcode: `K55-${i}`,
+      category: "KALUNG",
+      n: "KALUNG ANAK LILIT KOREA GOLD",
+      s: "",
+      p: "UBS 55",
+    })),
+    ...Array.from({ length: 11 }, (_, idx) => ({
+      barcode: `KM-${idx}`,
+      category: "KALUNG",
+      n: `KALUNG MODEL_${String(idx + 1).padStart(2, "0")} GOLD`,
+      s: "45cm",
+      p: "UBS 45CM",
+    })),
+  ];
+  const kalungSummary = buildCatalogBreakdown(kalungItems, "KALUNG");
+  assert.equal(kalungSummary.mode, "model_length");
+  assert.equal(kalungSummary.rows.length, 10);
+  assert.equal(kalungSummary.rows[0].label, "LILIT KOREA");
+  assert.equal(kalungSummary.rows[0].count, 8);
+  assert.deepEqual(
+    kalungSummary.rows[0].lengths.map((l) => [l.label, l.count]),
+    [
+      ["42cm", 6],
+      ["55cm", 2],
+    ]
+  );
+  assert.equal(kalungSummary.otherModelsCount, 2);
+  assert.equal(kalungSummary.otherItemsCount, 2);
+  assert.equal(kalungSummary.otherFilter?.kind, "otherModels");
+  assert.equal(
+    kalungItems.filter((it) => matchesCatalogBreakdownFilter(it, kalungSummary.rows[0].lengths[1].filter)).length,
+    2
+  );
+  assert.equal(
+    kalungItems.filter((it) => matchesCatalogBreakdownFilter(it, kalungSummary.otherFilter)).length,
+    2
+  );
+
+  // HALA fallback by detailType when details are absent
+  const halaItems = [
+    { barcode: "HL1", category: "HALA & SDW", detailType: "KA", hasDetail: false },
+    { barcode: "HL2", category: "HALA & SDW", detailType: "KA", hasDetail: false },
+    { barcode: "HL3", category: "HALA & SDW", detailType: "CA", hasDetail: false },
+  ];
+  const halaSummary = buildCatalogBreakdown(halaItems, "HALA & SDW", {
+    detailTypeLabels: { KA: "Kalung", CA: "Cincin" },
+  });
+  assert.equal(halaSummary.mode, "detail_type");
+  assert.equal(halaSummary.missingDetailsOnly, true);
+  assert.deepEqual(
+    halaSummary.rows.map((r) => [r.label, r.count]),
+    [
+      ["Kalung", 2],
+      ["Cincin", 1],
+    ]
+  );
+
+  assert.equal(buildCatalogBreakdown([{ barcode: "B1", category: "BERLIAN" }], "BERLIAN"), null);
 });

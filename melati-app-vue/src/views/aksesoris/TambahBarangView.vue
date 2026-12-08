@@ -824,8 +824,9 @@ async function simpanData() {
   isSaving.value = true;
   try {
     await addStock(items, { tanggal: form.value.tanggal, kasir });
-    await Promise.all(items.map((i) => store.refreshSingleStock(i.kode)));
-    store.notifyStockChanged(items.map((i) => i.kode));
+    const affectedKodes = [...new Set(items.map((i) => i.kode).filter(Boolean))];
+    await store.refreshComputedStocks(affectedKodes);
+    store.notifyStockChanged(affectedKodes);
     swal(`${items.reduce((s, i) => s + i.jumlah, 0)} item berhasil ditambahkan`);
     resetForm();
     await loadHistory();

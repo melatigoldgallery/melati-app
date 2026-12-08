@@ -1,5 +1,4 @@
 import { onSchedule } from "firebase-functions/v2/scheduler";
-import { onDocumentWritten } from "firebase-functions/v2/firestore";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions";
 import { db, admin } from "../config.js";
@@ -7,7 +6,6 @@ import { resolveCallerRole } from "../helpers/auth-helpers.js";
 import { toWitaParts, formatYmd, toDateFromYmd, shiftYmd } from "../helpers/date-helpers.js";
 import {
   ensureSnapshotsForAllScopes,
-  ensureSnapshotForYesterdayByScope,
   ensureSnapshotByDateYmdForScope,
 } from "../helpers/snapshot-helpers.js";
 
@@ -23,31 +21,27 @@ export const scheduledCreateDailySnapshot = onSchedule(
   },
 );
 
-export const ensureYesterdaySnapshotOnFirstTxFloor = onDocumentWritten(
+export const scheduledEnsureYesterdaySnapshotMidnight = onSchedule(
   {
-    document: "floors/{floorId}/stokAksesorisTransaksi/{txId}",
-    region: "asia-southeast2",
-    memory: "256MiB",
-    retry: false,
-  },
-  async (event) => {
-    const floorId = String(event.params?.floorId || "")
-      .trim()
-      .toUpperCase();
-    if (!["L1", "L2"].includes(floorId)) return;
-    await ensureSnapshotForYesterdayByScope("firestore-write-fallback-floor", "floor", floorId);
-  },
-);
-
-export const scheduledCreateDailyStockReports = onSchedule(
-  {
-    schedule: "40 23 * * *",
+    schedule: "10 0 * * *",
     timeZone: "Asia/Makassar",
     region: "asia-southeast2",
     memory: "256MiB",
   },
   async () => {
-    await ensureSnapshotsForAllScopes("scheduler-daily-reports", "today");
+    await ensureSnapshotsForAllScopes("scheduler-yesterday-midnight", "yesterday");
+  },
+);
+
+export const scheduledEnsureYesterdaySnapshotMorning = onSchedule(
+  {
+    schedule: "0 6 * * *",
+    timeZone: "Asia/Makassar",
+    region: "asia-southeast2",
+    memory: "256MiB",
+  },
+  async () => {
+    await ensureSnapshotsForAllScopes("scheduler-yesterday-morning", "yesterday");
   },
 );
 

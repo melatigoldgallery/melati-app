@@ -357,7 +357,17 @@
 
 <script setup>
 import { ref, computed, watch, reactive, onMounted, onUnmounted } from "vue";
-import { collection, query, where, getDocs, doc, getDoc, writeBatch, serverTimestamp } from "firebase/firestore";
+import {
+  collection,
+  query,
+  where,
+  getDocs,
+  getCountFromServer,
+  doc,
+  getDoc,
+  writeBatch,
+  serverTimestamp,
+} from "firebase/firestore";
 import { db } from "@/config/firebase";
 import { useAlert } from "@/composables/useAlert";
 import { useAuthStore } from "@/stores/auth";
@@ -389,6 +399,7 @@ import {
   normalizeDetailRecord,
   toMillisSafe,
 } from "@/utils/catalog-search";
+import { loadCategoryBarcodesWithCountGuard } from "@/utils/inventory-ops";
 import BarcodePhotoPreviewModal from "@/components/inventory/BarcodePhotoPreviewModal.vue";
 
 const props = defineProps({
@@ -790,13 +801,23 @@ function selectModalTab(tabKey) {
   currentPage.value = 1;
 }
 
-async function fetchCategoryBarcodesFromServer(catUpper, locVariants, canonicalLoc) {
+function buildCategoryBarcodesQuery(catUpper, locVariants) {
   const colRef = collection(db, "floors", props.activeFloor, "barcodes");
-  const qActive = query(
+  return query(
     colRef,
     where("category", "==", catUpper),
     where("location", "in", locVariants)
   );
+}
+
+async function fetchCategoryBarcodesCountFromServer(catUpper, locVariants) {
+  const qActive = buildCategoryBarcodesQuery(catUpper, locVariants);
+  const countSnap = await getCountFromServer(qActive);
+  return Number(countSnap.data()?.count || 0);
+}
+
+async function fetchCategoryBarcodesFromServer(catUpper, locVariants, canonicalLoc) {
+  const qActive = buildCategoryBarcodesQuery(catUpper, locVariants);
   const activeSnaps = await getDocs(qActive);
   const items = [];
   activeSnaps.forEach((docSnap) => {
@@ -832,50 +853,32 @@ async function loadCategoryBarcodes(force = false) {
     const locVariants = getCanonicalLocationVariants(loc);
     const { canonicalLoc, stockQty, rawStamp, expectedMinAtMs } = getStockSnapshotForTarget(cat, loc);
     const stockStampKey = `${canonicalLoc}:${catUpper}`;
-
-    if (force && !isDryRunCatalogMode()) {
-      const items = await fetchCategoryBarcodesFromServer(catUpper, locVariants, canonicalLoc);
-      categoryBarcodes.value = items;
-      currentPage.value = 1;
-      if (hasCatalogLocationIndex(props.activeFloor)) {
-        await reconcileLocalCategoryLocations(props.activeFloor, catUpper, locVariants, items);
-      }
-      verifiedMismatchStamps.set(`${props.activeFloor}:${stockStampKey}`, `${rawStamp}:${stockQty}:${items.length}`);
-      return;
-    }
+    const mismatchKey = `${props.activeFloor}:${stockStampKey}`;
 
     await syncCatalogIndex(props.activeFloor, {
+      force,
       expectedMinAtMs,
       stockStampKey,
       stockStampValue: rawStamp,
       syncDetails: canViewCatalogDetails.value,
     }).catch(() => {});
 
-    if (!isDryRunCatalogMode() && !hasCatalogLocationIndex(props.activeFloor)) {
-      const items = await fetchCategoryBarcodesFromServer(catUpper, locVariants, canonicalLoc);
-      categoryBarcodes.value = items;
-      currentPage.value = 1;
-      return;
-    }
-
-    let items = getBarcodesByCategoryAndLocation(props.activeFloor, catUpper, locVariants);
-
-    // Self-healing count check for non-Display locations only (guarded once per stock stamp so drifted counters never loop)
-    if (
-      !isDryRunCatalogMode() &&
-      canonicalLoc !== "barang-display" &&
-      stockQty !== null &&
-      items.length !== stockQty
-    ) {
-      const mismatchKey = `${props.activeFloor}:${stockStampKey}`;
-      const mismatchMarker = `${rawStamp}:${stockQty}:${items.length}`;
-      if (verifiedMismatchStamps.get(mismatchKey) !== mismatchMarker) {
-        const serverItems = await fetchCategoryBarcodesFromServer(catUpper, locVariants, canonicalLoc);
-        await reconcileLocalCategoryLocations(props.activeFloor, catUpper, locVariants, serverItems);
-        verifiedMismatchStamps.set(mismatchKey, `${rawStamp}:${stockQty}:${serverItems.length}`);
-        items = serverItems;
-      }
-    }
+    const items = isDryRunCatalogMode()
+      ? getBarcodesByCategoryAndLocation(props.activeFloor, catUpper, locVariants)
+      : await loadCategoryBarcodesWithCountGuard({
+          force,
+          hasLocalIndex: hasCatalogLocationIndex(props.activeFloor),
+          canonicalLoc,
+          stockQty,
+          rawStamp,
+          mismatchKey,
+          memoryMap: verifiedMismatchStamps,
+          storage: typeof window !== "undefined" ? window.sessionStorage : null,
+          getLocalItems: () => getBarcodesByCategoryAndLocation(props.activeFloor, catUpper, locVariants),
+          fetchServerCount: () => fetchCategoryBarcodesCountFromServer(catUpper, locVariants),
+          fetchServerItems: () => fetchCategoryBarcodesFromServer(catUpper, locVariants, canonicalLoc),
+          reconcileLocal: (serverItems) => reconcileLocalCategoryLocations(props.activeFloor, catUpper, locVariants, serverItems),
+        });
 
     categoryBarcodes.value = items;
     currentPage.value = 1;
@@ -1126,7 +1129,7 @@ function openPhotoPreview(b) {
 
 function handleModalShown() {
   if (!props.activeFloor || !props.location || !props.mainCat) return;
-  if (Date.now() - lastWatchLoadAt < 150) return;
+  if (loadingBarcodes.value || Date.now() - lastWatchLoadAt < 1000) return;
   loadCategoryBarcodes(false);
 }
 
