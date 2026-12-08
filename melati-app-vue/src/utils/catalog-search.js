@@ -63,6 +63,101 @@ export function getBarcodePhotoUrl(floorId, barcode, detail, location, options =
   return buildStorageDownloadUrl(bucket, `floors/${floorId}/barcode-photos/${cleanBc}.webp`, pt, pv);
 }
 
+function formatCompactSizeNum(num) {
+  return Number.isInteger(num) ? String(num) : String(Number(num.toFixed(2)));
+}
+
+/**
+ * Extract size/diameter (`s`, `sm`, `sx`) from `Pabrik` (and explicit size/diameter markers in `Keterangan` as fallback).
+ */
+export function extractCatalogSize(pabrik, keterangan = "") {
+  const parseFromText = (rawText, allowBareTail) => {
+    const clean = String(rawText ?? "").trim();
+    if (!clean || clean === "-") return null;
+
+    // 1. CM / Range CM (skip tiny stone measurements < 3cm in Keterangan fallback)
+    const cmMatch = clean.match(/(\d+(?:[.,]\d+)?)\s*(?:-\s*(\d+(?:[.,]\d+)?))?\s*CM\b/i);
+    if (cmMatch) {
+      const a = parseFloat(cmMatch[1].replace(",", "."));
+      const b = cmMatch[2] ? parseFloat(cmMatch[2].replace(",", ".")) : null;
+      const minBound = allowBareTail ? 0.1 : 3;
+      if (Number.isFinite(a) && a >= minBound && a <= 90) {
+        if (b !== null && Number.isFinite(b) && b >= minBound && b <= 90) {
+          const sm = Math.min(a, b);
+          const sx = Math.max(a, b);
+          return { s: `${formatCompactSizeNum(sm)}-${formatCompactSizeNum(sx)}cm`, sm, sx };
+        }
+        return { s: `${formatCompactSizeNum(a)}cm`, sm: a, sx: a };
+      }
+    }
+
+    // 2a. Diameter keywords: DIAMETER / DIAM / DIA / D / Ø (e.g. UBS D5.4, KH D 5.4, UBS D5)
+    if (!/\$/.test(clean)) {
+      const diamPattern = allowBareTail
+        ? /(?:\b(?:DIAMETER|DIAM|DIA)\s*[:.-]?|\bD\s*[:.-]?|Ø\s*)\s*(\d+(?:[.,]\d+)?)(?:\s*-\s*(\d+(?:[.,]\d+)?))?\b/i
+        : /(?:\b(?:DIAMETER|DIAM|DIA)\s*[:.-]?|Ø\s*)\s*(\d+(?:[.,]\d+)?)(?:\s*-\s*(\d+(?:[.,]\d+)?))?\b|\bD\s*[:.-]?\s*(\d+[.,]\d+)(?:\s*-\s*(\d+(?:[.,]\d+)?))?\b/i;
+      const diamMatch = clean.match(diamPattern);
+      if (diamMatch) {
+        const rawA = diamMatch[1] ?? diamMatch[3];
+        const rawB = diamMatch[2] ?? diamMatch[4];
+        const a = parseFloat(String(rawA).replace(",", "."));
+        const b = rawB ? parseFloat(String(rawB).replace(",", ".")) : null;
+        if (Number.isFinite(a) && a >= 2 && a <= 20) {
+          if (b !== null && Number.isFinite(b) && b >= 2 && b <= 20) {
+            const sm = Math.min(a, b);
+            const sx = Math.max(a, b);
+            return { s: `D${formatCompactSizeNum(sm)}-${formatCompactSizeNum(sx)}cm`, sm, sx };
+          }
+          return { s: `D${formatCompactSizeNum(a)}cm`, sm: a, sx: a };
+        }
+      }
+    }
+
+    // 2b. Size keywords: SIZE / SZ / S (in Keterangan fallback only allow SIZE / SZ)
+    const sizePattern = allowBareTail
+      ? /(?:SIZE|SZ|\bS)\s*[:.-]?\s*(\d+(?:[.,]\d+)?)(?:\s*-\s*(\d+(?:[.,]\d+)?))?/i
+      : /\b(?:SIZE|SZ)\s*[:.-]?\s*(\d+(?:[.,]\d+)?)(?:\s*-\s*(\d+(?:[.,]\d+)?))?/i;
+    const sizeMatch = clean.match(sizePattern);
+    if (sizeMatch) {
+      const a = parseFloat(sizeMatch[1].replace(",", "."));
+      const b = sizeMatch[2] ? parseFloat(sizeMatch[2].replace(",", ".")) : null;
+      if (Number.isFinite(a) && a > 0 && a <= 100) {
+        if (b !== null && Number.isFinite(b) && b > 0 && b <= 100) {
+          const sm = Math.min(a, b);
+          const sx = Math.max(a, b);
+          return { s: `${formatCompactSizeNum(sm)}-${formatCompactSizeNum(sx)}`, sm, sx };
+        }
+        return { s: formatCompactSizeNum(a), sm: a, sx: a };
+      }
+    }
+
+    // 3. Fallback factory code + trailing size/diameter/range without CM (e.g. UBS 5.4, LG 3.5, CP 14-17, UBS 50)
+    if (allowBareTail && !/\bCM\b/i.test(clean) && !/\$/.test(clean)) {
+      const tailMatch = clean.match(
+        /^(?:[A-Z]{1,12}(?:\s+[A-Z]{1,12})?(?:\s*[:.]\s*|\s+))?(\d{1,2}(?:[.,]\d+)?)(?:\s*-\s*(\d{1,2}(?:[.,]\d+)?))?\s*$/i
+      );
+      if (tailMatch) {
+        const a = parseFloat(tailMatch[1].replace(",", "."));
+        const b = tailMatch[2] ? parseFloat(tailMatch[2].replace(",", ".")) : null;
+        if (Number.isFinite(a) && a >= 3 && a <= 90) {
+          if (b !== null && Number.isFinite(b) && b >= 3 && b <= 90) {
+            const sm = Math.min(a, b);
+            const sx = Math.max(a, b);
+            return { s: `${formatCompactSizeNum(sm)}-${formatCompactSizeNum(sx)}`, sm, sx };
+          }
+          if (b === null) {
+            return { s: formatCompactSizeNum(a), sm: a, sx: a };
+          }
+        }
+      }
+    }
+
+    return null;
+  };
+
+  return parseFromText(pabrik, true) || parseFromText(keterangan, false) || { s: "", sm: null, sx: null };
+}
+
 export function normalizeDetailRecord(detail) {
   if (!detail || typeof detail !== "object") {
     return {
@@ -80,22 +175,40 @@ export function normalizeDetailRecord(detail) {
       pt: "",
     };
   }
+  const n = String(detail.n ?? "").trim();
+  const p = String(detail.p ?? "").trim();
   const b = typeof detail.b === "number" && Number.isFinite(detail.b) ? detail.b : null;
   const ep = typeof detail.ep === "number" && Number.isFinite(detail.ep) ? detail.ep : null;
   const k = typeof detail.k === "number" && Number.isFinite(detail.k) ? detail.k : null;
-  const sm = typeof detail.sm === "number" && Number.isFinite(detail.sm) ? detail.sm : null;
-  const sx = typeof detail.sx === "number" && Number.isFinite(detail.sx) ? detail.sx : null;
+  let s = String(detail.s ?? "").trim();
+  let sm = typeof detail.sm === "number" && Number.isFinite(detail.sm) ? detail.sm : null;
+  let sx = typeof detail.sx === "number" && Number.isFinite(detail.sx) ? detail.sx : null;
+
+  if (!s && (p || n)) {
+    const derived = extractCatalogSize(p, n);
+    if (derived.s) {
+      s = derived.s;
+      sm = derived.sm;
+      sx = derived.sx;
+    }
+  } else if (s && (sm === null || sx === null)) {
+    const derived = extractCatalogSize(s);
+    if (derived.sm !== null && derived.sx !== null) {
+      sm = derived.sm;
+      sx = derived.sx;
+    }
+  }
 
   return {
     hasDetail: true,
-    n: String(detail.n ?? "").trim(),
+    n,
     b,
     ep,
     k,
-    s: String(detail.s ?? "").trim(),
+    s,
     sm,
     sx,
-    p: String(detail.p ?? "").trim(),
+    p,
     nr: String(detail.nr ?? "").trim(),
     pv: Number(detail.pv) || 0,
     pt: String(detail.pt ?? "").trim(),
@@ -159,8 +272,17 @@ export function searchCatalogItems(items = [], filters = {}) {
   const maxBerat = hasBeratMax ? Number(filters.beratMax) : null;
 
   const sizeQuery = String(filters.sizeQuery ?? "").trim().toLowerCase();
-  const sizeNumMatch = sizeQuery ? sizeQuery.match(/^(\d+(?:[.,]\d+)?)\s*(?:cm)?$/i) : null;
-  const targetSizeNum = sizeNumMatch ? parseFloat(sizeNumMatch[1].replace(",", ".")) : null;
+  const normalizedSizeQuery = sizeQuery.replace(/,/g, ".").replace(/\s*-\s*/g, "-");
+  const sizeNumMatch = normalizedSizeQuery
+    ? normalizedSizeQuery.match(/^(?:diameter|diam|dia|size|sz|uk|s|d|ø)?\s*[:.-]?\s*(\d+(?:\.\d+)?)\s*(?:cm)?$/i)
+    : null;
+  const targetSizeNum = sizeNumMatch ? parseFloat(sizeNumMatch[1]) : null;
+  const sizeRangeMatch =
+    !sizeNumMatch && normalizedSizeQuery
+      ? normalizedSizeQuery.match(/^(?:diameter|diam|dia|size|sz|uk|s|d|ø)?\s*[:.-]?\s*(\d+(?:\.\d+)?)\s*(?:cm)?-(\d+(?:\.\d+)?)\s*(?:cm)?$/i)
+      : null;
+  const targetSizeMin = sizeRangeMatch ? Math.min(parseFloat(sizeRangeMatch[1]), parseFloat(sizeRangeMatch[2])) : null;
+  const targetSizeMax = sizeRangeMatch ? Math.max(parseFloat(sizeRangeMatch[1]), parseFloat(sizeRangeMatch[2])) : null;
 
   const tokens = String(filters.query ?? "")
     .trim()
@@ -185,16 +307,36 @@ export function searchCatalogItems(items = [], filters = {}) {
     }
 
     if (sizeQuery) {
-      if (!item.s) return false;
-      const textHit = item.s.toLowerCase().includes(sizeQuery);
+      let itemS = String(item.s || "").trim();
+      let itemSm = item.sm;
+      let itemSx = item.sx;
+      if (!itemS && (item.p || item.n)) {
+        const derived = extractCatalogSize(item.p, item.n);
+        itemS = derived.s;
+        itemSm = derived.sm;
+        itemSx = derived.sx;
+      } else if (itemS && (typeof itemSm !== "number" || typeof itemSx !== "number")) {
+        const derived = extractCatalogSize(itemS);
+        itemSm = derived.sm;
+        itemSx = derived.sx;
+      }
+      if (!itemS) return false;
+      const textHit = itemS.toLowerCase().replace(/,/g, ".").includes(normalizedSizeQuery);
       const rangeHit =
         targetSizeNum !== null &&
         Number.isFinite(targetSizeNum) &&
-        typeof item.sm === "number" &&
-        typeof item.sx === "number" &&
-        targetSizeNum >= item.sm &&
-        targetSizeNum <= item.sx;
-      if (!textHit && !rangeHit) return false;
+        typeof itemSm === "number" &&
+        typeof itemSx === "number" &&
+        targetSizeNum >= itemSm &&
+        targetSizeNum <= itemSx;
+      const rangeOverlapHit =
+        targetSizeMin !== null &&
+        targetSizeMax !== null &&
+        typeof itemSm === "number" &&
+        typeof itemSx === "number" &&
+        itemSm <= targetSizeMax &&
+        itemSx >= targetSizeMin;
+      if (!textHit && !rangeHit && !rangeOverlapHit) return false;
     }
 
     if (tokens.length > 0) {

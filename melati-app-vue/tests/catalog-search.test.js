@@ -155,6 +155,58 @@ test("searchCatalogItems filters accurately and rejects null values on numeric f
   assert.deepEqual(opts.sizes, ["15", "16-17cm"]);
 });
 
+test("searchCatalogItems and normalizeDetailRecord match bracelet diameters across Pabrik/Keterangan formats and query styles", () => {
+  const details = {
+    "GM-PLAIN": { n: "GELANG CARTIER GOLD", b: 4.5, ep: 0, k: 37.5, s: "", sm: null, sx: null, p: "UBS 5.4", nr: "" },
+    "GM-D": { n: "GELANG BANGLE GOLD", b: 5.1, ep: 0, k: 37.5, s: "", sm: null, sx: null, p: "KH D 5.4", nr: "" },
+    "GM-D2": { n: "GELANG OVAL GOLD", b: 5.0, ep: 0, k: 37.5, s: "", sm: null, sx: null, p: "UBS D5.4", nr: "" },
+    "GM-CM": { n: "GELANG SIEM GOLD", b: 4.8, ep: 0, k: 37.5, s: "5.4cm", sm: 5.4, sx: 5.4, p: "BTG 5.4 CM", nr: "" },
+    "GM-KET": { n: "GELANG POLOS D5.4", b: 4.2, ep: 0, k: 37.5, s: "", sm: null, sx: null, p: "UBS", nr: "" },
+    "GM-OTHER": { n: "GELANG BANGLE GOLD", b: 5.2, ep: 0, k: 37.5, s: "", sm: null, sx: null, p: "UBS D5.6", nr: "" },
+    "GM-RANGE": { n: "GELANG RANTAI", b: 3.1, ep: 0, k: 37.5, s: "", sm: null, sx: null, p: "CP 14-17", nr: "" },
+  };
+  const locs = {
+    "GM-PLAIN": ["barang-display", "GELANG", null],
+    "GM-D": ["barang-display", "GELANG", null],
+    "GM-D2": ["brankas", "GELANG", null],
+    "GM-CM": ["posting", "GELANG", null],
+    "GM-KET": ["barang-display", "GELANG", null],
+    "GM-OTHER": ["barang-display", "GELANG", null],
+    "GM-RANGE": ["barang-display", "GELANG", null],
+  };
+  const items = buildCatalogItems(details, locs, "L2");
+  const expected54 = ["GM-CM", "GM-D", "GM-D2", "GM-KET", "GM-PLAIN"];
+
+  for (const sizeQuery of ["5.4", "5,4", "5.4cm", "5.4 cm", "5.4 CM", "5,4 cm", "D5.4", "d 5.4", "D5,4", "D5.4cm", "D 5.4 cm", "diameter 5.4"]) {
+    const hits = searchCatalogItems(items, { category: "GELANG", sizeQuery }).map((i) => i.barcode);
+    assert.deepEqual(hits, expected54, `Failed for sizeQuery="${sizeQuery}"`);
+  }
+
+  // Substring "cm" only matches items formatted with "cm"
+  assert.deepEqual(
+    searchCatalogItems(items, { category: "GELANG", sizeQuery: "cm" }).map((i) => i.barcode),
+    ["GM-CM", "GM-D", "GM-D2", "GM-KET", "GM-OTHER"]
+  );
+
+  // Raw un-normalized objects passed directly to searchCatalogItems also fall back cleanly
+  const rawHit = searchCatalogItems(
+    [{ barcode: "GM-RAW", location: "brankas", category: "GELANG", n: "GELANG", p: "KH D 5.4", s: "" }],
+    { sizeQuery: "5.4" }
+  );
+  assert.deepEqual(rawHit.map((i) => i.barcode), ["GM-RAW"]);
+
+  // Range query (with or without cm) matches overlapping ranges
+  for (const rangeQuery of ["15 - 16", "15-16cm", "16cm-17cm", "16 - 17 cm"]) {
+    assert.deepEqual(
+      searchCatalogItems(items, { category: "GELANG", sizeQuery: rangeQuery }).map((i) => i.barcode),
+      ["GM-RANGE"],
+      `Failed for rangeQuery="${rangeQuery}"`
+    );
+  }
+  assert.equal(resolveCatalogLengthLabel(items.find((i) => i.barcode === "GM-D")), "D5.4cm");
+  assert.equal(resolveCatalogLengthLabel(items.find((i) => i.barcode === "GM-PLAIN")), "5.4cm");
+});
+
 test("matchesRincianSearch and display formatters handle missing values and karat conversion cleanly", () => {
   assert.equal(formatWeight(null), "-");
   assert.equal(formatWeight(0), "-");

@@ -22,23 +22,34 @@
         </div>
       </div>
 
-      <button
-        type="button"
-        class="catalog-sync-btn"
-        :class="syncBtn.variant"
-        :disabled="syncBtn.disabled"
-        :aria-busy="syncing"
-        :title="syncBtn.title"
-        @click="refreshCatalog(true)"
-      >
-        <span v-if="syncing" class="spinner-border spinner-border-sm" aria-hidden="true"></span>
-        <i v-else class="bi catalog-sync-icon" :class="syncBtn.icon" aria-hidden="true"></i>
-        <span>{{ syncBtn.label }}</span>
-        <span v-if="syncBtn.showUpdateBadge" class="catalog-sync-badge">
-          <span class="catalog-sync-dot" aria-hidden="true"></span>
-          <span>Update</span>
-        </span>
-      </button>
+      <div class="d-flex align-items-center gap-2 flex-wrap">
+        <button
+          type="button"
+          class="catalog-help-btn"
+          @click="openHelpModal"
+        >
+          <i class="bi bi-question-circle" aria-hidden="true"></i>
+          <span>Cara Penggunaan</span>
+        </button>
+
+        <button
+          type="button"
+          class="catalog-sync-btn"
+          :class="syncBtn.variant"
+          :disabled="syncBtn.disabled"
+          :aria-busy="syncing"
+          :title="syncBtn.title"
+          @click="refreshCatalog(true)"
+        >
+          <span v-if="syncing" class="spinner-border spinner-border-sm" aria-hidden="true"></span>
+          <i v-else class="bi catalog-sync-icon" :class="syncBtn.icon" aria-hidden="true"></i>
+          <span>{{ syncBtn.label }}</span>
+          <span v-if="syncBtn.showUpdateBadge" class="catalog-sync-badge">
+            <span class="catalog-sync-dot" aria-hidden="true"></span>
+            <span>Update</span>
+          </span>
+        </button>
+      </div>
     </header>
 
     <div class="card-body p-3 p-md-4 d-flex flex-column gap-3">
@@ -312,7 +323,7 @@
             </div>
           </div>
 
-          <div class="breakdown-grid">
+          <div class="breakdown-grid" :class="{ 'is-five-cols': breakdownSummary.mode === 'ring_size' || breakdownSummary.mode === 'model' }">
             <template v-if="breakdownSummary.mode === 'model_length'">
               <article
                 v-for="row in breakdownSummary.rows"
@@ -618,6 +629,51 @@
     </div>
 
     <BarcodePhotoPreviewModal :item="previewItem" @close="previewItem = null" />
+
+    <dialog
+      ref="helpDialogRef"
+      class="catalog-help-dialog"
+      closedby="any"
+      :aria-labelledby="ids.helpTitle"
+      @close="onHelpDialogClose"
+    >
+      <header class="help-dialog-header">
+        <div class="help-dialog-heading">
+          <span class="help-dialog-icon" aria-hidden="true">
+            <i class="bi bi-lightbulb"></i>
+          </span>
+          <h1 :id="ids.helpTitle" class="help-dialog-title">Cara Mencari Barang</h1>
+        </div>
+        <button
+          type="button"
+          class="help-close-icon-btn"
+          aria-label="Tutup panduan"
+          @click="closeHelpModal"
+        >
+          <i class="bi bi-x-lg" aria-hidden="true"></i>
+        </button>
+      </header>
+
+      <div class="help-dialog-body">
+        <ol class="help-steps">
+          <li>
+            <strong>Mulai Pencarian:</strong> Pilih <strong>Kategori</strong> + <strong>Lokasi Fisik</strong> (mis. <em>GELANG</em> + <em>Display</em>), atau isi <strong>Nama Barang</strong>, lalu klik <strong>Cari</strong>.
+          </li>
+          <li>
+            <strong>Filter Lebih Spesifik :</strong> Gunakan <strong>Kadar</strong>, <strong>Berat Min/Max</strong>, atau <strong>Size</strong> (bisa ketik angka, koma/titik, maupun akhiran <code>cm</code>, mis. <code>15</code>, <code>5.4</code>, <code>43cm</code>, <code>16-17</code>).
+          </li>
+          <li>
+            <strong>Lihat Foto &amp; Ringkasan:</strong> Klik nama/kartu barang untuk memperbesar foto &amp; detail lengkap. Di desktop tersedia tombol <strong>Tabel / Grid</strong> dan <strong>Ringkasan Stok</strong> untuk filter cepat per ukuran/model.
+          </li>
+        </ol>
+      </div>
+
+      <form method="dialog" class="help-dialog-footer">
+        <button type="submit" class="btn btn-primary btn-sm px-3 fw-semibold" autofocus>
+          Mengerti
+        </button>
+      </form>
+    </dialog>
   </section>
 </template>
 
@@ -678,6 +734,7 @@ const ids = {
   caption: `${uid}-caption`,
   pageSize: `${uid}-psize`,
   breakdown: `${uid}-breakdown`,
+  helpTitle: `${uid}-help-title`,
 };
 
 const VIEW_MODE_STORAGE_KEY = "melati_catalog_search_view_mode";
@@ -698,12 +755,14 @@ const viewMode = ref(readStoredViewMode());
 const isDesktop = ref(true);
 const copiedBarcode = ref("");
 const previewItem = ref(null);
+const helpDialogRef = ref(null);
 const brokenPhotos = reactive({});
 const appliedFilters = ref(null);
 const showBreakdown = ref(true);
 const activeBreakdownFilter = ref(null);
 let copyTimer = null;
 let desktopMql = null;
+let helpPressedOutside = false;
 
 const effectiveViewMode = computed(() => (isDesktop.value ? viewMode.value : "table"));
 
@@ -958,6 +1017,49 @@ function openPreview(item) {
   previewItem.value = { ...item, locationLabel: getLocLabel(item.location) };
 }
 
+function openHelpModal() {
+  const dialog = helpDialogRef.value;
+  if (dialog && !dialog.open) {
+    dialog.showModal();
+  }
+}
+
+function closeHelpModal() {
+  helpDialogRef.value?.close();
+}
+
+function onHelpDialogClose() {
+  if (helpDialogRef.value) {
+    helpDialogRef.value.returnValue = "";
+  }
+  helpPressedOutside = false;
+}
+
+function isOutsideHelpDialog(event, dialog) {
+  const rect = dialog.getBoundingClientRect();
+  return (
+    event.clientX < rect.left ||
+    event.clientX > rect.right ||
+    event.clientY < rect.top ||
+    event.clientY > rect.bottom
+  );
+}
+
+function onHelpPointerDown(event) {
+  const dialog = helpDialogRef.value;
+  if (!dialog || !dialog.open) return;
+  helpPressedOutside = isOutsideHelpDialog(event, dialog);
+}
+
+function onHelpPointerUp(event) {
+  const dialog = helpDialogRef.value;
+  if (!dialog || !dialog.open) return;
+  if (helpPressedOutside && isOutsideHelpDialog(event, dialog)) {
+    dialog.close();
+  }
+  helpPressedOutside = false;
+}
+
 async function refreshCatalog(force = false) {
   syncing.value = true;
   syncError.value = "";
@@ -992,11 +1094,21 @@ onMounted(() => {
     isDesktop.value = desktopMql.matches;
     desktopMql.addEventListener("change", handleDesktopMediaChange);
   }
+  const helpDialog = helpDialogRef.value;
+  if (helpDialog && typeof HTMLDialogElement !== "undefined" && !("closedBy" in HTMLDialogElement.prototype)) {
+    helpDialog.addEventListener("pointerdown", onHelpPointerDown);
+    helpDialog.addEventListener("pointerup", onHelpPointerUp);
+  }
   refreshCatalog(false);
 });
 onUnmounted(() => {
   clearTimeout(copyTimer);
   desktopMql?.removeEventListener("change", handleDesktopMediaChange);
+  const helpDialog = helpDialogRef.value;
+  if (helpDialog) {
+    helpDialog.removeEventListener("pointerdown", onHelpPointerDown);
+    helpDialog.removeEventListener("pointerup", onHelpPointerUp);
+  }
 });
 </script>
 
@@ -1032,7 +1144,28 @@ onUnmounted(() => {
   font-variant-numeric: tabular-nums;
 }
 
-/* ─── Header Sync Status & Refresh Button ────────────────────────── */
+/* ─── Header Sync Status & Help Button ───────────────────────────── */
+.catalog-help-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  min-block-size: 36px;
+  min-inline-size: 24px;
+  padding-block: 0.375rem;
+  padding-inline: 0.85rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #1e293b;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
 .catalog-sync-btn {
   display: inline-flex;
   align-items: center;
@@ -1120,6 +1253,12 @@ onUnmounted(() => {
 }
 
 @media (hover: hover) {
+  .catalog-help-btn:hover {
+    background: #eef2ff;
+    border-color: var(--summary-border);
+    color: var(--summary-accent-ink);
+  }
+
   .catalog-sync-btn.is-pending:hover:not(:disabled) {
     --sync-grad-start: #342faa;
     --sync-grad-end: #3751d4;
@@ -1246,6 +1385,7 @@ onUnmounted(() => {
   min-block-size: 34px;
 }
 
+.catalog-help-btn:focus-visible,
 .catalog-sync-btn:focus-visible,
 .filter-input:focus-visible,
 .clear-btn:focus-visible,
@@ -1271,6 +1411,7 @@ onUnmounted(() => {
     font-size: max(1rem, 1em);
     min-block-size: 44px;
   }
+  .catalog-help-btn,
   .catalog-sync-btn,
   .summary-toggle-btn,
   .breakdown-tile-btn,
@@ -1601,13 +1742,31 @@ onUnmounted(() => {
   .breakdown-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .breakdown-grid-span {
-    grid-column: 1 / -1;
+}
+
+.breakdown-grid-span {
+  grid-column: 1 / -1;
+}
+
+.breakdown-grid.is-five-cols {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@container catalog-panel (inline-size >= 520px) {
+  .breakdown-grid.is-five-cols {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@container catalog-panel (inline-size >= 860px) {
+  .breakdown-grid.is-five-cols {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
   }
 }
 
 .breakdown-tile {
   width: 100%;
+  min-inline-size: 0;
   border-radius: 0.75rem;
   border: 1px solid #e2e8f0;
   background: #ffffff;
@@ -1626,6 +1785,19 @@ onUnmounted(() => {
 
 .breakdown-tile-btn {
   padding: 0.6rem 0.75rem;
+}
+
+.breakdown-grid.is-five-cols .breakdown-tile-btn {
+  padding: 0.5rem 0.65rem;
+}
+
+.breakdown-grid.is-five-cols .breakdown-row-top {
+  flex-wrap: wrap;
+  gap: 0.25rem 0.4rem;
+}
+
+.breakdown-grid.is-five-cols .breakdown-bar-track {
+  margin-block-start: auto;
 }
 
 .breakdown-model-card {
@@ -1658,6 +1830,7 @@ onUnmounted(() => {
 }
 
 .breakdown-row-label {
+  min-inline-size: 0;
   font-size: 0.79rem;
   font-weight: 700;
   color: #0f172a;
@@ -1852,6 +2025,7 @@ onUnmounted(() => {
 }
 
 @media (forced-colors: active) {
+  .catalog-help-btn,
   .catalog-sync-btn,
   .catalog-sync-badge,
   .results-summary-bar,
@@ -1966,14 +2140,21 @@ onUnmounted(() => {
 /* ─── Desktop Image Grid ─────────────────────────────────────────── */
 .catalog-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0.85rem;
+}
+
+@container catalog-panel (inline-size >= 900px) {
+  .catalog-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
 }
 
 .catalog-grid-card {
   position: relative;
   display: grid;
   grid-template-rows: auto 1fr auto;
+  min-inline-size: 0;
   border: 1px solid #e2e8f0;
   border-radius: 0.875rem;
   background: #ffffff;
@@ -2241,6 +2422,141 @@ onUnmounted(() => {
     font-weight: 600;
     color: #475569;
     text-align: start;
+  }
+}
+</style>
+
+<style>
+.catalog-help-dialog {
+  margin: auto;
+  padding: 0;
+  inline-size: min(520px, calc(100dvw - 1.5rem));
+  max-inline-size: 100%;
+  max-block-size: calc(100dvh - 1.5rem);
+  overflow: auto;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  border-radius: 1rem;
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow: 0 24px 48px -12px rgba(15, 23, 42, 0.25);
+}
+
+.catalog-help-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+.catalog-help-dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background-color: rgba(15, 23, 42, 0.45);
+}
+
+.catalog-help-dialog .help-dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.9rem 1.15rem;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.catalog-help-dialog .help-dialog-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-inline-size: 0;
+}
+
+.catalog-help-dialog .help-dialog-icon {
+  inline-size: 30px;
+  block-size: 30px;
+  border-radius: 0.55rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #eef2ff;
+  border: 1px solid rgba(63, 55, 201, 0.2);
+  color: #3f37c9;
+  flex-shrink: 0;
+}
+
+.catalog-help-dialog .help-dialog-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1.25;
+  color: #0f172a;
+}
+
+.catalog-help-dialog .help-close-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 34px;
+  min-block-size: 34px;
+  border: 0;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: #475569;
+  cursor: pointer;
+}
+
+@media (pointer: coarse) {
+  .catalog-help-dialog .help-close-icon-btn {
+    min-inline-size: 44px;
+    min-block-size: 44px;
+  }
+}
+
+.catalog-help-dialog .help-close-icon-btn:focus-visible {
+  outline: 2px solid #3f37c9;
+  outline-offset: 2px;
+}
+
+@media (hover: hover) {
+  .catalog-help-dialog .help-close-icon-btn:hover {
+    background: #f1f5f9;
+    color: #0f172a;
+  }
+}
+
+.catalog-help-dialog .help-dialog-body {
+  padding: 1rem 1.15rem;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: #334155;
+}
+
+.catalog-help-dialog .help-steps {
+  margin: 0;
+  padding-inline-start: 1.2rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.catalog-help-dialog .help-steps code {
+  padding: 0.08rem 0.35rem;
+  border-radius: 0.35rem;
+  background: #f1f5f9;
+  color: #312e81;
+  font-size: 0.8125rem;
+}
+
+.catalog-help-dialog .help-dialog-footer {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0.75rem 1.15rem;
+  border-top: 1px solid #e2e8f0;
+  background: #f8fafc;
+}
+
+@media (forced-colors: active) {
+  .catalog-help-dialog,
+  .catalog-help-dialog .help-dialog-icon {
+    background: Canvas;
+    color: CanvasText;
+    border-color: CanvasText;
   }
 }
 </style>

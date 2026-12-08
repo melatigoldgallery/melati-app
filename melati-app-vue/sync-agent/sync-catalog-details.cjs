@@ -128,59 +128,98 @@ function formatNum(num) {
 }
 
 /**
- * Ekstraksi 3-lapis ukuran perhiasan dari kolom Pabrik:
- * Lapis 1: panjang CM / rentang (P 43CM, UBS 35 CM, MJJ 16-17CM)
- * Lapis 2: keyword SIZE / SZ / S (SIZE 19, LG SIZE 17, ILY S10)
- * Lapis 3: fallback angka ekor cincin (LG 15, batas wajar 4..35)
+ * Ekstraksi ukuran/diameter perhiasan dari kolom Pabrik (dan fallback Keterangan eksplisit):
+ * Lapis 1: panjang CM / rentang (P 43CM, UBS 35 CM, MJJ 16-17CM, BTG 5.4 CM)
+ * Lapis 2: keyword SIZE / SZ / S (SIZE 19, LG SIZE 17, ILY S10) & DIAMETER / DIA / D / Ø (UBS D5.4, KH D 5.4)
+ * Lapis 3: fallback angka/rentang ekor tanpa CM & $ (LG 15, UBS 5.4, LG 3.5, CP 14-17, UBS 50)
  */
-function extractSize(pabrik) {
-  const clean = String(pabrik ?? "").trim();
-  if (!clean || clean === "-") {
-    return { s: "", sm: null, sx: null, layer: 0 };
-  }
+function extractSize(pabrik, keterangan = "") {
+  const parseText = (rawText, fromPabrik) => {
+    const clean = String(rawText ?? "").trim();
+    if (!clean || clean === "-") return null;
 
-  // Lapis 1: CM / Range CM
-  const cmMatch = clean.match(/(\d+(?:[.,]\d+)?)\s*(?:-\s*(\d+(?:[.,]\d+)?))?\s*CM\b/i);
-  if (cmMatch) {
-    const a = parseFloat(cmMatch[1].replace(",", "."));
-    const b = cmMatch[2] ? parseFloat(cmMatch[2].replace(",", ".")) : null;
-    if (Number.isFinite(a) && a > 0) {
-      if (b !== null && Number.isFinite(b) && b > 0) {
-        const sm = Math.min(a, b);
-        const sx = Math.max(a, b);
-        return { s: `${formatNum(sm)}-${formatNum(sx)}cm`, sm, sx, layer: 1 };
-      }
-      return { s: `${formatNum(a)}cm`, sm: a, sx: a, layer: 1 };
-    }
-  }
-
-  // Lapis 2: Keyword SIZE / SZ / S
-  const sizeMatch = clean.match(/(?:SIZE|SZ|\bS)\s*[:.-]?\s*(\d+(?:[.,]\d+)?)(?:\s*-\s*(\d+(?:[.,]\d+)?))?/i);
-  if (sizeMatch) {
-    const a = parseFloat(sizeMatch[1].replace(",", "."));
-    const b = sizeMatch[2] ? parseFloat(sizeMatch[2].replace(",", ".")) : null;
-    if (Number.isFinite(a) && a > 0 && a <= 100) {
-      if (b !== null && Number.isFinite(b) && b > 0 && b <= 100) {
-        const sm = Math.min(a, b);
-        const sx = Math.max(a, b);
-        return { s: `${formatNum(sm)}-${formatNum(sx)}`, sm, sx, layer: 2 };
-      }
-      return { s: formatNum(a), sm: a, sx: a, layer: 2 };
-    }
-  }
-
-  // Lapis 3: Fallback kode pabrik + angka ekor cincin (tanpa CM)
-  if (!/\bCM\b/i.test(clean)) {
-    const tailMatch = clean.match(/^[A-Z]{1,6}\s+(\d{1,2}(?:[.,]5)?)\s*$/i);
-    if (tailMatch) {
-      const a = parseFloat(tailMatch[1].replace(",", "."));
-      if (Number.isFinite(a) && a >= 4 && a <= 35) {
-        return { s: formatNum(a), sm: a, sx: a, layer: 3 };
+    // Lapis 1: CM / Range CM
+    const cmMatch = clean.match(/(\d+(?:[.,]\d+)?)\s*(?:-\s*(\d+(?:[.,]\d+)?))?\s*CM\b/i);
+    if (cmMatch) {
+      const a = parseFloat(cmMatch[1].replace(",", "."));
+      const b = cmMatch[2] ? parseFloat(cmMatch[2].replace(",", ".")) : null;
+      const minVal = fromPabrik ? 0.01 : 3;
+      if (Number.isFinite(a) && a >= minVal && (fromPabrik || a <= 90)) {
+        if (b !== null && Number.isFinite(b) && b >= minVal && (fromPabrik || b <= 90)) {
+          const sm = Math.min(a, b);
+          const sx = Math.max(a, b);
+          return { s: `${formatNum(sm)}-${formatNum(sx)}cm`, sm, sx, layer: fromPabrik ? 1 : 4 };
+        }
+        return { s: `${formatNum(a)}cm`, sm: a, sx: a, layer: fromPabrik ? 1 : 4 };
       }
     }
-  }
 
-  return { s: "", sm: null, sx: null, layer: 0 };
+    // Lapis 2a: Keyword Diameter (DIAMETER / DIAM / DIA / D / Ø)
+    if (!/\$/.test(clean)) {
+      const diamPattern = fromPabrik
+        ? /(?:\b(?:DIAMETER|DIAM|DIA)\s*[:.-]?|\bD\s*[:.-]?|Ø\s*)\s*(\d+(?:[.,]\d+)?)(?:\s*-\s*(\d+(?:[.,]\d+)?))?\b/i
+        : /(?:\b(?:DIAMETER|DIAM|DIA)\s*[:.-]?|Ø\s*)\s*(\d+(?:[.,]\d+)?)(?:\s*-\s*(\d+(?:[.,]\d+)?))?\b|\bD\s*[:.-]?\s*(\d+[.,]\d+)(?:\s*-\s*(\d+(?:[.,]\d+)?))?\b/i;
+      const diamMatch = clean.match(diamPattern);
+      if (diamMatch) {
+        const rawA = diamMatch[1] ?? diamMatch[3];
+        const rawB = diamMatch[2] ?? diamMatch[4];
+        const a = parseFloat(String(rawA).replace(",", "."));
+        const b = rawB ? parseFloat(String(rawB).replace(",", ".")) : null;
+        if (Number.isFinite(a) && a >= 2 && a <= 20) {
+          if (b !== null && Number.isFinite(b) && b >= 2 && b <= 20) {
+            const sm = Math.min(a, b);
+            const sx = Math.max(a, b);
+            return { s: `D${formatNum(sm)}-${formatNum(sx)}cm`, sm, sx, layer: fromPabrik ? 2 : 4 };
+          }
+          return { s: `D${formatNum(a)}cm`, sm: a, sx: a, layer: fromPabrik ? 2 : 4 };
+        }
+      }
+    }
+
+    // Lapis 2b: Keyword SIZE / SZ / S (fallback Keterangan hanya SIZE / SZ)
+    const sizePattern = fromPabrik
+      ? /(?:SIZE|SZ|\bS)\s*[:.-]?\s*(\d+(?:[.,]\d+)?)(?:\s*-\s*(\d+(?:[.,]\d+)?))?/i
+      : /\b(?:SIZE|SZ)\s*[:.-]?\s*(\d+(?:[.,]\d+)?)(?:\s*-\s*(\d+(?:[.,]\d+)?))?/i;
+    const sizeMatch = clean.match(sizePattern);
+    if (sizeMatch) {
+      const a = parseFloat(sizeMatch[1].replace(",", "."));
+      const b = sizeMatch[2] ? parseFloat(sizeMatch[2].replace(",", ".")) : null;
+      if (Number.isFinite(a) && a > 0 && a <= 100) {
+        if (b !== null && Number.isFinite(b) && b > 0 && b <= 100) {
+          const sm = Math.min(a, b);
+          const sx = Math.max(a, b);
+          return { s: `${formatNum(sm)}-${formatNum(sx)}`, sm, sx, layer: fromPabrik ? 2 : 4 };
+        }
+        return { s: formatNum(a), sm: a, sx: a, layer: fromPabrik ? 2 : 4 };
+      }
+    }
+
+    // Lapis 3: Fallback kode pabrik + angka/rentang ekor tanpa CM & tanpa $ (batas 3..90)
+    if (fromPabrik && !/\bCM\b/i.test(clean) && !/\$/.test(clean)) {
+      const tailMatch = clean.match(
+        /^(?:[A-Z]{1,12}(?:\s+[A-Z]{1,12})?(?:\s*[:.]\s*|\s+))?(\d{1,2}(?:[.,]\d+)?)(?:\s*-\s*(\d{1,2}(?:[.,]\d+)?))?\s*$/i
+      );
+      if (tailMatch) {
+        const a = parseFloat(tailMatch[1].replace(",", "."));
+        const b = tailMatch[2] ? parseFloat(tailMatch[2].replace(",", ".")) : null;
+        if (Number.isFinite(a) && a >= 3 && a <= 90) {
+          if (b !== null) {
+            if (Number.isFinite(b) && b >= 3 && b <= 90) {
+              const sm = Math.min(a, b);
+              const sx = Math.max(a, b);
+              return { s: `${formatNum(sm)}-${formatNum(sx)}`, sm, sx, layer: 3 };
+            }
+          } else {
+            return { s: formatNum(a), sm: a, sx: a, layer: 3 };
+          }
+        }
+      }
+    }
+
+    return null;
+  };
+
+  return parseText(pabrik, true) || parseText(keterangan, false) || { s: "", sm: null, sx: null, layer: 0 };
 }
 
 function parseFiniteOrNull(val) {
@@ -200,7 +239,7 @@ function normalizeMasterRow(row = {}) {
   const p = String(row["Pabrik"] ?? "").trim();
   const nr = String(row["No Nota Reg"] ?? "").trim();
   const alamatFoto = String(row["AlamatFoto"] ?? "").trim();
-  const { s, sm, sx } = extractSize(p);
+  const { s, sm, sx } = extractSize(p, n);
 
   return { barcode, pr, n, b, ep, k, s, sm, sx, p, nr, alamatFoto };
 }
@@ -371,8 +410,11 @@ function buildBaseIndexPayload(targetFloor, stateItems, maxPrimary, generatedAt 
   const items = {};
   for (const [barcode, entry] of Object.entries(stateItems || {})) {
     if (!entry || !entry.d) continue;
+    const detail = entry.d;
+    const enrichedSize = !detail.s && (detail.p || detail.n) ? extractSize(detail.p, detail.n) : null;
     items[barcode] = {
-      ...entry.d,
+      ...detail,
+      ...(enrichedSize?.s ? { s: enrichedSize.s, sm: enrichedSize.sm, sx: enrichedSize.sx } : {}),
       pv: entry.pv || 0,
       pt: entry.pt || "",
     };
