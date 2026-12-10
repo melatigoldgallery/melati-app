@@ -369,13 +369,11 @@ function findMatchedMutationLog(h) {
 
 function getHistoryFlow(h) {
   if (h.origin && h.destination) {
-    const origin = h.origin === h.destination ? "sistem_baru" : h.origin;
-    return `${getSubDocLabel(origin)} → ${getSubDocLabel(h.destination)}`;
+    return `${getSubDocLabel(h.origin)} → ${getSubDocLabel(h.destination)}`;
   }
   const matched = findMatchedMutationLog(h);
   if (matched) {
-    const origin = matched.origin === matched.destination ? "sistem_baru" : matched.origin;
-    return `${getSubDocLabel(origin)} → ${getSubDocLabel(matched.destination)}`;
+    return `${getSubDocLabel(matched.origin)} → ${getSubDocLabel(matched.destination)}`;
   }
   return "";
 }

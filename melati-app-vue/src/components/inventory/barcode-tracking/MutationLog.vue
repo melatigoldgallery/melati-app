@@ -151,7 +151,7 @@
                 <td>
                   <div class="d-flex align-items-center gap-2">
                     <span class="badge bg-secondary-subtle text-secondary border px-2 py-1 d-inline-block text-truncate text-center" style="width: 130px;">
-                      {{ getSubDocLabel(log.origin === log.destination ? 'sistem_baru' : log.origin) }}
+                      {{ getSubDocLabel(log.origin) }}
                     </span>
                     <i class="bi bi-arrow-right text-muted small flex-shrink-0"></i>
                     <span class="badge d-inline-block text-truncate text-center" :class="isStopLocation(log.destination) ? 'bg-danger-subtle text-danger border border-danger-subtle' : 'bg-primary-subtle text-primary border'" style="width: 130px;">

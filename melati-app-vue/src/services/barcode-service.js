@@ -84,9 +84,9 @@ export async function autoResolveDiscrepancies(floorId, barcodeIds, destination,
   }
 }
 
-export async function executeBarcodeMutation({ barcodes, origin, destination, pemindah, notes, floorId, defaultDetailType, category, allowCategoryOverride, allowNewBarcode }) {
+export async function executeBarcodeMutation({ barcodes, origin, destination, pemindah, notes, floorId, defaultDetailType, category, allowCategoryOverride, allowNewBarcode, allowInPlaceMetadataSync = false }) {
   const callable = httpsCallable(functions, "executeBarcodeMutation");
-  const res = await callable({ barcodes, origin, destination, pemindah, notes, floorId, defaultDetailType, category, allowCategoryOverride, allowNewBarcode });
+  const res = await callable({ barcodes, origin, destination, pemindah, notes, floorId, defaultDetailType, category, allowCategoryOverride, allowNewBarcode, allowInPlaceMetadataSync });
 
   if (res.data?.success && ["barang-display", "laku", "mutasi"].includes(destination)) {
     const barcodeIds = barcodes.map(b => typeof b === "string" ? b : b.barcode).filter(Boolean);

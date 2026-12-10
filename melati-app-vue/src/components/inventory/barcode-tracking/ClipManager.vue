@@ -442,6 +442,7 @@ import {
 } from "@/services/barcode-service";
 
 import {
+  getCanonicalLocationKey,
   getDynamicColorTypes,
   getDynamicHalaTypes,
   invalidateBarcodeCache,
@@ -848,13 +849,14 @@ function triggerBarcodeVerification(barcodesArray) {
 
       // Auto-sync: If the selected clip has a bound subType (e.g. 'GA' for Gelang or 'HIJAU'),
       // check if any registered barcodes currently in 'belum-posting' have mismatched detailType (e.g. 'KA')
+      const canonicalBelumPosting = getCanonicalLocationKey(belumPostingKey.value);
       const targetSubType = getClipSubType(selectedClip.value);
       const targetCategory = selectedClip.value.category;
       if (targetSubType && selectedClip.value && selectedClip.value.id === currentClipId) {
         const mismatchedBarcodes = barcodesArray.filter(bc => {
           const status = statuses[bc];
           return status && status.exists && 
-                 status.location === belumPostingKey.value && 
+                 getCanonicalLocationKey(status.location) === canonicalBelumPosting && 
                  status.detailType !== targetSubType;
         });
 
@@ -870,6 +872,7 @@ function triggerBarcodeVerification(barcodesArray) {
               category: targetCategory,
               defaultDetailType: targetSubType,
               allowCategoryOverride: true,
+              allowInPlaceMetadataSync: true,
             });
 
             mismatchedBarcodes.forEach(bc => {
@@ -894,7 +897,7 @@ function triggerBarcodeVerification(barcodesArray) {
       // remove it from the clip document.
       const movedBarcodes = barcodesArray.filter(bc => {
         const status = statuses[bc];
-        return status && status.exists && status.location !== belumPostingKey.value;
+        return status && status.exists && getCanonicalLocationKey(status.location) !== canonicalBelumPosting;
       });
 
       if (movedBarcodes.length > 0 && selectedClip.value && selectedClip.value.id === currentClipId) {
@@ -924,8 +927,41 @@ async function syncCurrentClipBarcodes() {
   syncingClip.value = true;
   try {
     const list = selectedClip.value.barcodes;
+    const statuses = { ...barcodeStatuses.value };
+    const missing = list.filter((bc) => !statuses[bc]);
+    if (missing.length > 0) {
+      for (let i = 0; i < missing.length; i += 200) {
+        const res = await checkBarcodesStatus(missing.slice(i, i + 200), auth.activeFloor);
+        if (res && Array.isArray(res.results)) {
+          res.results.forEach((item) => {
+            statuses[item.barcode] = {
+              exists: item.exists,
+              location: item.location || (item.exists ? "Ada" : "Belum Terdaftar"),
+              category: item.category || "",
+              detailType: item.detailType || "",
+            };
+          });
+        }
+      }
+      setSessionCachedStatuses(statuses);
+      barcodeStatuses.value = statuses;
+    }
+
+    const canonicalBelumPosting = getCanonicalLocationKey(belumPostingKey.value);
+    const listToSync = list.filter((bc) => {
+      const st = statuses[bc];
+      if (!st || !st.exists) return false;
+      if (getCanonicalLocationKey(st.location) !== canonicalBelumPosting) return false;
+      return (st.detailType || "") !== targetSubType || (targetCategory && st.category !== targetCategory);
+    });
+
+    if (listToSync.length === 0) {
+      toast("Semua barcode di klip ini sudah sesuai jenisnya.");
+      return;
+    }
+
     await executeBarcodeMutation({
-      barcodes: list,
+      barcodes: listToSync,
       origin: belumPostingKey.value,
       destination: belumPostingKey.value,
       pemindah: auth.currentUser?.displayName || auth.currentUser?.email || "System (Manual-Sync)",
@@ -934,9 +970,19 @@ async function syncCurrentClipBarcodes() {
       category: targetCategory,
       defaultDetailType: targetSubType,
       allowCategoryOverride: true,
+      allowInPlaceMetadataSync: true,
     });
 
-    toast(`Berhasil menyinkronkan ${list.length} barcode ke jenis ${getClipBadgeLabel(selectedClip.value)}.`);
+    listToSync.forEach((bc) => {
+      if (statuses[bc]) {
+        statuses[bc].detailType = targetSubType;
+        statuses[bc].category = targetCategory || statuses[bc].category;
+      }
+    });
+    setSessionCachedStatuses(statuses);
+    barcodeStatuses.value = { ...statuses };
+
+    toast(`Berhasil menyinkronkan ${listToSync.length} barcode ke jenis ${getClipBadgeLabel(selectedClip.value)}.`);
     triggerParentReload();
     triggerBarcodeVerification(list);
   } catch (e) {
@@ -1021,10 +1067,11 @@ async function addBarcodesToClip() {
             detailType: item.detailType || "",
           };
         });
+        const canonicalBelumPosting = getCanonicalLocationKey(belumPostingKey.value);
         barcodesToRegister = statusRes.results
           .filter(item => {
             if (!item.exists) return true;
-            if (item.location !== belumPostingKey.value) return true;
+            if (getCanonicalLocationKey(item.location) !== canonicalBelumPosting) return true;
             if (targetDetailType && item.detailType !== targetDetailType) return true;
             if (category && item.category !== category) return true;
             return false;
@@ -1050,6 +1097,7 @@ async function addBarcodesToClip() {
           category: category,
           allowCategoryOverride: true,
           allowNewBarcode: true,
+          allowInPlaceMetadataSync: true,
         });
       } else {
         const groups = {};
@@ -1072,6 +1120,7 @@ async function addBarcodesToClip() {
             category: category,
             allowCategoryOverride: true,
             allowNewBarcode: true,
+            allowInPlaceMetadataSync: true,
           });
         }
       }
@@ -1301,10 +1350,11 @@ async function executeMoveData() {
     const barcodesToMutate = [];
     const barcodesToRemove = [];
 
+    const canonicalBelumPosting = getCanonicalLocationKey(belumPostingKey.value);
     barcodesToCheck.forEach((bc) => {
       const status = statuses[bc];
       if (status && status.exists) {
-        if (status.location === belumPostingKey.value) {
+        if (getCanonicalLocationKey(status.location) === canonicalBelumPosting) {
           barcodesToMutate.push(bc);
         } else {
           barcodesToRemove.push(bc);

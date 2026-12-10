@@ -90,7 +90,7 @@ export function isRevertOrigin(origin, destination) {
   return Boolean(origin && origin !== destination && origin !== "sistem_baru");
 }
 
-export async function executeMutationLogic(t, dbFloorRef, barcodes, destination, petugas, notes, origin = "any", defaultDetailType = "", defaultCategory = "", allowCategoryOverride = false, bypassLockCheck = false, logCollection = "", allowNewBarcode = false) {
+export async function executeMutationLogic(t, dbFloorRef, barcodes, destination, petugas, notes, origin = "any", defaultDetailType = "", defaultCategory = "", allowCategoryOverride = false, bypassLockCheck = false, logCollection = "", allowNewBarcode = false, allowInPlaceMetadataSync = false) {
   destination = getCanonicalLocationKey(destination);
   if (origin && origin !== "any") origin = getCanonicalLocationKey(origin);
 
@@ -111,6 +111,7 @@ export async function executeMutationLogic(t, dbFloorRef, barcodes, destination,
   }
 
   const barcodeDetails = [];
+  const sameLocationIds = [];
   const targetLocations = new Set([destination]);
 
   // 1. Validation and origin resolution phase
@@ -131,13 +132,21 @@ export async function executeMutationLogic(t, dbFloorRef, barcodes, destination,
       const data = snap.data();
       oldCategory = data.category;
       oldDetailType = data.detailType;
-      resolvedOrigin = data.location || destination;
+      resolvedOrigin = data.location ? getCanonicalLocationKey(data.location) : destination;
       
       category = allowCategoryOverride ? (inputCategory || defaultCategory || data.category) : (data.category || defaultCategory || parsed.mainCat);
       detailType = allowCategoryOverride ? (inputDetailType || defaultDetailType || data.detailType) : (data.detailType || defaultDetailType || parsed.subType);
       
       if (data.in_mutasi && !bypassLockCheck) {
         throw new HttpsError("failed-precondition", `Barcode ${id} terkunci (sudah laku/mutasi).`);
+      }
+
+      const metadataChanged =
+        allowInPlaceMetadataSync &&
+        (String(oldCategory || "").toUpperCase() !== String(category || "").toUpperCase() ||
+          (oldDetailType || null) !== (detailType || null));
+      if (logCollection !== "desktopSyncLogs" && resolvedOrigin === destination && !metadataChanged) {
+        sameLocationIds.push(id);
       }
     } else {
       exists = false;
@@ -159,6 +168,13 @@ export async function executeMutationLogic(t, dbFloorRef, barcodes, destination,
       oldDetailType
     });
   });
+
+  if (sameLocationIds.length > 0) {
+    throw new HttpsError(
+      "failed-precondition",
+      `Barcode ${sameLocationIds.join(", ")} sudah berada di lokasi tujuan (${destination}).`
+    );
+  }
 
   // Step 2: Read all required stocks documents inside the transaction
   const stockLocationList = Array.from(targetLocations);
@@ -212,7 +228,7 @@ export async function executeMutationLogic(t, dbFloorRef, barcodes, destination,
   };
 
   barcodeDetails.forEach((info) => {
-    if (info.resolvedOrigin !== destination || info.oldCategory !== info.category || info.oldDetailType !== info.detailType) {
+    if (info.resolvedOrigin !== destination || info.oldCategory !== info.category || (info.oldDetailType || null) !== (info.detailType || null)) {
       addChange(info.resolvedOrigin, info.oldCategory, info.oldDetailType, -1);
       addChange(destination, info.category, info.detailType, 1);
     } else if (!info.exists) {

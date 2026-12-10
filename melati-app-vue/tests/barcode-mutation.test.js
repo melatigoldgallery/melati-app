@@ -311,3 +311,60 @@ test("verifySyncApiKey fails closed when SYNC_API_KEY is unset and validates hea
     else process.env.SYNC_API_KEY = prev;
   }
 });
+
+test("executeMutationLogic rejects barcodes already at destination including aliases and detailType overrides", async () => {
+  // Exact same location (e.g. barang-display -> barang-display)
+  {
+    const { store, dbFloorRef, t } = createMockFirestore({
+      "barcodes/GP-004175": { barcode: "GP-004175", category: "GELANG", detailType: null, location: "barang-display" },
+      "stocks/barang-display": { GELANG: { quantity: 5 } },
+    });
+    await assert.rejects(
+      () => executeMutationLogic(t, dbFloorRef, ["GP-004175"], "barang-display", "EMI", "Dipajang", "any", "", "GELANG", true),
+      (err) => err?.code === "failed-precondition" && /GP-004175.*sudah berada di lokasi tujuan/i.test(err.message),
+    );
+    assert.equal(store.has("barcodeMutationLogs/auto_1"), false);
+    assert.equal(store.get("stocks/barang-display")?.GELANG?.quantity, 5);
+  }
+
+  // Canonical location alias (display in DB vs barang-display dest, and detailType diff with allowCategoryOverride)
+  {
+    const { store, dbFloorRef, t } = createMockFirestore({
+      "barcodes/K-00999": { barcode: "K-00999", category: "KALUNG", detailType: "HIJAU", location: "display" },
+      "stocks/barang-display": { KALUNG: { quantity: 2, details: { HIJAU: 2 } } },
+    });
+    await assert.rejects(
+      () => executeMutationLogic(t, dbFloorRef, ["K-00999"], "display", "EMI", "Dipajang", "any", "PUTIH", "KALUNG", true),
+      (err) => err?.code === "failed-precondition" && /K-00999.*sudah berada di lokasi tujuan/i.test(err.message),
+    );
+    assert.equal(store.has("barcodeMutationLogs/auto_1"), false);
+    assert.equal(store.get("barcodes/K-00999")?.detailType, "HIJAU");
+  }
+});
+
+test("executeMutationLogic allows in-place metadata sync only when allowInPlaceMetadataSync is true and metadata changes", async () => {
+  const { store, dbFloorRef, t } = createMockFirestore({
+    "barcodes/HL-001": { barcode: "HL-001", category: "HALA & SDW", detailType: "KA", location: "posting" },
+    "stocks/posting": { "HALA & SDW": { quantity: 1, details: { KA: 1, GA: 0 } } },
+  });
+
+  // Unchanged metadata is still rejected even with allowInPlaceMetadataSync=true
+  await assert.rejects(
+    () => executeMutationLogic(t, dbFloorRef, ["HL-001"], "posting", "ClipSync", "Sync", "posting", "KA", "HALA & SDW", true, false, "", false, true),
+    (err) => err?.code === "failed-precondition" && /sudah berada di lokasi tujuan/i.test(err.message),
+  );
+
+  // Changed detailType succeeds with allowInPlaceMetadataSync=true
+  await executeMutationLogic(t, dbFloorRef, ["HL-001"], "posting", "ClipSync", "Auto-Sync", "posting", "GA", "HALA & SDW", true, false, "", false, true);
+  assert.equal(store.get("barcodes/HL-001")?.detailType, "GA");
+  assert.equal(store.get("stocks/posting")?.["HALA & SDW"]?.details?.KA, 0);
+  assert.equal(store.get("stocks/posting")?.["HALA & SDW"]?.details?.GA, 1);
+});
+
+test("executeMutationLogic preserves desktopSyncLogs behavior without throwing on same-location retries", async () => {
+  const { store, dbFloorRef, t } = createMockFirestore({
+    "barcodes/GP-004175": { barcode: "GP-004175", category: "GELANG", detailType: null, location: "laku", in_mutasi: true },
+  });
+  await executeMutationLogic(t, dbFloorRef, ["GP-004175"], "laku", "Sync Agent Sales", "Retry", "barang-display", "", "", false, true, "desktopSyncLogs");
+  assert.equal(store.get("barcodes/GP-004175")?.location, "laku");
+});

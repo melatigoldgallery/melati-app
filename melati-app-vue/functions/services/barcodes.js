@@ -102,7 +102,8 @@ export const executeBarcodeMutation = onCall(
       defaultDetailType = "",
       category = "",
       allowCategoryOverride = false,
-      allowNewBarcode = false
+      allowNewBarcode = false,
+      allowInPlaceMetadataSync = false
     } = request.data || {};
 
     if (!Array.isArray(barcodes) || barcodes.length === 0) {
@@ -115,7 +116,7 @@ export const executeBarcodeMutation = onCall(
     const dbFloorRef = db.collection("floors").doc(floorId);
 
     await db.runTransaction(async (t) => {
-      await executeMutationLogic(t, dbFloorRef, barcodes, destination, pemindah, notes, origin || "any", defaultDetailType, category, allowCategoryOverride, false, "", allowNewBarcode);
+      await executeMutationLogic(t, dbFloorRef, barcodes, destination, pemindah, notes, origin || "any", defaultDetailType, category, allowCategoryOverride, false, "", allowNewBarcode, Boolean(allowInPlaceMetadataSync));
     });
 
     return { success: true };

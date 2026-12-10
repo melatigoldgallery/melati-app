@@ -73,6 +73,22 @@
               </div>
             </div>
 
+            <!-- Banner Peringatan jika ada Barcode Sudah Berada di Lokasi Tujuan -->
+            <div v-if="alreadyInDestBarcodes.length > 0" class="alert alert-danger py-2 px-3 small border-0 rounded-3 mb-3 shadow-xs">
+              <div class="fw-bold d-flex align-items-center gap-1 mb-1 text-danger">
+                <i class="bi bi-exclamation-octagon-fill fs-6"></i>
+                <span>Barcode Sudah Berada di Lokasi Tujuan!</span>
+              </div>
+              <div>
+                Barcode berikut sudah berada di <strong>{{ getDestinationLabel(destination) }}</strong>:
+                <strong>{{ alreadyInDestBarcodes.join(", ") }}</strong>
+              </div>
+              <div class="mt-1 text-dark">
+                <i class="bi bi-info-circle me-1"></i>
+                Hapus barcode di atas atau pilih lokasi tujuan lain untuk melanjutkan.
+              </div>
+            </div>
+
             <div class="mb-3">
               <label class="form-label small fw-bold text-secondary">Scan Barcode</label>
               <textarea
@@ -143,7 +159,11 @@
               </select>
             </div>
 
-            <div v-if="barcodeStatus" class="alert alert-info py-2 px-3 mt-3 small border-0 rounded-2 d-flex align-items-center gap-2">
+            <div
+              v-if="barcodeStatus"
+              class="alert py-2 px-3 mt-3 small border-0 rounded-2 d-flex align-items-center gap-2"
+              :class="barcodeStatus.startsWith('Gagal:') ? 'alert-danger' : 'alert-info'"
+            >
               <div class="spinner-border spinner-border-sm text-info" role="status" v-if="saving || checkingBarcodes"></div>
               <span>{{ barcodeStatus }}</span>
             </div>
@@ -152,7 +172,7 @@
             <button type="button" class="btn btn-secondary btn-sm rounded-pill px-3" data-bs-dismiss="modal" :disabled="saving">
               Batal
             </button>
-            <button class="btn btn-primary btn-sm rounded-pill px-4" :disabled="saving || checkingBarcodes || (!isInputBaruMode && unregisteredBarcodes.length > 0)">
+            <button class="btn btn-primary btn-sm rounded-pill px-4" :disabled="saving || checkingBarcodes || alreadyInDestBarcodes.length > 0 || (!isInputBaruMode && unregisteredBarcodes.length > 0)">
               <span class="spinner-border spinner-border-sm me-1" role="status" v-if="saving"></span>
               Simpan
             </button>
@@ -173,7 +193,7 @@ import {
   checkBarcodesStatus,
   parseBarcodeDetails
 } from "@/services/barcode-service";
-import { getCardDetailMode, verifyInputBaruPassword, invalidateBarcodeCache } from "@/services/inventory-service";
+import { getCardDetailMode, getCanonicalLocationKey, verifyInputBaruPassword, invalidateBarcodeCache } from "@/services/inventory-service";
 import { formatLocationLabel } from "@/services/inventory-setting-service";
 import { resolveCategoryFromPrefix } from "@/services/mutasi-service";
 import { playScanFeedback } from "@/services/audio-service";
@@ -284,11 +304,24 @@ const unregisteredBarcodes = computed(() => {
   return checkedBarcodesList.value.filter(item => !item.exists).map(item => item.barcode);
 });
 
+const alreadyInDestBarcodes = computed(() => {
+  const canonicalDest = getCanonicalLocationKey(destination.value);
+  if (!canonicalDest || !checkedBarcodesList.value?.length) return [];
+  return checkedBarcodesList.value
+    .filter((item) => item.exists && getCanonicalLocationKey(item.location) === canonicalDest)
+    .map((item) => item.barcode);
+});
+
 const statusByBarcode = new Map();
 const skippedHistoryBarcodes = new Set();
+let checkGeneration = 0;
+let lastAlreadyInDestToastKey = "";
+let isSubmitting = false;
 
 function resetModalState() {
   if (checkTimeout) clearTimeout(checkTimeout);
+  checkGeneration++;
+  lastAlreadyInDestToastKey = "";
   statusByBarcode.clear();
   skippedHistoryBarcodes.clear();
   barcodes.value = "";
@@ -331,21 +364,24 @@ function evaluateCheckedResults(parsed, { showToasts = true } = {}) {
     activeCategory = detectedMainCat.value;
   }
 
-  const dest = destination.value;
-  if (dest) {
-    const alreadyInDest = results.find((item) => {
-      if (!item.exists || item.location !== dest) return false;
-      if (detailType.value && item.detailType !== detailType.value) return false;
-      return true;
-    });
-    if (alreadyInDest) {
-      if (showToasts) {
-        toast(`Barcode ${alreadyInDest.barcode} sudah berada di lokasi tujuan (${getTypeLabel(activeCategory, alreadyInDest.location)})`, "warning");
-      }
-      barcodeStatus.value = `Gagal: Barcode ${alreadyInDest.barcode} sudah berada di lokasi tujuan.`;
-      return;
+  const canonicalDest = getCanonicalLocationKey(destination.value);
+  const inDestItems = canonicalDest
+    ? results.filter((item) => item.exists && getCanonicalLocationKey(item.location) === canonicalDest)
+    : [];
+  if (inDestItems.length > 0) {
+    const inDestCodes = inDestItems.map((item) => item.barcode);
+    const toastKey = `${canonicalDest}:${inDestCodes.join(",")}`;
+    if (showToasts && toastKey !== lastAlreadyInDestToastKey) {
+      lastAlreadyInDestToastKey = toastKey;
+      toast(
+        `Barcode ${inDestCodes.join(", ")} sudah berada di lokasi tujuan (${getDestinationLabel(destination.value)})`,
+        "warning"
+      );
     }
+    barcodeStatus.value = `Gagal: Barcode ${inDestCodes.join(", ")} sudah berada di lokasi tujuan (${getDestinationLabel(destination.value)}).`;
+    return;
   }
+  lastAlreadyInDestToastKey = "";
 
   if (!props.isQuickScan && activeCategory) {
     const mismatchedItem = results.find((item) => item.exists && item.category && item.category !== activeCategory);
@@ -360,8 +396,9 @@ function evaluateCheckedResults(parsed, { showToasts = true } = {}) {
     }
   }
 
-  if (!detailType.value && parsed.length > 0 && activeCategory) {
-    const detected = getFallbackDetailType(activeCategory, parsed[0]);
+  if (hasNewBarcode.value && !detailType.value && parsed.length > 0 && activeCategory) {
+    const firstNew = parsed.find((bc) => !statusByBarcode.get(bc)?.exists) || parsed[0];
+    const detected = getFallbackDetailType(activeCategory, firstNew);
     if (detected) detailType.value = detected;
   }
 
@@ -373,6 +410,7 @@ function evaluateCheckedResults(parsed, { showToasts = true } = {}) {
 }
 
 async function ensureBarcodesChecked(parsed, { showToasts = true } = {}) {
+  const gen = checkGeneration;
   const skipHistory = isInputBaruMode.value;
   if (!skipHistory) {
     // Re-check any barcodes previously cached with skipHistory before allowing non-InputBaru moves.
@@ -386,6 +424,7 @@ async function ensureBarcodesChecked(parsed, { showToasts = true } = {}) {
   const missing = parsed.filter((bc) => !statusByBarcode.has(bc));
   if (missing.length > 0) {
     const res = await checkBarcodesStatus(missing, props.activeFloor, { skipHistory });
+    if (gen !== checkGeneration) return;
     if (res && Array.isArray(res.results)) {
       res.results.forEach((item) => {
         statusByBarcode.set(item.barcode, item);
@@ -397,6 +436,7 @@ async function ensureBarcodesChecked(parsed, { showToasts = true } = {}) {
       });
     }
   }
+  if (gen !== checkGeneration) return;
   evaluateCheckedResults(parsed, { showToasts });
 }
 
@@ -408,10 +448,21 @@ watch(
     if (checkTimeout) clearTimeout(checkTimeout);
     const parsed = parseBarcodes(newVal);
     if (parsed.length === 0) {
+      lastAlreadyInDestToastKey = "";
       hasNewBarcode.value = false;
       checkedBarcodesList.value = [];
       barcodeStatus.value = null;
       detectedMainCat.value = "";
+      return;
+    }
+
+    const unique = [...new Set(parsed)];
+    if (
+      unique.length === parsed.length &&
+      parsed.every((bc) => statusByBarcode.has(bc)) &&
+      (isInputBaruMode.value || !parsed.some((bc) => skippedHistoryBarcodes.has(bc)))
+    ) {
+      evaluateCheckedResults(parsed, { showToasts: true });
       return;
     }
 
@@ -450,7 +501,7 @@ watch([isInputBaruMode, destination, detailType], async () => {
   if (!isInputBaruMode.value && parsed.some((bc) => skippedHistoryBarcodes.has(bc))) {
     checkingBarcodes.value = true;
     try {
-      await ensureBarcodesChecked(parsed, { showToasts: false });
+      await ensureBarcodesChecked(parsed, { showToasts: true });
     } catch (err) {
       barcodeStatus.value = `Gagal memeriksa database: ${err.message}`;
     } finally {
@@ -459,7 +510,7 @@ watch([isInputBaruMode, destination, detailType], async () => {
     return;
   }
   if (parsed.every((bc) => statusByBarcode.has(bc))) {
-    evaluateCheckedResults(parsed, { showToasts: false });
+    evaluateCheckedResults(parsed, { showToasts: true });
   }
 });
 
@@ -472,151 +523,158 @@ function handleBarcodeFormEnter(event) {
 
 async function submitBarcodeUpdate() {
   if (document.querySelector(".swal2-container")) return;
-  if (!petugas.value.trim()) {
-    playScanFeedback({ success: false, errorMessage: "Pindah barang gagal, petugas belum dipilih" });
-    return toast("Petugas wajib diisi", "warning");
-  }
-  if (!destination.value) {
-    playScanFeedback({ success: false, errorMessage: "Pindah barang gagal, lokasi tujuan belum dipilih" });
-    return toast("Lokasi tujuan wajib dipilih", "warning");
-  }
-  if (!barcodes.value.trim()) {
-    playScanFeedback({ success: false, errorMessage: "Pindah barang gagal, barcode kosong" });
-    return toast("Barcode tidak boleh kosong", "warning");
-  }
-
-  const barcodesArray = [...new Set(parseBarcodes(barcodes.value))];
-  if (barcodesArray.length === 0) {
-    playScanFeedback({ success: false, errorMessage: "Pindah barang gagal, tidak ada barcode valid" });
-    return toast("Tidak ada barcode yang valid", "warning");
-  }
-
-  if (checkTimeout) clearTimeout(checkTimeout);
-  if (barcodesArray.some((bc) => !statusByBarcode.has(bc))) {
-    checkingBarcodes.value = true;
-    barcodeStatus.value = "Memeriksa status barcode...";
-    try {
-      await ensureBarcodesChecked(barcodesArray, { showToasts: false });
-    } catch (err) {
-      playScanFeedback({ success: false, errorMessage: "Gagal memeriksa status barcode" });
-      showError("Gagal memeriksa database barcode", err.message);
-      barcodeStatus.value = `Gagal memeriksa database: ${err.message}`;
-      return;
-    } finally {
-      checkingBarcodes.value = false;
+  if (isSubmitting || saving.value || checkingBarcodes.value) return;
+  isSubmitting = true;
+  try {
+    if (!petugas.value.trim()) {
+      playScanFeedback({ success: false, errorMessage: "Pindah barang gagal, petugas belum dipilih" });
+      return toast("Petugas wajib diisi", "warning");
     }
-  }
-
-  if (checkedBarcodesList.value.length < barcodesArray.length) {
-    playScanFeedback({ success: false, errorMessage: "Status barcode belum terverifikasi" });
-    return toast("Status barcode belum terverifikasi. Coba lagi.", "warning");
-  }
-
-  if (currentDetailOptions.value.length > 0 && hasNewBarcode.value && !detailType.value) {
-    playScanFeedback({ success: false, errorMessage: "Pindah barang gagal, klasifikasi belum dipilih" });
-    return toast("Klasifikasi warna/jenis wajib dipilih", "warning");
-  }
-
-  const activeCategory = props.isQuickScan ? detectedMainCat.value : props.mainCat;
-  if (!activeCategory) {
-    playScanFeedback({ success: false, errorMessage: "Pindah barang gagal, kategori tidak valid" });
-    return toast(props.isQuickScan ? "Silakan scan barcode terlebih dahulu dengan kategori/jenis perhiasan yang sama" : "Kategori/jenis perhiasan tidak valid", "warning");
-  }
-
-  const dest = destination.value;
-  const alreadyInDest = checkedBarcodesList.value.find(item => {
-    if (!item.exists || item.location !== dest) return false;
-    if (detailType.value && item.detailType !== detailType.value) {
-      return false;
+    if (!destination.value) {
+      playScanFeedback({ success: false, errorMessage: "Pindah barang gagal, lokasi tujuan belum dipilih" });
+      return toast("Lokasi tujuan wajib dipilih", "warning");
     }
-    return true;
-  });
-  if (alreadyInDest) {
-    playScanFeedback({ success: false, errorMessage: "Pindah barang gagal, barcode sudah di lokasi tujuan" });
-    return swal(`Gagal: Barcode ${alreadyInDest.barcode} sudah berada di lokasi tujuan`, "warning");
-  }
+    if (!barcodes.value.trim()) {
+      playScanFeedback({ success: false, errorMessage: "Pindah barang gagal, barcode kosong" });
+      return toast("Barcode tidak boleh kosong", "warning");
+    }
 
-  const mismatchedItem = checkedBarcodesList.value.find(item => item.exists && item.category && item.category !== activeCategory);
-  if (mismatchedItem) {
-    playScanFeedback({ success: false, errorMessage: "Pindah barang gagal, jenis barang tidak sesuai" });
-    return swal(`Gagal: Barcode ${mismatchedItem.barcode} tidak sesuai dengan jenis (${activeCategory})`, "warning");
-  }
+    const barcodesArray = [...new Set(parseBarcodes(barcodes.value))];
+    if (barcodesArray.length === 0) {
+      playScanFeedback({ success: false, errorMessage: "Pindah barang gagal, tidak ada barcode valid" });
+      return toast("Tidak ada barcode yang valid", "warning");
+    }
 
-  if (!isInputBaruMode.value && unregisteredBarcodes.value.length > 0) {
-    playScanFeedback({ success: false, errorMessage: "Pindah barang gagal, barcode tidak terdaftar di sistem" });
-    return swal(`Gagal: Barcode ${unregisteredBarcodes.value.join(", ")} belum terdaftar di sistem. Periksa kembali fisik barcode atau ganti ke mode Tim Input jika ini barang baru dari pengrajin/pabrik.`, "warning");
-  }
+    if (checkTimeout) clearTimeout(checkTimeout);
+    if (barcodesArray.some((bc) => !statusByBarcode.has(bc))) {
+      checkingBarcodes.value = true;
+      barcodeStatus.value = "Memeriksa status barcode...";
+      try {
+        await ensureBarcodesChecked(barcodesArray, { showToasts: false });
+      } catch (err) {
+        playScanFeedback({ success: false, errorMessage: "Gagal memeriksa status barcode" });
+        showError("Gagal memeriksa database barcode", err.message);
+        barcodeStatus.value = `Gagal memeriksa database: ${err.message}`;
+        return;
+      } finally {
+        checkingBarcodes.value = false;
+      }
+    }
 
-  if (isInputBaruMode.value) {
-    if (!inputBaruPin.value.trim()) {
-      playScanFeedback({ success: false, errorMessage: "Pindah barang gagal, kode akses belum diisi" });
-      return toast("Kode akses Tim Input wajib diisi untuk mendaftarkan barcode baru", "warning");
+    if (checkedBarcodesList.value.length < barcodesArray.length) {
+      playScanFeedback({ success: false, errorMessage: "Status barcode belum terverifikasi" });
+      return toast("Status barcode belum terverifikasi. Coba lagi.", "warning");
+    }
+
+    if (currentDetailOptions.value.length > 0 && hasNewBarcode.value && !detailType.value) {
+      playScanFeedback({ success: false, errorMessage: "Pindah barang gagal, klasifikasi belum dipilih" });
+      return toast("Klasifikasi warna/jenis wajib dipilih", "warning");
+    }
+
+    const activeCategory = props.isQuickScan ? detectedMainCat.value : props.mainCat;
+    if (!activeCategory) {
+      playScanFeedback({ success: false, errorMessage: "Pindah barang gagal, kategori tidak valid" });
+      return toast(props.isQuickScan ? "Silakan scan barcode terlebih dahulu dengan kategori/jenis perhiasan yang sama" : "Kategori/jenis perhiasan tidak valid", "warning");
+    }
+
+    if (alreadyInDestBarcodes.value.length > 0) {
+      playScanFeedback({ success: false, errorMessage: "Pindah barang gagal, barcode sudah di lokasi tujuan" });
+      return swal(
+        `Gagal: Barcode ${alreadyInDestBarcodes.value.join(", ")} sudah berada di lokasi tujuan (${getDestinationLabel(destination.value)})`,
+        "warning"
+      );
+    }
+
+    const mismatchedItem = checkedBarcodesList.value.find(item => item.exists && item.category && item.category !== activeCategory);
+    if (mismatchedItem) {
+      playScanFeedback({ success: false, errorMessage: "Pindah barang gagal, jenis barang tidak sesuai" });
+      return swal(`Gagal: Barcode ${mismatchedItem.barcode} tidak sesuai dengan jenis (${activeCategory})`, "warning");
+    }
+
+    if (!isInputBaruMode.value && unregisteredBarcodes.value.length > 0) {
+      playScanFeedback({ success: false, errorMessage: "Pindah barang gagal, barcode tidak terdaftar di sistem" });
+      return swal(`Gagal: Barcode ${unregisteredBarcodes.value.join(", ")} belum terdaftar di sistem. Periksa kembali fisik barcode atau ganti ke mode Tim Input jika ini barang baru dari pengrajin/pabrik.`, "warning");
+    }
+
+    if (isInputBaruMode.value) {
+      if (!inputBaruPin.value.trim()) {
+        playScanFeedback({ success: false, errorMessage: "Pindah barang gagal, kode akses belum diisi" });
+        return toast("Kode akses Tim Input wajib diisi untuk mendaftarkan barcode baru", "warning");
+      }
+
+      saving.value = true;
+      barcodeStatus.value = "Memverifikasi kode akses Tim Input...";
+      const isPinValid = await verifyInputBaruPassword(inputBaruPin.value.trim(), props.activeFloor);
+      if (!isPinValid) {
+        saving.value = false;
+        playScanFeedback({ success: false, errorMessage: "Kode akses Tim Input salah" });
+        barcodeStatus.value = "Gagal: Kode akses Tim Input salah.";
+        return swal("Kode akses Tim Input salah!", "error");
+      }
     }
 
     saving.value = true;
-    barcodeStatus.value = "Memverifikasi kode akses Tim Input...";
-    const isPinValid = await verifyInputBaruPassword(inputBaruPin.value.trim(), props.activeFloor);
-    if (!isPinValid) {
-      saving.value = false;
-      playScanFeedback({ success: false, errorMessage: "Kode akses Tim Input salah" });
-      barcodeStatus.value = "Gagal: Kode akses Tim Input salah.";
-      return swal("Kode akses Tim Input salah!", "error");
-    }
-  }
+    barcodeStatus.value = `Memproses ${barcodesArray.length} barcode...`;
+    try {
+      // Chunking logic (max 200 barcodes per transaction)
+      const chunks = [];
+      const chunkSize = 200;
+      for (let i = 0; i < barcodesArray.length; i += chunkSize) {
+        chunks.push(barcodesArray.slice(i, i + chunkSize));
+      }
 
-  saving.value = true;
-  barcodeStatus.value = `Memproses ${barcodesArray.length} barcode...`;
-  try {
-    // Chunking logic (max 200 barcodes per transaction)
-    const chunks = [];
-    const chunkSize = 200;
-    for (let i = 0; i < barcodesArray.length; i += chunkSize) {
-      chunks.push(barcodesArray.slice(i, i + chunkSize));
-    }
+      for (let i = 0; i < chunks.length; i++) {
+        barcodeStatus.value = `Memproses ${barcodesArray.length} barcode (Bagian ${i + 1}/${chunks.length})...`;
+        await executeBarcodeMutation({
+          barcodes: chunks[i],
+          origin: props.subDoc,
+          destination: destination.value,
+          pemindah: petugas.value.trim(),
+          notes: keterangan.value?.trim() || "",
+          floorId: props.activeFloor,
+          defaultDetailType: detailType.value,
+          category: activeCategory,
+          allowCategoryOverride: true,
+          allowNewBarcode: isInputBaruMode.value
+        });
+      }
+      toast("Mutasi barcode berhasil diproses.");
 
-    for (let i = 0; i < chunks.length; i++) {
-      barcodeStatus.value = `Memproses ${barcodesArray.length} barcode (Bagian ${i + 1}/${chunks.length})...`;
-      await executeBarcodeMutation({
-        barcodes: chunks[i],
-        origin: props.subDoc,
-        destination: destination.value,
-        pemindah: petugas.value.trim(),
-        notes: keterangan.value?.trim() || "",
-        floorId: props.activeFloor,
-        defaultDetailType: detailType.value,
-        category: activeCategory,
-        allowCategoryOverride: true,
-        allowNewBarcode: isInputBaruMode.value
+      // Mainkan audio & suara sukses menggunakan nama jenis / label tampilan
+      const categoryName = getCategoryLabel(activeCategory);
+      const destinationName = getDestinationLabel(destination.value);
+      playScanFeedback({
+        success: true,
+        salesName: petugas.value.trim(),
+        count: barcodesArray.length,
+        category: categoryName,
+        destination: destinationName
       });
-    }
-    toast("Mutasi barcode berhasil diproses.");
 
-    // Mainkan audio & suara sukses menggunakan nama jenis / label tampilan
-    const categoryName = getCategoryLabel(activeCategory);
-    const destinationName = getDestinationLabel(destination.value);
-    playScanFeedback({
-      success: true,
-      salesName: petugas.value.trim(),
-      count: barcodesArray.length,
-      category: categoryName,
-      destination: destinationName
-    });
-
-    invalidateBarcodeCache(props.activeFloor, activeCategory, [props.subDoc, destination.value]);
-    statusByBarcode.clear();
-    skippedHistoryBarcodes.clear();
-    emit("success");
-    // Close modal dynamically
-    const el = document.getElementById("barcodeUpdateModal");
-    if (el) {
-      Modal.getInstance(el)?.hide();
+      invalidateBarcodeCache(props.activeFloor, activeCategory, [props.subDoc, destination.value]);
+      checkGeneration++;
+      statusByBarcode.clear();
+      skippedHistoryBarcodes.clear();
+      emit("success");
+      // Close modal dynamically
+      const el = document.getElementById("barcodeUpdateModal");
+      if (el) {
+        Modal.getInstance(el)?.hide();
+      }
+    } catch (e) {
+      playScanFeedback({ success: false });
+      showError("Gagal memproses mutasi barcode", e.message);
+      barcodeStatus.value = `Gagal: ${e.message}`;
+      // Refresh cached statuses on backend conflict (e.g. multi-PC race) without costing reads on normal flow
+      if (String(e?.code || "").includes("failed-precondition") || /sudah berada di lokasi tujuan/i.test(e?.message || "")) {
+        barcodesArray.forEach((bc) => statusByBarcode.delete(bc));
+        ensureBarcodesChecked(barcodesArray, { showToasts: false }).catch(() => {});
+      }
+    } finally {
+      saving.value = false;
     }
-  } catch (e) {
-    playScanFeedback({ success: false });
-    showError("Gagal memproses mutasi barcode", e.message);
-    barcodeStatus.value = `Gagal: ${e.message}`;
   } finally {
-    saving.value = false;
+    isSubmitting = false;
   }
 }
 

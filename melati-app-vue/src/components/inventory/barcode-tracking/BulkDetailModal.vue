@@ -97,7 +97,7 @@
                         {{ item.detailType || '-' }}
                       </span>
                     </td>
-                    <td class="pe-3 text-muted text-nowrap">{{ getSubDocLabel(item.origin === selectedLog.destination ? 'sistem_baru' : item.origin) }}</td>
+                    <td class="pe-3 text-muted text-nowrap">{{ getSubDocLabel(item.origin) }}</td>
                   </tr>
                 </tbody>
               </table>
@@ -294,7 +294,7 @@ async function copyAllBarcodes() {
 }
 
 function show(log) {
-  const origin = log.origin === log.destination ? "sistem_baru" : log.origin;
+  const origin = log.origin || "";
   const normalizedBarcodes = (log.barcodes || []).map(b => {
     const barcodeStr = String(typeof b === "string" ? b : (b.barcode || "")).trim().toUpperCase();
     const detailType = typeof b === "object" ? (b.detailType || "") : "";
@@ -304,7 +304,7 @@ function show(log) {
       barcode: barcodeStr,
       detailType,
       category,
-      origin: barcodeOrigin === log.destination ? "sistem_baru" : barcodeOrigin
+      origin: barcodeOrigin,
     };
   });
 
