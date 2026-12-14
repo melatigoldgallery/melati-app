@@ -3,6 +3,13 @@
   "private": true,
   "version": "1.0.0",
   "description": "Desktop MySQL & photo catalog sync workers for Melati Gold Gallery",
+  "scripts": {
+    "start:l1": "node sync-agent-unified.cjs L1",
+    "start:l2": "node sync-agent-unified.cjs L2",
+    "test:dry:l1": "node sync-agent-unified.cjs L1 --test --dry-run",
+    "test:dry:l2": "node sync-agent-unified.cjs L2 --test --dry-run",
+    "test": "node test-sync-agent.cjs"
+  },
   "dependencies": {
     "axios": "^1.19.0",
     "firebase-admin": "^13.8.0",

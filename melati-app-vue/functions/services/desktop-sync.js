@@ -2,7 +2,100 @@ import crypto from "node:crypto";
 import { onRequest } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions";
 import { db, admin } from "../config.js";
-import { executeMutationLogic } from "../helpers/barcode-helpers.js";
+import { executeMutationLogic, getCanonicalLocationKey } from "../helpers/barcode-helpers.js";
+
+const MUTATION_CHUNK_SIZE = 100;
+const BATCH_WRITE_CHUNK_SIZE = 400;
+
+export function extractSyncDatePart(timestampStr) {
+  if (timestampStr) {
+    const part = String(timestampStr).trim().split(/[T ]/)[0];
+    if (/^\d{4}-\d{2}-\d{2}$/.test(part)) return part;
+  }
+  return new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Makassar" });
+}
+
+export function makeSalesIdempotencyKey(barcode, invoiceNo, desktopItemId = "") {
+  const bc = String(barcode || "").trim().toUpperCase();
+  const inv = String(invoiceNo || "").trim().toUpperCase();
+  return `${bc}|${inv || String(desktopItemId || "").trim()}`;
+}
+
+export function makeVoidIdempotencyKey(barcode, invoiceNo, voidItemId = "") {
+  const bc = String(barcode || "").trim().toUpperCase();
+  const inv = String(invoiceNo || "").trim().toUpperCase();
+  return `${bc}|${inv}|${String(voidItemId || "").trim()}`;
+}
+
+export function filterDuplicateSalesItems(salesData, existingStatsByDate = {}) {
+  const seenKeys = new Set();
+  for (const stats of Object.values(existingStatsByDate || {})) {
+    const items = Array.isArray(stats?.items) ? stats.items : [];
+    for (const entry of items) {
+      if (entry?.status === "voided") continue;
+      const key = makeSalesIdempotencyKey(entry?.barcode, entry?.invoice_no, entry?.id);
+      if (key !== "|") seenKeys.add(key);
+    }
+  }
+
+  const freshItems = [];
+  let skippedDuplicates = 0;
+
+  for (const raw of salesData || []) {
+    const barcode = String(raw?.barcode || "").trim().toUpperCase();
+    if (!barcode) continue;
+    const invoice_no = String(raw?.invoice_no || "").trim();
+    const key = makeSalesIdempotencyKey(barcode, invoice_no, raw?.desktop_item_id);
+    if (seenKeys.has(key)) {
+      skippedDuplicates++;
+      continue;
+    }
+    seenKeys.add(key);
+    freshItems.push({ ...raw, barcode, invoice_no });
+  }
+
+  return { freshItems, skippedDuplicates };
+}
+
+export function filterDuplicateVoidItems(voidData, existingStatsByDate = {}) {
+  const seenKeys = new Set();
+  for (const stats of Object.values(existingStatsByDate || {})) {
+    const items = Array.isArray(stats?.items) ? stats.items : [];
+    for (const entry of items) {
+      if (entry?.status !== "voided") continue;
+      const key = makeVoidIdempotencyKey(entry?.barcode, entry?.invoice_no, entry?.id);
+      if (key !== "||") seenKeys.add(key);
+    }
+  }
+
+  const freshItems = [];
+  let skippedDuplicates = 0;
+
+  for (const raw of voidData || []) {
+    const barcode = String(raw?.barcode || "").trim().toUpperCase();
+    if (!barcode) continue;
+    const invoice_no = String(raw?.invoice_no || "").trim();
+    const key = makeVoidIdempotencyKey(barcode, invoice_no, raw?.void_item_id);
+    if (seenKeys.has(key)) {
+      skippedDuplicates++;
+      continue;
+    }
+    seenKeys.add(key);
+    freshItems.push({ ...raw, barcode, invoice_no });
+  }
+
+  return { freshItems, skippedDuplicates };
+}
+
+async function fetchDocsChunked(refs, chunkSize = 200) {
+  const results = [];
+  for (let i = 0; i < refs.length; i += chunkSize) {
+    const chunk = refs.slice(i, i + chunkSize);
+    const snaps = await db.getAll(...chunk);
+    results.push(...snaps);
+  }
+  return results;
+}
 
 export function verifySyncApiKey(req, res, contextLabel = "sync") {
   const expectedKey = String(process.env.SYNC_API_KEY || "").trim();
@@ -58,16 +151,35 @@ export const syncDesktopSales = onRequest(
     logger.info(`Processing ${sales_data.length} sales barcodes for store ${store_id} / floor ${floorId}`);
 
     try {
-      const uniqueBarcodes = [...new Set(sales_data.map(item => item.barcode.trim().toUpperCase()))].filter(Boolean);
-      if (uniqueBarcodes.length === 0) {
-        res.status(200).json({ success: true, message: "No valid barcodes" });
+      const dbFloorRef = db.collection("floors").doc(floorId);
+
+      // Idempotency guard: cek syncDailyStats per tanggal agar resend/retry/resync tidak menduplikasi mutasi & statistik
+      const targetDates = [...new Set(sales_data.map(item => extractSyncDatePart(item?.tanggal_penjualan)))];
+      const existingStatsByDate = {};
+      if (targetDates.length > 0) {
+        const statsSnaps = await fetchDocsChunked(
+          targetDates.map(dateId => dbFloorRef.collection("syncDailyStats").doc(dateId))
+        );
+        statsSnaps.forEach((snap, idx) => {
+          if (snap.exists) existingStatsByDate[targetDates[idx]] = snap.data();
+        });
+      }
+
+      const { freshItems, skippedDuplicates } = filterDuplicateSalesItems(sales_data, existingStatsByDate);
+      if (freshItems.length === 0) {
+        logger.info(`Sales Sync skipped all ${skippedDuplicates} duplicate items for floor ${floorId}`);
+        res.status(200).json({
+          success: true,
+          stats: { total: 0, matched: 0, discrepancy: 0, ignored: 0, skippedDuplicates }
+        });
         return;
       }
 
+      const uniqueBarcodes = [...new Set(freshItems.map(item => item.barcode))];
+
       // Batch query status barcodes saat ini di Firestore
-      const dbFloorRef = db.collection("floors").doc(floorId);
       const barcodeRefs = uniqueBarcodes.map(bc => dbFloorRef.collection("barcodes").doc(bc));
-      const snaps = await db.getAll(...barcodeRefs);
+      const snaps = await fetchDocsChunked(barcodeRefs);
 
       const barcodeStateMap = {};
       snaps.forEach((snap, idx) => {
@@ -78,7 +190,7 @@ export const syncDesktopSales = onRequest(
       const missingBarcodes = uniqueBarcodes.filter(bc => !barcodeStateMap[bc]);
       if (missingBarcodes.length > 0) {
         const histRefs = missingBarcodes.map(bc => dbFloorRef.collection("barcodesHistory").doc(bc));
-        const histSnaps = await db.getAll(...histRefs);
+        const histSnaps = await fetchDocsChunked(histRefs);
         histSnaps.forEach((histSnap, idx) => {
           if (histSnap.exists) {
             barcodeStateMap[missingBarcodes[idx]] = histSnap.data();
@@ -90,73 +202,83 @@ export const syncDesktopSales = onRequest(
       const matchBarcodes = [];
       const discrepancyBarcodes = [];
       const ignoredBarcodes = [];
+      const matchSet = new Set();
+      const discrepancyMap = new Map();
+      const ignoredMap = new Map();
 
-      sales_data.forEach(item => {
-        const bc = item.barcode.trim().toUpperCase();
+      freshItems.forEach(item => {
+        const bc = item.barcode;
         const state = barcodeStateMap[bc];
+        const canonLoc = state ? getCanonicalLocationKey(state.location) : "";
 
         if (!state) {
-          ignoredBarcodes.push({ barcode: bc, reason: "unregistered" });
-        } else if (state.location === "laku") {
-          ignoredBarcodes.push({ barcode: bc, reason: "already sold" });
-        } else if (state.location === "barang-display") {
+          const ign = { barcode: bc, reason: "unregistered" };
+          ignoredBarcodes.push(ign);
+          ignoredMap.set(item, ign);
+        } else if (canonLoc === "laku") {
+          const ign = { barcode: bc, reason: "already sold" };
+          ignoredBarcodes.push(ign);
+          ignoredMap.set(item, ign);
+        } else if (canonLoc === "barang-display") {
           matchBarcodes.push(item);
+          matchSet.add(item);
         } else {
-          discrepancyBarcodes.push({
-            item,
-            currentLocation: state.location || "unknown"
-          });
+          const disc = { item, currentLocation: canonLoc || "unknown" };
+          discrepancyBarcodes.push(disc);
+          discrepancyMap.set(item, disc);
         }
       });
 
-      logger.info(`Sales Sync breakdown: match=${matchBarcodes.length}, discrepancy=${discrepancyBarcodes.length}, ignored=${ignoredBarcodes.length}`);
+      logger.info(`Sales Sync breakdown: fresh=${freshItems.length}, match=${matchBarcodes.length}, discrepancy=${discrepancyBarcodes.length}, ignored=${ignoredBarcodes.length}, skippedDuplicates=${skippedDuplicates}`);
 
-      // 3. Jalankan Transaksi Mutasi untuk SEMUA barcode yang terjual (Display maupun lokasi lain seperti Posting, Brankas)
+      // 3. Jalankan Transaksi Mutasi untuk SEMUA barcode yang terjual (Display maupun lokasi lain seperti Posting, Brankas, Mutasi)
       const itemsByOrigin = {};
-      matchBarcodes.forEach(item => {
-        const origin = "barang-display";
+      const mutatedBarcodes = new Set();
+      const enqueueMutation = (origin, item) => {
+        if (mutatedBarcodes.has(item.barcode)) return;
+        mutatedBarcodes.add(item.barcode);
         if (!itemsByOrigin[origin]) itemsByOrigin[origin] = [];
         itemsByOrigin[origin].push(item);
-      });
+      };
 
-      discrepancyBarcodes.forEach(({ item, currentLocation }) => {
-        const origin = currentLocation || "barang-display";
-        if (!itemsByOrigin[origin]) itemsByOrigin[origin] = [];
-        itemsByOrigin[origin].push(item);
-      });
+      matchBarcodes.forEach(item => enqueueMutation("barang-display", item));
+      discrepancyBarcodes.forEach(({ item, currentLocation }) => enqueueMutation(currentLocation || "barang-display", item));
 
-      for (const [origin, items] of Object.entries(itemsByOrigin)) {
-        if (items.length === 0) continue;
-        const mutateItems = items.map(item => ({
-          barcode: item.barcode,
-          detailType: barcodeStateMap[item.barcode]?.detailType || "",
-          category: barcodeStateMap[item.barcode]?.category || ""
-        }));
+      for (const [origin, originItems] of Object.entries(itemsByOrigin)) {
+        for (let i = 0; i < originItems.length; i += MUTATION_CHUNK_SIZE) {
+          const chunk = originItems.slice(i, i + MUTATION_CHUNK_SIZE);
+          const mutateItems = chunk.map(item => ({
+            barcode: item.barcode,
+            detailType: barcodeStateMap[item.barcode]?.detailType || "",
+            category: barcodeStateMap[item.barcode]?.category || ""
+          }));
 
-        await db.runTransaction(async (t) => {
-          const notesText = `Auto-Sync Penjualan Kasir Desktop (Asal: ${origin}). No Faktur: ${items.map(i => i.invoice_no).join(", ")}`;
-          await executeMutationLogic(
-            t, 
-            dbFloorRef, 
-            mutateItems, 
-            "laku", 
-            "Sync Agent Sales", 
-            notesText, 
-            origin,
-            "",
-            "",
-            false,
-            false,
-            "desktopSyncLogs"
-          );
-        });
+          await db.runTransaction(async (t) => {
+            const notesText = `Auto-Sync Penjualan Kasir Desktop (Asal: ${origin}). No Faktur: ${chunk.map(c => c.invoice_no).join(", ")}`;
+            await executeMutationLogic(
+              t,
+              dbFloorRef,
+              mutateItems,
+              "laku",
+              "Sync Agent Sales",
+              notesText,
+              origin,
+              "",
+              "",
+              false,
+              true, // bypassLockCheck: sudah dipastikan bukan 'laku', agar barcode lokasi 'mutasi' tidak memicu 500
+              "desktopSyncLogs"
+            );
+          });
+        }
       }
 
       // 4. Catat discrepancy untuk audit log, dengan status langsung auto-resolved
-      if (discrepancyBarcodes.length > 0) {
+      for (let i = 0; i < discrepancyBarcodes.length; i += BATCH_WRITE_CHUNK_SIZE) {
+        const chunk = discrepancyBarcodes.slice(i, i + BATCH_WRITE_CHUNK_SIZE);
         const batch = db.batch();
-        discrepancyBarcodes.forEach(({ item, currentLocation }) => {
-          const bc = String(item.barcode || "").trim().toUpperCase();
+        chunk.forEach(({ item, currentLocation }) => {
+          const bc = item.barcode;
           const state = barcodeStateMap[bc];
           const discId = `DISC_${bc}_${item.desktop_item_id}`;
           const discRef = dbFloorRef.collection("barcodeDiscrepancies").doc(discId);
@@ -178,16 +300,10 @@ export const syncDesktopSales = onRequest(
         await batch.commit();
       }
 
-      // 5. Update Daily Sync Stats (grouped by transaction date)
+      // 5. Update Daily Sync Stats (grouped by transaction date, hanya untuk freshItems)
       const dataByDate = {};
-      sales_data.forEach(item => {
-        let datePart = "";
-        if (item.tanggal_penjualan) {
-          datePart = String(item.tanggal_penjualan).split("T")[0];
-        }
-        if (!datePart) {
-          datePart = new Date().toISOString().split("T")[0];
-        }
+      freshItems.forEach(item => {
+        const datePart = extractSyncDatePart(item.tanggal_penjualan);
 
         if (!dataByDate[datePart]) {
           dataByDate[datePart] = {
@@ -199,24 +315,20 @@ export const syncDesktopSales = onRequest(
           };
         }
 
-        const bc = item.barcode.trim().toUpperCase();
-        
         let status = "ignored";
         let webLocation = undefined;
         let reason = undefined;
 
-        if (matchBarcodes.some(m => m.barcode === bc)) {
+        if (matchSet.has(item)) {
           status = "matched";
           dataByDate[datePart].salesMatched++;
-        } else if (discrepancyBarcodes.some(d => d.item.barcode === bc)) {
+        } else if (discrepancyMap.has(item)) {
           status = "discrepancy";
-          const discInfo = discrepancyBarcodes.find(d => d.item.barcode === bc);
-          webLocation = discInfo ? discInfo.currentLocation : "unknown";
+          webLocation = discrepancyMap.get(item).currentLocation;
           dataByDate[datePart].salesDiscrepancy++;
         } else {
           status = "ignored";
-          const ignInfo = ignoredBarcodes.find(i => i.barcode === bc);
-          reason = ignInfo ? ignInfo.reason : "unknown";
+          reason = ignoredMap.get(item)?.reason || "unknown";
           dataByDate[datePart].salesIgnored++;
         }
 
@@ -224,7 +336,7 @@ export const syncDesktopSales = onRequest(
         dataByDate[datePart].items.push({
           id: item.desktop_item_id || "",
           invoice_no: item.invoice_no || "",
-          barcode: bc,
+          barcode: item.barcode,
           timestamp: item.tanggal_penjualan || "",
           salesName: item.nama_sales || "Unknown Sales",
           status,
@@ -250,10 +362,11 @@ export const syncDesktopSales = onRequest(
       res.status(200).json({
         success: true,
         stats: {
-          total: sales_data.length,
+          total: freshItems.length,
           matched: matchBarcodes.length,
           discrepancy: discrepancyBarcodes.length,
-          ignored: ignoredBarcodes.length
+          ignored: ignoredBarcodes.length,
+          skippedDuplicates
         }
       });
     } catch (error) {
@@ -283,10 +396,33 @@ export const syncDesktopVoid = onRequest(
     try {
       const dbFloorRef = db.collection("floors").doc(floorId);
 
+      // Idempotency guard untuk void agar retry/lookback tidak menduplikasi voidCount
+      const targetDates = [...new Set(void_data.map(item => extractSyncDatePart(item?.tanggal_void)))];
+      const existingStatsByDate = {};
+      if (targetDates.length > 0) {
+        const statsSnaps = await fetchDocsChunked(
+          targetDates.map(dateId => dbFloorRef.collection("syncDailyStats").doc(dateId))
+        );
+        statsSnaps.forEach((snap, idx) => {
+          if (snap.exists) existingStatsByDate[targetDates[idx]] = snap.data();
+        });
+      }
+
+      const { freshItems: freshVoidData, skippedDuplicates } = filterDuplicateVoidItems(void_data, existingStatsByDate);
+      if (freshVoidData.length === 0) {
+        logger.info(`Void Sync skipped all ${skippedDuplicates} duplicate items for floor ${floorId}`);
+        res.status(200).json({
+          success: true,
+          stats: { total: 0, voided: 0, ignored: 0, skippedDuplicates },
+          results: []
+        });
+        return;
+      }
+
       const processedResults = [];
 
-      for (const voidItem of void_data) {
-        const bc = voidItem.barcode.trim().toUpperCase();
+      for (const voidItem of freshVoidData) {
+        const bc = voidItem.barcode;
 
         const statusResult = await db.runTransaction(async (t) => {
           // 1. READ: Cari log mutasi terakhir barcode ini sebelum ia dijual (destination === 'laku')
@@ -317,7 +453,8 @@ export const syncDesktopVoid = onRequest(
           }
 
           const barcodeData = barcodeSnap.data();
-          if (barcodeData.location !== "laku") {
+          const canonLoc = getCanonicalLocationKey(barcodeData.location);
+          if (canonLoc !== "laku") {
             logger.warn(`Void bypass: Barcode ${bc} is currently at location ${barcodeData.location}, not 'laku'`);
             return { status: "ignored", reason: `already ${barcodeData.location}` };
           }
@@ -391,13 +528,7 @@ export const syncDesktopVoid = onRequest(
       // Group void data by date & update syncDailyStats
       const dataByDate = {};
       processedResults.forEach(item => {
-        let datePart = "";
-        if (item.timestamp) {
-          datePart = String(item.timestamp).split("T")[0];
-        }
-        if (!datePart) {
-          datePart = new Date().toISOString().split("T")[0];
-        }
+        const datePart = extractSyncDatePart(item.timestamp);
 
         if (!dataByDate[datePart]) {
           dataByDate[datePart] = {
@@ -424,9 +555,10 @@ export const syncDesktopVoid = onRequest(
       res.status(200).json({
         success: true,
         stats: {
-          total: void_data.length,
+          total: freshVoidData.length,
           voided: processedResults.filter(r => r.status === "voided").length,
-          ignored: processedResults.filter(r => r.status === "ignored").length
+          ignored: processedResults.filter(r => r.status === "ignored").length,
+          skippedDuplicates
         },
         results: processedResults
       });

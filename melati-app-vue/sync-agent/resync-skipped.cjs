@@ -1,8 +1,13 @@
-// resync-skipped.cjs - Skrip Pemulihan Data Selisih Sinkronisasi Stok (Satu Kali Jalan)
+// resync-skipped.cjs - Skrip Pemulihan Penjualan Terlewat (Aman & Idempoten per Tanggal)
+// Pemakaian:
+//   node resync-skipped.cjs L2 --date=2026-12-12 --dry-run
+//   node resync-skipped.cjs L2 --date=2026-12-12
+//   node resync-skipped.cjs L1 --from=2026-12-01 --to=2026-12-13 --dry-run
 const fs = require('fs');
 const path = require('path');
 const axios = require('axios');
 const mysql = require('mysql2/promise');
+const { formatMySQLDateTime, isGoldBarcode } = require('./sync-agent-unified.cjs');
 
 function loadLocalEnv() {
     for (const candidate of [path.join(__dirname, '.env'), path.join(__dirname, '..', '.env')]) {
@@ -24,185 +29,230 @@ function loadLocalEnv() {
 
 loadLocalEnv();
 
-const args = process.argv.slice(2);
-const targetFloor = (args[0] || 'L2').toUpperCase(); // default L2
-const isDryRun = args.includes('--dry-run');
+function todayWita() {
+    return new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Makassar' });
+}
 
-console.log(`[RESYNC] Memulai proses pemulihan data terlewat untuk: Lantai ${targetFloor}`);
-console.log(`[RESYNC] Mode: ${isDryRun ? 'SIMULASI (DRY-RUN)' : 'PRODUKSI (KIRIM DATA)'}`);
+function parseArgs(argv) {
+    const opts = { floor: 'L2', from: '', to: '', dryRun: false };
+    let floorSet = false;
+    for (const raw of argv) {
+        const arg = String(raw || '').trim();
+        if (!arg) continue;
+        if (!arg.startsWith('-') && !floorSet) {
+            opts.floor = arg.toUpperCase();
+            floorSet = true;
+        } else if (arg === '--dry-run') {
+            opts.dryRun = true;
+        } else if (arg.startsWith('--date=')) {
+            opts.from = arg.slice(7).trim();
+            opts.to = opts.from;
+        } else if (arg.startsWith('--from=')) {
+            opts.from = arg.slice(7).trim();
+        } else if (arg.startsWith('--to=')) {
+            opts.to = arg.slice(5).trim();
+        }
+    }
+    if (opts.floor !== 'L1' && opts.floor !== 'L2') {
+        throw new Error(`Lantai tidak valid: "${opts.floor}". Gunakan L1 atau L2.`);
+    }
+    if (!opts.from && !opts.to) {
+        opts.from = todayWita();
+        opts.to = opts.from;
+    } else if (!opts.to) {
+        opts.to = opts.from;
+    } else if (!opts.from) {
+        opts.from = opts.to;
+    }
+    const dateRe = /^\d{4}-\d{2}-\d{2}$/;
+    if (!dateRe.test(opts.from) || !dateRe.test(opts.to)) {
+        throw new Error(`Format tanggal harus YYYY-MM-DD (diterima: from=${opts.from}, to=${opts.to}).`);
+    }
+    return opts;
+}
 
-const STORE_ID = targetFloor === 'L2' ? 'MELATI-ATAS' : 'MELATI-BAWAH';
-const PROJECT_ID = 'sistem-antrian-76aa8';
-const BASE_URL = process.env.SYNC_API_BASE_URL || `https://asia-southeast2-${PROJECT_ID}.cloudfunctions.net`;
+const CLI = parseArgs(process.argv.slice(2));
+const STORE_ID = CLI.floor === 'L2' ? 'MELATI-ATAS' : 'MELATI-BAWAH';
+const BASE_URL = String(
+    process.env.INVENTORY_API_BASE_URL ||
+    process.env.SYNC_API_BASE_URL ||
+    'https://asia-southeast2-sistem-antrian-76aa8.cloudfunctions.net'
+).replace(/\/+$/, '');
 const WEBHOOK_SALES_URL = `${BASE_URL}/syncDesktopSales`;
-const SYNC_API_KEY = String(process.env.SYNC_API_KEY || '').trim();
-if (!SYNC_API_KEY) {
-    console.error('[FATAL] SYNC_API_KEY belum diset di environment atau file .env!');
+const SYNC_API_KEY = String(process.env.INVENTORY_SYNC_API_KEY || process.env.SYNC_API_KEY || '').trim();
+
+if (!CLI.dryRun && !SYNC_API_KEY) {
+    console.error('[FATAL] SYNC_API_KEY / INVENTORY_SYNC_API_KEY belum diset di environment atau .env!');
     process.exit(1);
 }
 
 const DB_CONFIG = {
-    host: '192.168.18.180',
-    port: 3307,
-    user: 'root',
-    password: '123',
-    database: targetFloor === 'L2' ? 'core_dbtokomasmelatiatas' : 'core_dbtokomasmelatibawah'
+    host: process.env.DB_HOST || '192.168.18.180',
+    port: parseInt(process.env.DB_PORT, 10) || 3307,
+    user: process.env.DB_USER || 'root',
+    password: process.env.DB_PASSWORD || '123',
+    database: CLI.floor === 'L2' ? 'core_dbtokomasmelatiatas' : 'core_dbtokomasmelatibawah',
+    insecureAuth: true,
+    dateStrings: true,
 };
 
-const GOLD_PREFIX_REGEX = /^(C|K|L|A|G|S|Z|V|B|HL|KL|BL)/i;
-
-function formatMySQLDateTime(tanggal, jam) {
-    let datePart = '';
-    if (tanggal instanceof Date) {
-        const offset = tanggal.getTimezoneOffset();
-        const localDate = new Date(tanggal.getTime() - (offset * 60 * 1000));
-        datePart = localDate.toISOString().split('T')[0];
-    } else if (tanggal) {
-        datePart = String(tanggal).split(' ')[0];
+async function fetchPegawaiMap(connection, rows) {
+    const empIds = [...new Set(rows.map(r => String(r.id_pegawai || '').trim()).filter(Boolean))];
+    const map = new Map();
+    if (empIds.length === 0) return map;
+    const placeholders = empIds.map(() => '?').join(',');
+    const [empRows] = await connection.execute(
+        `SELECT TRIM(\`Nomor Identitas Pegawai\`) AS emp_id, MAX(\`Nama Pegawai\`) AS nama
+         FROM tblpegawai
+         WHERE TRIM(\`Nomor Identitas Pegawai\`) IN (${placeholders})
+         GROUP BY TRIM(\`Nomor Identitas Pegawai\`)`,
+        empIds
+    );
+    for (const r of empRows) {
+        if (r.emp_id && r.nama) map.set(r.emp_id, r.nama);
     }
+    return map;
+}
 
-    let timePart = '00:00:00';
-    if (jam instanceof Date) {
-        timePart = jam.toISOString().split('T')[1].split('.')[0];
-    } else if (jam) {
-        const parts = String(jam).split(' ');
-        timePart = parts.length > 1 ? parts[1] : parts[0];
+// Jika serviceAccountKey.json tersedia secara lokal, saring hanya item yang benar-benar belum ada di syncDailyStats
+async function loadAlreadySyncedKeys(floor, dates) {
+    const saPath = process.env.FIREBASE_SERVICE_ACCOUNT_PATH
+        ? path.resolve(__dirname, process.env.FIREBASE_SERVICE_ACCOUNT_PATH)
+        : path.join(__dirname, 'serviceAccountKey.json');
+    if (!fs.existsSync(saPath)) return null;
+
+    let admin;
+    for (const mod of ['firebase-admin', path.join(__dirname, '..', 'functions', 'node_modules', 'firebase-admin')]) {
+        try {
+            admin = require(mod);
+            break;
+        } catch (e) {}
     }
+    if (!admin) return null;
 
-    return `${datePart}T${timePart}`;
+    const app = admin.apps.length
+        ? admin.app()
+        : admin.initializeApp({ credential: admin.credential.cert(require(saPath)) });
+    const db = app.firestore();
+    try {
+        const refs = dates.map(d => db.collection('floors').doc(floor).collection('syncDailyStats').doc(d));
+        const snaps = refs.length ? await db.getAll(...refs) : [];
+        const synced = new Set();
+        for (const snap of snaps) {
+            if (!snap.exists) continue;
+            for (const item of snap.data()?.items || []) {
+                if (item?.status === 'voided') continue;
+                const bc = String(item?.barcode || '').trim().toUpperCase();
+                const inv = String(item?.invoice_no || '').trim().toUpperCase();
+                if (bc) synced.add(`${bc}|${inv}`);
+            }
+        }
+        return synced;
+    } finally {
+        try { await db.terminate(); } catch (e) {}
+        try { await app.delete(); } catch (e) {}
+    }
 }
 
 async function run() {
+    console.log(`[RESYNC] Lantai: ${CLI.floor} (${STORE_ID}) | Rentang: ${CLI.from} s/d ${CLI.to}`);
+    console.log(`[RESYNC] Mode  : ${CLI.dryRun ? 'SIMULASI (DRY-RUN)' : 'PRODUKSI (KIRIM KE CLOUD FUNCTION IDEMPOTEN)'}`);
+
     let connection;
     try {
         connection = await mysql.createConnection(DB_CONFIG);
-        console.log("[DB SUCCESS] Terhubung ke MySQL.");
-
-        // 1. Dapatkan ID awal sebelum 2026-08-01
-        const [initRows] = await connection.execute(`
-            SELECT MIN(\`Primary\`) AS start_id FROM tblpenjualan WHERE \`Tanggal\` >= '2026-08-01';
-        `);
-        
-        let startId = initRows[0].start_id ? initRows[0].start_id - 1 : 0;
-        if (startId === -1) startId = 0;
-        console.log(`[WATERMARK] ID Awal (1 Agustus): ${startId}`);
-
-        // Dapatkan ID akhir transaksi 15 Agustus
-        const [endRows] = await connection.execute(`
-            SELECT MAX(\`Primary\`) AS end_id FROM tblpenjualan WHERE \`Tanggal\` <= '2026-08-15';
-        `);
-        const endId = endRows[0].end_id || 99999999;
-        console.log(`[WATERMARK] ID Akhir (15 Agustus): ${endId}`);
-
-        // 2. Tarik semua baris emas dari database (tanpa limit pemisah)
-        const [trueRows] = await connection.execute(`
-            SELECT 
+        const [rows] = await connection.execute(
+            `SELECT
                 h.\`Primary\` AS id,
                 h.\`No Penjualan\` AS no_faktur,
                 h.\`Tanggal\` AS tgl_penjualan,
                 h.\`Jam\` AS jam_penjualan,
-                d.\`ID Barang\` AS barcode,
-                COALESCE(p.\`Nama Pegawai\`, h.\`ID Pegawai\`, 'Unknown Sales') AS nama_sales
-            FROM tblpenjualan h
-            JOIN tblpenjualanitem d ON h.\`Primary\` = d.\`PrimaryTransaksi\`
-            LEFT JOIN tblpegawai p ON TRIM(h.\`ID Pegawai\`) = TRIM(p.\`Nomor Identitas Pegawai\`)
-            WHERE h.\`Tanggal\` BETWEEN '2026-08-01' AND '2026-08-15'
-            ORDER BY h.\`Primary\` ASC
-        `);
+                h.\`ID Pegawai\` AS id_pegawai,
+                d.\`Primary\` AS item_primary,
+                TRIM(d.\`ID Barang\`) AS barcode
+             FROM tblpenjualan h
+             JOIN tblpenjualanitem d ON h.\`Primary\` = d.\`PrimaryTransaksi\`
+             WHERE h.\`Tanggal\` BETWEEN ? AND ?
+             ORDER BY h.\`Primary\` ASC, d.\`Primary\` ASC`,
+            [CLI.from, CLI.to]
+        );
 
-        // Filter emas
-        const trueGoldItems = trueRows.filter(row => row.barcode && GOLD_PREFIX_REGEX.test(row.barcode.trim()));
-        console.log(`[TRUE DATA] Total barang emas terdaftar di DB: ${trueGoldItems.length} pcs`);
+        const goldRows = rows.filter(r => isGoldBarcode(r.barcode));
+        const uniqueDates = [...new Set(goldRows.map(r => String(r.tgl_penjualan).split(' ')[0]))];
+        console.log(`[POS] Total item emas pada rentang ini: ${goldRows.length} pcs (${uniqueDates.length} hari).`);
 
-        // 3. Jalankan simulasi loop sync agent yang lama (limit 100) untuk deteksi skipped
-        const simulatedFetchedItems = [];
-        let watermark = startId;
-        let loopCount = 0;
+        const syncedKeys = await loadAlreadySyncedKeys(CLI.floor, uniqueDates);
+        const targetRows = syncedKeys
+            ? goldRows.filter(r => !syncedKeys.has(`${r.barcode.trim().toUpperCase()}|${String(r.no_faktur || '').trim().toUpperCase()}`))
+            : goldRows;
 
-        while (loopCount < 200) {
-            const [batchRows] = await connection.execute(`
-                SELECT 
-                    h.\`Primary\` AS id,
-                    h.\`No Penjualan\` AS no_faktur,
-                    d.\`ID Barang\` AS barcode
-                FROM tblpenjualan h
-                JOIN tblpenjualanitem d ON h.\`Primary\` = d.\`PrimaryTransaksi\`
-                WHERE h.\`Primary\` > ?
-                ORDER BY h.\`Primary\` ASC
-                LIMIT 100
-            `, [watermark]);
-
-            if (batchRows.length === 0) break;
-
-            const batchRowsInRange = batchRows.filter(r => r.id <= endId);
-            const batchGold = batchRowsInRange.filter(row => row.barcode && GOLD_PREFIX_REGEX.test(row.barcode.trim()));
-            simulatedFetchedItems.push(...batchGold);
-
-            let maxBatchId = watermark;
-            batchRows.forEach(r => { if (r.id > maxBatchId) maxBatchId = r.id; });
-            watermark = maxBatchId;
-            loopCount++;
-
-            if (watermark >= endId) break;
+        if (syncedKeys) {
+            console.log(`[DIFF FIRESTORE] Ditemukan ${targetRows.length} pcs belum tercatat di syncDailyStats.`);
+        } else {
+            console.log(`[INFO] serviceAccountKey.json tidak dipakai; seluruh ${targetRows.length} pcs akan dikirim aman ke endpoint idempoten.`);
         }
 
-        console.log(`[SIMULATION] Barang yang berhasil disinkronkan oleh logika lama: ${simulatedFetchedItems.length} pcs`);
-
-        // 4. Cari item yang skipped
-        const simulatedSet = new Set(simulatedFetchedItems.map(item => `${item.id}_${item.barcode}`));
-        const skippedItems = trueGoldItems.filter(item => !simulatedSet.has(`${item.id}_${item.barcode}`));
-
-        console.log(`[SKIPPED] Total barang emas yang terlewat: ${skippedItems.length} pcs`);
-
-        if (skippedItems.length === 0) {
-            console.log("[SUCCESS] Tidak ada data terlewat untuk lantai ini.");
+        if (targetRows.length === 0) {
+            console.log('[OK] Tidak ada barcode yang terlewat.');
             return;
         }
 
-        console.log("\n=== DAFTAR BARANG YANG AKAN DIPULIHKAN ===");
-        skippedItems.forEach((item, idx) => {
-            console.log(`${idx + 1}. Faktur: ${item.no_faktur} | Barcode: ${item.barcode} | Sales: ${item.nama_sales}`);
-        });
-        console.log("=========================================\n");
+        const pegawaiMap = await fetchPegawaiMap(connection, targetRows);
+        if (syncedKeys || targetRows.length <= 50) {
+            console.log('\n=== DAFTAR BARANG YANG AKAN DIPULIHKAN ===');
+            targetRows.forEach((item, idx) => {
+                const sales = pegawaiMap.get(String(item.id_pegawai || '').trim()) || item.id_pegawai || 'Unknown Sales';
+                console.log(`${idx + 1}. [${item.tgl_penjualan}] TX#${item.id} | ${item.no_faktur} | ${item.barcode.toUpperCase()} | ${sales}`);
+            });
+            console.log('=========================================\n');
+        }
 
-        if (isDryRun) {
-            console.log("[DRY-RUN] Simulasi selesai. Tidak ada data yang dikirim.");
+        if (CLI.dryRun) {
+            console.log('[DRY-RUN] Simulasi selesai. Tidak ada data yang dikirim.');
             return;
         }
 
-        // 5. Kirim payload khusus berisi barang terlewat ke Cloud Function
-        const salesPayload = {
-            store_id: STORE_ID,
-            is_test_payload: false,
-            synced_at: new Date().toISOString(),
-            sales_data: skippedItems.map(row => ({
-                desktop_item_id: row.id,
-                invoice_no: row.no_faktur,
-                barcode: row.barcode.trim().toUpperCase(),
-                tanggal_penjualan: formatMySQLDateTime(row.tgl_penjualan, row.jam_penjualan),
-                nama_sales: row.nama_sales || 'Unknown Sales'
-            }))
-        };
+        const CHUNK_SIZE = 100;
+        let totalMatched = 0;
+        let totalDisc = 0;
+        let totalIgnored = 0;
+        let totalSkippedDup = 0;
 
-        console.log(`[POST] Mengirim payload pemulihan ke ${WEBHOOK_SALES_URL}...`);
-        const response = await axios.post(WEBHOOK_SALES_URL, salesPayload, {
-            headers: {
-                'Content-Type': 'application/json',
-                'x-api-key': SYNC_API_KEY
-            },
-            family: 4,
-            timeout: 15000
-        });
+        for (let i = 0; i < targetRows.length; i += CHUNK_SIZE) {
+            const chunk = targetRows.slice(i, i + CHUNK_SIZE);
+            const payload = {
+                store_id: STORE_ID,
+                is_test_payload: false,
+                synced_at: new Date().toISOString(),
+                sales_data: chunk.map(row => ({
+                    desktop_item_id: row.id,
+                    invoice_no: row.no_faktur,
+                    barcode: row.barcode.trim().toUpperCase(),
+                    tanggal_penjualan: formatMySQLDateTime(row.tgl_penjualan, row.jam_penjualan),
+                    nama_sales: pegawaiMap.get(String(row.id_pegawai || '').trim()) || row.id_pegawai || 'Unknown Sales',
+                })),
+            };
 
-        console.log(`[SUCCESS] Pemulihan selesai. Status Server: ${response.status}`);
+            const res = await axios.post(WEBHOOK_SALES_URL, payload, {
+                headers: { 'Content-Type': 'application/json', 'x-api-key': SYNC_API_KEY },
+                family: 4,
+                timeout: 30000,
+            });
+            const st = res.data?.stats || {};
+            totalMatched += st.matched || 0;
+            totalDisc += st.discrepancy || 0;
+            totalIgnored += st.ignored || 0;
+            totalSkippedDup += st.skippedDuplicates || 0;
+            console.log(`[CHUNK ${Math.floor(i / CHUNK_SIZE) + 1}] HTTP ${res.status} ->`, JSON.stringify(st));
+        }
 
+        console.log(`[SUCCESS] Pemulihan selesai: matched=${totalMatched}, discrepancy=${totalDisc}, ignored=${totalIgnored}, skippedDuplicates=${totalSkippedDup}`);
     } catch (e) {
-        console.error("[CRITICAL ERROR] Proses pemulihan gagal:", e.message);
+        const msg = e?.response ? `HTTP ${e.response.status}: ${JSON.stringify(e.response.data)}` : e.message;
+        console.error('[CRITICAL ERROR] Proses pemulihan gagal:', msg);
+        process.exitCode = 1;
     } finally {
-        if (connection) {
-            await connection.end();
-            console.log("[DB CLOSED] Hubungan database diputus.");
-        }
+        if (connection) await connection.end();
     }
 }
 

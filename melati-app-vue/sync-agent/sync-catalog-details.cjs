@@ -364,18 +364,29 @@ async function compressToWebp(filePath) {
     .toBuffer();
 }
 
+function resolveStateDir(baseDir = __dirname, rawEnvDir = process.env.STATE_DIR) {
+  const trimmed = String(rawEnvDir || "").trim();
+  return trimmed ? path.resolve(baseDir, trimmed) : baseDir;
+}
+
 function getStateFilePath(targetFloor, dryRun = false) {
   if (dryRun) {
     return path.join(__dirname, "_dry_run_out", targetFloor, `catalog_state_${targetFloor}.json`);
   }
-  return path.join(__dirname, `catalog_state_${targetFloor}.json`);
+  return path.join(resolveStateDir(), `catalog_state_${targetFloor}.json`);
 }
 
 function loadState(stateFile, targetFloor) {
-  if (fs.existsSync(stateFile)) {
+  const legacyFile = path.join(__dirname, path.basename(stateFile));
+  const candidates = fs.existsSync(stateFile) ? [stateFile] : [stateFile, legacyFile];
+  for (const candidate of candidates) {
+    if (!fs.existsSync(candidate)) continue;
     try {
-      const parsed = JSON.parse(fs.readFileSync(stateFile, "utf8"));
+      const parsed = JSON.parse(fs.readFileSync(candidate, "utf8"));
       if (parsed && typeof parsed === "object" && parsed.items) {
+        if (candidate !== stateFile) {
+          console.log(`[STATE MIGRATE] Membaca state katalog dari lokasi lama: ${candidate}`);
+        }
         return {
           floorId: parsed.floorId || targetFloor,
           lastPrimary: Number(parsed.lastPrimary) || 0,
@@ -385,7 +396,7 @@ function loadState(stateFile, targetFloor) {
         };
       }
     } catch (err) {
-      console.warn(`[STATE WARN] Gagal baca ${stateFile}, inisialisasi ulang:`, err.message);
+      console.warn(`[STATE WARN] Gagal baca ${candidate}, inisialisasi ulang:`, err.message);
     }
   }
   return {
@@ -901,13 +912,16 @@ function getArchiveStateFilePath(targetFloor, monthStr, { dryRun = false, stateD
   if (dryRun) {
     return path.join(__dirname, "_dry_run_out", targetFloor, `catalog_archive_state_${targetFloor}_${monthStr}.json`);
   }
-  return path.join(__dirname, `catalog_archive_state_${targetFloor}_${monthStr}.json`);
+  return path.join(resolveStateDir(), `catalog_archive_state_${targetFloor}_${monthStr}.json`);
 }
 
 function loadArchiveState(archiveFile, targetFloor, monthStr) {
-  if (fs.existsSync(archiveFile)) {
+  const legacyFile = path.join(__dirname, path.basename(archiveFile));
+  const candidates = fs.existsSync(archiveFile) ? [archiveFile] : [archiveFile, legacyFile];
+  for (const candidate of candidates) {
+    if (!fs.existsSync(candidate)) continue;
     try {
-      const parsed = JSON.parse(fs.readFileSync(archiveFile, "utf8"));
+      const parsed = JSON.parse(fs.readFileSync(candidate, "utf8"));
       if (parsed && typeof parsed === "object" && parsed.items && typeof parsed.items === "object") {
         return {
           floorId: parsed.floorId || targetFloor,
@@ -919,7 +933,7 @@ function loadArchiveState(archiveFile, targetFloor, monthStr) {
         };
       }
     } catch (err) {
-      console.warn(`[ARCHIVE STATE WARN] Gagal baca ${archiveFile}:`, err.message);
+      console.warn(`[ARCHIVE STATE WARN] Gagal baca ${candidate}:`, err.message);
     }
   }
   return {
@@ -1771,12 +1785,15 @@ async function cleanupTestFloor(opts, firebaseCtx) {
     console.warn(`[CLEANUP WARN] Hapus file Storage prefix floors/${opts.targetFloor}/:`, err.message);
   }
 
+  const stateDir = resolveStateDir();
   const stateFile = getStateFilePath(opts.targetFloor);
   if (fs.existsSync(stateFile)) fs.unlinkSync(stateFile);
   const archivePrefix = `catalog_archive_state_${opts.targetFloor}_`;
-  for (const fname of fs.readdirSync(__dirname)) {
-    if (fname.startsWith(archivePrefix) && fname.endsWith(".json")) {
-      fs.unlinkSync(path.join(__dirname, fname));
+  if (fs.existsSync(stateDir)) {
+    for (const fname of fs.readdirSync(stateDir)) {
+      if (fname.startsWith(archivePrefix) && fname.endsWith(".json")) {
+        fs.unlinkSync(path.join(stateDir, fname));
+      }
     }
   }
   console.log(`[CLEANUP TEST] Selesai membersihkan floors/${opts.targetFloor}.`);
@@ -1953,6 +1970,7 @@ if (require.main === module) {
 }
 
 module.exports = {
+  resolveStateDir,
   extractSize,
   normalizeMasterRow,
   computeItemHash,

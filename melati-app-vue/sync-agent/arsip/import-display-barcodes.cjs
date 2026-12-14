@@ -1,7 +1,7 @@
 // import-display-barcodes.cjs - Impor/rekonsiliasi barcode Display dari file .txt secara idempotent
 const fs = require("fs");
 const path = require("path");
-const { refreshLocBaseSnapshot } = require("./sync-catalog-details.cjs");
+const { refreshLocBaseSnapshot } = require("../sync-catalog-details.cjs");
 
 const DEFAULT_PREFIX_TO_CATEGORY = {
   C: "CINCIN",

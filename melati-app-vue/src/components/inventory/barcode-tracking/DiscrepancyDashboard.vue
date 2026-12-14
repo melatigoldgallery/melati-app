@@ -232,26 +232,72 @@
           <div v-else-if="currentTab === 'syncStats'" class="p-3">
             <!-- Filter & Action Controls -->
             <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-4 bg-light p-3 rounded-3">
-              <div class="d-flex align-items-center gap-2">
-                <label class="form-label mb-0 fw-semibold text-muted small">Tanggal Transaksi:</label>
-                <input 
-                  type="date" 
-                  v-model="selectedDate" 
-                  class="form-control form-control-sm border shadow-sm px-3" 
-                  style="width: 170px;" 
-                />
-                <button 
-                  class="btn btn-sm btn-primary rounded-2 px-3 hover-lift shadow-sm" 
-                  @click="loadSyncStats" 
+              <form class="d-flex flex-wrap align-items-center gap-2" @submit.prevent="handleSyncDateSubmit">
+                <label for="sync-stats-date-input" class="form-label mb-0 fw-semibold text-muted small">
+                  Tanggal Transaksi:
+                </label>
+                <div class="input-group input-group-sm shadow-sm sync-date-group" style="width: 165px;">
+                  <input
+                    id="sync-stats-date-input"
+                    ref="dateDisplayInputRef"
+                    v-model="selectedDateDisplay"
+                    type="text"
+                    inputmode="numeric"
+                    autocomplete="off"
+                    placeholder="dd/mm/yyyy"
+                    maxlength="10"
+                    class="form-control border bg-white px-2"
+                    :class="{ 'is-invalid': syncDateInvalid }"
+                    :aria-invalid="syncDateInvalid ? 'true' : undefined"
+                    :aria-describedby="syncDateInvalid ? 'sync-date-error' : undefined"
+                    @input="syncDateInvalid = false"
+                    @blur="commitDateDisplay"
+                  />
+                  <button
+                    type="button"
+                    class="btn btn-outline-secondary bg-white border border-start-0 px-2 sync-date-picker-btn"
+                    aria-label="Pilih tanggal dari kalender"
+                    title="Pilih tanggal dari kalender"
+                    @click="openNativeDatePicker"
+                  >
+                    <i class="bi bi-calendar3"></i>
+                  </button>
+                  <input
+                    ref="nativeDateInputRef"
+                    type="date"
+                    :value="selectedDate"
+                    tabindex="-1"
+                    aria-hidden="true"
+                    class="sync-native-date-input"
+                    @change="handleNativeDateChange"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  class="btn btn-sm btn-primary rounded-2 px-3 hover-lift shadow-sm"
                   :disabled="syncStatsLoading"
                 >
                   <i class="bi bi-search me-1"></i>
                   Tampilkan
                 </button>
-              </div>
-              <div class="text-muted small" v-if="syncStatsData">
-                <i class="bi bi-clock-history me-1"></i>
-                Update Terakhir: {{ formatDate(syncStatsData.lastSyncedAt) }}
+                <span
+                  v-if="syncDateInvalid"
+                  id="sync-date-error"
+                  class="text-danger small"
+                  aria-live="polite"
+                >
+                  Gunakan format dd/mm/yyyy
+                </span>
+              </form>
+              <div class="text-muted small d-flex align-items-center gap-2 flex-wrap" v-if="syncStatsData">
+                <span v-if="syncDetailsLoading" class="text-primary">
+                  <span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>
+                  Memuat detail barang...
+                </span>
+                <span>
+                  <i class="bi bi-clock-history me-1"></i>
+                  Update Terakhir: {{ formatDate(syncStatsData.lastSyncedAt) }}
+                </span>
               </div>
             </div>
 
@@ -340,32 +386,44 @@
                     <table class="table table-hover align-middle mb-0">
                       <thead class="table-light">
                         <tr>
-                          <th class="ps-3" style="width: 5%">No</th>
-                          <th style="width: 20%">Tanggal & Jam</th>
-                          <th style="width: 15%">Barcode</th>
-                          <th style="width: 20%">Sales / Void Oleh</th>
-                          <th style="width: 20%">Faktur Invoice</th>
-                          <th class="pe-3" style="width: 20%">Status</th>
+                          <th class="ps-3 text-nowrap" style="width: 4%">No</th>
+                          <th class="text-nowrap" style="width: 12%">Tgl &amp; Jam</th>
+                          <th class="text-nowrap" style="width: 11%">Faktur</th>
+                          <th class="text-nowrap" style="width: 11%">Barcode</th>
+                          <th style="width: 20%">Nama Barang</th>
+                          <th class="text-center text-nowrap" style="width: 7%">Kadar</th>
+                          <th class="text-end text-nowrap" style="width: 8%">Berat</th>
+                          <th style="width: 11%">Sales</th>
+                          <th class="pe-3" style="width: 16%">Status</th>
                         </tr>
                       </thead>
                       <tbody>
-                        <tr v-for="(item, idx) in syncPager.state.items" :key="item.id || idx" class="data-row">
-                          <td class="ps-3 fw-semibold text-muted small">
+                        <tr v-for="(item, idx) in syncPager.state.items" :key="item.id || `${item.barcode}-${idx}`" class="data-row">
+                          <td class="ps-3 fw-semibold text-muted small text-nowrap">
                             {{ (syncPager.state.page - 1) * syncPager.perPage + idx + 1 }}
                           </td>
-                          <td class="small text-muted">
+                          <td class="small text-muted text-nowrap">
                             {{ formatDate(item.timestamp) }}
                           </td>
-                          <td>
+                          <td class="text-nowrap">
+                            <span class="text-dark small font-monospace">{{ item.invoice_no || "-" }}</span>
+                          </td>
+                          <td class="text-nowrap">
                             <span class="barcode-badge">{{ item.barcode }}</span>
                           </td>
                           <td>
-                            <span class="text-dark small fw-semibold">
-                              {{ item.status === 'voided' ? item.dihapus_oleh : item.salesName }}
-                            </span>
+                            <span class="text-dark small fw-semibold">{{ item.namaBarang }}</span>
+                          </td>
+                          <td class="text-center small fw-semibold text-nowrap">
+                            {{ item.kadarLabel }}
+                          </td>
+                          <td class="text-end small fw-semibold text-nowrap">
+                            {{ item.beratLabel }}
                           </td>
                           <td>
-                            <span class="text-dark small font-monospace">{{ item.invoice_no }}</span>
+                            <span class="text-dark small fw-semibold">
+                              {{ item.status === 'voided' ? (item.dihapus_oleh || "-") : (item.salesName || "-") }}
+                            </span>
                           </td>
                           <td class="pe-3">
                             <span v-if="item.status === 'matched'" class="badge bg-success-subtle text-success border px-2 py-1 small">
@@ -685,7 +743,15 @@ import { useAuthStore } from "@/stores/auth";
 import { useAlert } from "@/composables/useAlert";
 import { fetchBarcodeDiscrepancies, resolveBarcodeDiscrepancy, fetchBarcodeCategory, fetchDailySyncStatsByDate, fetchStaffOptions, resolveSingleIgnoredSyncBarcode, resolveAllBarcodeDiscrepancies } from "@/services/inventory-service";
 import { checkBarcodesStatus } from "@/services/barcode-service";
-import { syncCatalogIndex, getCatalogLocationEntry } from "@/services/catalog-index-service";
+import {
+  catalogRevision,
+  getCatalogDetailAny,
+  getCatalogLocationEntry,
+  resolveCatalogDetailsForBarcodes,
+  syncCatalogIndex,
+} from "@/services/catalog-index-service";
+import { formatKadar, formatWeight, normalizeDetailRecord } from "@/utils/catalog-search";
+import { formatIsoDateToDmy, parseDmyToIsoDate } from "@/utils/date-input";
 import {
   formatLocationLabel,
   readSettingsCache,
@@ -1314,16 +1380,82 @@ function createPagination(itemsRef, initialPerPage = 10) {
 }
 
 const selectedDate = ref(new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Makassar" }));
+const selectedDateDisplay = ref(formatIsoDateToDmy(selectedDate.value));
+const syncDateInvalid = ref(false);
+const dateDisplayInputRef = ref(null);
+const nativeDateInputRef = ref(null);
 const syncStatsLoading = ref(false);
+const syncDetailsLoading = ref(false);
 const syncStatsData = ref(null);
+let syncDetailsRequestId = 0;
+
+function openNativeDatePicker() {
+  const el = nativeDateInputRef.value;
+  if (!el) return;
+  if (typeof el.showPicker === "function") {
+    try {
+      el.showPicker();
+      return;
+    } catch {
+      // Fallback below if showPicker is unavailable or blocked
+    }
+  }
+  el.focus();
+  el.click();
+}
+
+function handleNativeDateChange(event) {
+  const iso = event.target?.value;
+  if (!iso) return;
+  selectedDate.value = iso;
+  selectedDateDisplay.value = formatIsoDateToDmy(iso);
+  syncDateInvalid.value = false;
+}
+
+function commitDateDisplay() {
+  const parsed = parseDmyToIsoDate(selectedDateDisplay.value);
+  if (!parsed) {
+    syncDateInvalid.value = true;
+    return false;
+  }
+  selectedDate.value = parsed;
+  selectedDateDisplay.value = formatIsoDateToDmy(parsed);
+  syncDateInvalid.value = false;
+  return true;
+}
+
+function handleSyncDateSubmit() {
+  if (!commitDateDisplay()) {
+    dateDisplayInputRef.value?.focus();
+    return;
+  }
+  loadSyncStats();
+}
+
+const enrichedSyncItems = computed(() => {
+  catalogRevision.value;
+  if (!syncStatsData.value || !Array.isArray(syncStatsData.value.items)) return [];
+  const floorId = auth.activeFloor;
+  return syncStatsData.value.items.map((item) => {
+    const rawDetail = floorId ? getCatalogDetailAny(floorId, item.barcode) : null;
+    const detail = normalizeDetailRecord(rawDetail);
+    return {
+      ...item,
+      namaBarang: detail.n || "-",
+      kadarLabel: formatKadar(detail.k),
+      beratLabel: formatWeight(detail.b),
+    };
+  });
+});
 
 const filteredSyncItems = computed(() => {
-  if (!syncStatsData.value || !Array.isArray(syncStatsData.value.items)) return [];
   const q = searchQuery.value.trim().toLowerCase();
-  const items = syncStatsData.value.items;
-  if (!q) return items;
-  return items.filter(item =>
-    matchesSearch([item.barcode, item.invoice_no, item.salesName, item.dihapus_oleh], q)
+  if (!q) return enrichedSyncItems.value;
+  return enrichedSyncItems.value.filter((item) =>
+    matchesSearch(
+      [item.barcode, item.invoice_no, item.namaBarang, item.salesName, item.dihapus_oleh],
+      q
+    )
   );
 });
 
@@ -1346,17 +1478,48 @@ const activePagination = computed(() => {
   return null;
 });
 
+async function resolveSyncStatsDetails(floorId, items, dateId) {
+  const barcodes = [...new Set((items || []).map((it) => it.barcode).filter(Boolean))];
+  const requestId = ++syncDetailsRequestId;
+  if (!floorId || barcodes.length === 0) {
+    syncDetailsLoading.value = false;
+    return;
+  }
+
+  syncDetailsLoading.value = true;
+  try {
+    await syncCatalogIndex(floorId).catch(() => {});
+    if (requestId !== syncDetailsRequestId) return;
+
+    await resolveCatalogDetailsForBarcodes(floorId, barcodes, {
+      hintTimestamps: dateId ? [`${dateId}T12:00:00+08:00`] : [],
+      isInactiveLog: true,
+    });
+  } catch (err) {
+    console.warn("Gagal memuat detail katalog riwayat sinkronisasi:", err);
+  } finally {
+    if (requestId === syncDetailsRequestId) {
+      syncDetailsLoading.value = false;
+    }
+  }
+}
+
 async function loadSyncStats() {
   if (!auth.activeFloor || !selectedDate.value) return;
+  syncDetailsRequestId++;
+  syncDetailsLoading.value = false;
   syncStatsLoading.value = true;
   syncStatsData.value = null;
   syncPager.page = 1;
+  const floorId = auth.activeFloor;
+  const dateId = selectedDate.value;
   try {
-    const floorId = auth.activeFloor;
-    const res = await fetchDailySyncStatsByDate(floorId, selectedDate.value);
+    const res = await fetchDailySyncStatsByDate(floorId, dateId);
     syncStatsData.value = res;
     if (!res) {
       toast("Tidak ada data sinkronisasi untuk tanggal ini.");
+    } else if (Array.isArray(res.items) && res.items.length > 0) {
+      resolveSyncStatsDetails(floorId, res.items, dateId);
     }
   } catch (e) {
     showError("Gagal memuat data sinkronisasi", e.message);
@@ -1618,5 +1781,21 @@ onUnmounted(() => {
 }
 .btn-refresh-custom:hover:not(:disabled) .bi-arrow-clockwise {
   transform: rotate(45deg);
+}
+.sync-date-group {
+  position: relative;
+}
+.sync-date-picker-btn:hover {
+  color: #0d6efd;
+  background-color: #f8f9fa !important;
+}
+/* Anchor native calendar popup directly over the input group without capturing clicks */
+.sync-native-date-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  pointer-events: none;
 }
 </style>
