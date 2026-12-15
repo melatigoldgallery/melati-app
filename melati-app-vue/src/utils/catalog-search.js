@@ -540,6 +540,20 @@ export function filterBarcodesFromLocsMap(locsMap = {}, mainCat = "", locVariant
   return out.sort((a, b) => a.barcode.localeCompare(b.barcode));
 }
 
+export function countBarcodesByLocAndCat(locsMap = {}) {
+  const counts = {};
+  for (const [rawBc, tuple] of Object.entries(locsMap || {})) {
+    if (!Array.isArray(tuple)) continue;
+    const bc = String(rawBc || "").trim();
+    const loc = canonicalizeLocation(tuple[0]).toLowerCase();
+    const cat = String(tuple[1] || "").trim().toUpperCase();
+    if (!bc || !loc || !cat) continue;
+    if (!counts[loc]) counts[loc] = {};
+    counts[loc][cat] = (counts[loc][cat] || 0) + 1;
+  }
+  return counts;
+}
+
 export function applyRecentDeletedToMaps(locsMap, detailsMap, recentDeleted, sinceMs = 0) {
   if (!recentDeleted || typeof recentDeleted !== "object") {
     return { removedCount: 0, maxDeletedMs: sinceMs };

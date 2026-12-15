@@ -61,7 +61,7 @@ Berdasarkan audit menyeluruh terhadap kode mutasi barcode (`BarcodeUpdateModal.v
 
 ---
 
-## 3. Strategi Arsitektur & Solusi Tuntas (6 Pilar Utama)
+## 3. Strategi Arsitektur & Solusi Tuntas (5 Pilar Utama)
 
 ```mermaid
 flowchart TD
@@ -85,8 +85,7 @@ flowchart TD
     end
 
     subgraph Defensive_UI["Proteksi Antarmuka"]
-        D1["7. Matikan Tombol Update Display via Pengaturan (Kolom Aksi Sembunyi)"]
-        D2["8. Tombol 'Sinkronkan Angka' Khusus Supervisor"]
+        D1["7. Tombol 'Sinkronkan Angka' Khusus Supervisor"]
     end
 
     Multi_PC --> Mutation_Integrity
@@ -149,13 +148,6 @@ flowchart TD
    - Nilai kolom "Jumlah" di tabel stok di-sync langsung dari hasil hitungan fisik barcode riil via tombol supervisor: **"🔄 Sinkronkan ke Tabel Stok"** atau saat opname selesai.
    - Mencegah auto-write konkuren dari 15 PC yang dapat memicu race condition.
 
-### Pilar 6: Fitur Aktif/Nonaktifkan Tombol Update Display & Sembunyikan Kolom Aksi
-1. **Di `PengaturanManajemenStokView.vue`**:
-   - Tambah toggle switch `allowDisplayManualUpdate` (Default: `false` / nonaktif).
-2. **Di `ManajemenStokView.vue`**:
-   - Sembunyikan header `<th class="text-center">Aksi</th>` dan seluruh `<td>` kolom Aksi jika update display dinonaktifkan.
-   - Menghilangkan celah staf kasir mengetik angka display secara manual yang memicu selisih dengan barcode fisik.
-
 ---
 
 ## 5. Rincian File yang Akan Dimodifikasi
@@ -165,10 +157,8 @@ flowchart TD
 | **1** | `src/components/inventory/BarcodeUpdateModal.vue` | Invalidate cache pasca-mutasi berhasil, kirim detailType & category yang terstandarisasi. |
 | **2** | `src/components/inventory/barcode-tracking/ClipManager.vue` | Perbaiki pengiriman `defaultDetailType` di baris 1289, pasang invalidasi cache pasca-pindah klip. |
 | **3** | `src/components/inventory/BarcodeRincianModal.vue` | Implementasi `getCountFromServer`, server pagination `limit(15)`, toleransi alias lokasi kanonikal, dan sinkronisasi cache berbasis server timestamp. |
-| **4** | `src/views/pengaturan/PengaturanManajemenStokView.vue` | Tambah toggle pengaturan `allowDisplayManualUpdate` dan simpan ke Firestore. |
-| **5** | `src/views/inventory/ManajemenStokView.vue` | Sembunyikan kolom Aksi secara kondisional jika tombol update display dinonaktifkan. |
-| **6** | `src/services/inventory-service.js` | Tambahkan helper `getCanonicalLocationVariants`, helper cache invalidation, dan `syncStockCounterFromBarcodes`. |
-| **7** | `functions/helpers/barcode-helpers.js` | Perbaiki fallback category dinamis dan normalisasi lokasi kanonikal di backend. |
+| **4** | `src/services/inventory-service.js` | Tambahkan helper `getCanonicalLocationVariants`, helper cache invalidation, dan `syncStockCounterFromBarcodes`. |
+| **5** | `functions/helpers/barcode-helpers.js` | Perbaiki fallback category dinamis dan normalisasi lokasi kanonikal di backend. |
 
 ---
 
@@ -180,7 +170,7 @@ flowchart TD
 | **Ketepatan Jenis & Warna** | Parameter klip hilang, salah tab | Parameter terkirim utuh, masuk ke tab yang benar | **100% Akurat** |
 | **Reads saat 15 PC Buka Display** | 120.000 reads | 345 reads (turun 99,7%) | **Sangat Hemat** |
 | **Beban Jaringan Toko** | ~60 MB | ~180 KB | **Ringan & Instan** |
-| **Kesesuaian Angka Tabel vs Barcode** | Sering selisih akibat update manual | Kolom aksi disembunyikan, rujukan utama adalah barcode | **Konsisten** |
+| **Kesesuaian Angka Tabel vs Barcode** | Sering selisih akibat update manual | Rujukan utama diselaraskan via tombol sinkronisasi supervisor | **Konsisten** |
 
 ---
 
@@ -188,9 +178,8 @@ flowchart TD
 
 1. **Tahap 1**: Terapkan perbaikan cache invalidation & normalisasi lokasi kanonikal di frontend (`inventory-service.js`).
 2. **Tahap 2**: Perbaiki pengiriman parameter `defaultDetailType` di `ClipManager.vue` dan purge cache di `BarcodeUpdateModal.vue`.
-3. **Tahap 3**: Implementasi toggle pengaturan `allowDisplayManualUpdate` di Pengaturan Stok & sembunyikan kolom Aksi di Tabel Manajemen Stok.
-4. **Tahap 4**: Terapkan optimasi `getCountFromServer`, cursor pagination, dan tombol sinkronisasi supervisor di `BarcodeRincianModal.vue`.
-5. **Tahap 5**: Pengujian mutasi barcode antar-lokasi dan verifikasi performa multi-PC.
+3. **Tahap 3**: Terapkan optimasi `getCountFromServer`, cursor pagination, dan tombol sinkronisasi supervisor di `BarcodeRincianModal.vue`.
+4. **Tahap 4**: Pengujian mutasi barcode antar-lokasi dan verifikasi performa multi-PC.
 
 ---
 
@@ -210,23 +199,16 @@ Daftar checklist terukur untuk pengerjaan kode:
 - [x] **Task 2.3**: Di `src/components/inventory/barcode-tracking/ClipManager.vue`, pasang panggilan `invalidateBarcodeCache` pada fungsi mutasi klip dan auto-sync jenis klip.
 - [x] **Task 2.4**: Pastikan nilai `destination` dan `category` yang dikirim dari form selalu dinormalisasi sesuai key kanonikal.
 
-### Task 3: Pengaturan Toggle Update Display & Sembunyikan Kolom Aksi
-- [x] **Task 3.1**: Di `src/views/pengaturan/PengaturanManajemenStokView.vue`, tambahkan switch pengaturan `allowDisplayManualUpdate` (Default: `false`) di panel samping pengaturan.
-- [x] **Task 3.2**: Simpan dan load setting `allowDisplayManualUpdate` dari dokumen `floors/{floorId}/settings/inventory` dengan proteksi hak akses supervisor.
-- [x] **Task 3.3**: Di `src/views/inventory/ManajemenStokView.vue`, tambahkan computed `showActionColumn` berbasis kondisi: `!isBarcodeEnabled || formSettings.allowDisplayManualUpdate === true`.
-- [x] **Task 3.4**: Pasang `v-if="showActionColumn"` pada header `<th class="text-center">Aksi</th>` dan seluruh `<td>` kolom Aksi pada tabel stok fisik.
+### Task 3: Optimalisasi Ekstrem Modal Rincian Barcode (`src/components/inventory/BarcodeRincianModal.vue`)
+- [x] **Task 3.1**: Ganti query seluruh 8.000 dokumen untuk badge tab dengan Firestore Aggregation `getCountFromServer(qCount)` (hemat 99,8% reads).
+- [x] **Task 3.2**: Terapkan `getCanonicalLocationVariants(props.location)` pada query pencarian barcode aktif.
+- [x] **Task 3.3**: Terapkan server-side pagination dengan `limit(15)` dan cursor `startAfter` untuk tabel daftar barcode, menggantikan client-side slicing 8.000 item.
+- [x] **Task 3.4**: Sinkronkan cache lokal dengan membandingkan timestamp lokal terhadap field `stocks[location][category].lastUpdated` server (auto-purge saat PC lain melakukan mutasi).
+- [x] **Task 3.5**: Tambahkan tombol khusus supervisor **"🔄 Sinkronkan ke Tabel Stok"** yang memicu `syncStockCounterFromBarcodes` dengan konfirmasi Swal.
+- [x] **Task 3.6**: Optimasi fitur "Salin Semua Barcode" agar mengambil daftar string secara lazy on-demand tanpa merender ribuan elemen ke DOM.
 
-### Task 4: Optimalisasi Ekstrem Modal Rincian Barcode (`src/components/inventory/BarcodeRincianModal.vue`)
-- [x] **Task 4.1**: Ganti query seluruh 8.000 dokumen untuk badge tab dengan Firestore Aggregation `getCountFromServer(qCount)` (hemat 99,8% reads).
-- [x] **Task 4.2**: Terapkan `getCanonicalLocationVariants(props.location)` pada query pencarian barcode aktif.
-- [x] **Task 4.3**: Terapkan server-side pagination dengan `limit(15)` dan cursor `startAfter` untuk tabel daftar barcode, menggantikan client-side slicing 8.000 item.
-- [x] **Task 4.4**: Sinkronkan cache lokal dengan membandingkan timestamp lokal terhadap field `stocks[location][category].lastUpdated` server (auto-purge saat PC lain melakukan mutasi).
-- [x] **Task 4.5**: Tambahkan tombol khusus supervisor **"🔄 Sinkronkan ke Tabel Stok"** yang memicu `syncStockCounterFromBarcodes` dengan konfirmasi Swal.
-- [x] **Task 4.6**: Optimasi fitur "Salin Semua Barcode" agar mengambil daftar string secara lazy on-demand tanpa merender ribuan elemen ke DOM.
-
-### Task 5: Pengujian & Verifikasi Menyeluruh
-- [ ] **Task 5.1**: Uji coba mutasi barcode satuan & kelompok: verifikasi barcode langsung muncul di lokasi tujuan dan hilang dari lokasi asal seketika.
-- [ ] **Task 5.2**: Uji coba pemindahan klip di `ClipManager.vue`: verifikasi barcode masuk ke `detailType` (warna/hala) yang tepat di modal rincian.
-- [ ] **Task 5.3**: Uji coba switch `allowDisplayManualUpdate`: verifikasi kolom Aksi hilang saat nonaktif dan muncul kembali saat aktif.
-- [ ] **Task 5.4**: Verifikasi konsumsi Firestore reads saat membuka modal rincian Display (~8.000 barcode) turun ke $\le 25$ reads.
-- [ ] **Task 5.5**: Uji coba pembukaan bersamaan di 2 tab browser berbeda untuk memastikan data antar-klien selalu sinkron tanpa lag.
+### Task 4: Pengujian & Verifikasi Menyeluruh
+- [ ] **Task 4.1**: Uji coba mutasi barcode satuan & kelompok: verifikasi barcode langsung muncul di lokasi tujuan dan hilang dari lokasi asal seketika.
+- [ ] **Task 4.2**: Uji coba pemindahan klip di `ClipManager.vue`: verifikasi barcode masuk ke `detailType` (warna/hala) yang tepat di modal rincian.
+- [ ] **Task 4.3**: Verifikasi konsumsi Firestore reads saat membuka modal rincian Display (~8.000 barcode) turun ke $\le 25$ reads.
+- [ ] **Task 4.4**: Uji coba pembukaan bersamaan di 2 tab browser berbeda untuk memastikan data antar-klien selalu sinkron tanpa lag.

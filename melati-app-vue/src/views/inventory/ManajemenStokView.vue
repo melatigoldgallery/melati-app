@@ -533,7 +533,13 @@ import {
   subscribeInventorySettings,
   readSettingsCache,
 } from "@/services/inventory-setting-service";
-import { extractLatestPhysicalStockStamp, hasFeatureUserAccess } from "@/utils/catalog-search";
+import {
+  catalogRevision,
+  getBarcodeCountsByLocationAndCategory,
+  hasCatalogLocationIndex,
+  syncCatalogIndex,
+} from "@/services/catalog-index-service";
+import { canonicalizeLocation, extractLatestPhysicalStockStamp, hasFeatureUserAccess } from "@/utils/catalog-search";
 
 const { toast, error: showError } = useAlert();
 const auth = useAuthStore();
@@ -640,6 +646,7 @@ const mainTab = ref("agregat"); // "agregat" or "lacakFisik"
 const hasVisitedKlipTab = ref(false);
 watch(mainTab, (tab) => {
   if (tab === "klipBarang") hasVisitedKlipTab.value = true;
+  if (tab === "agregat") syncBarcodeCounts();
 });
 
 // Modals State Holders
@@ -681,6 +688,25 @@ const isBarcodeEnabled = computed(() => {
   return !!displaySettings.value?.barcodeEnabled;
 });
 
+const barcodeCountsByLocCat = computed(() => {
+  catalogRevision.value;
+  if (!isBarcodeEnabled.value || !hasCatalogLocationIndex(auth.activeFloor)) return null;
+  return getBarcodeCountsByLocationAndCategory(auth.activeFloor);
+});
+
+function syncBarcodeCounts() {
+  if (!auth.activeFloor || !isBarcodeEnabled.value) return;
+  syncCatalogIndex(auth.activeFloor, { syncDetails: false }).catch(() => {});
+}
+
+watch(
+  () => [auth.activeFloor, isBarcodeEnabled.value],
+  ([floor, enabled]) => {
+    if (floor && enabled) syncBarcodeCounts();
+  },
+  { immediate: true }
+);
+
 const enabledCards = computed(() => displaySettings.value.cards.filter((card) => card.enabled));
 const nonComputerCards = computed(() => enabledCards.value.filter((card) => card.type !== "computer"));
 const summaryCards = computed(() => nonComputerCards.value.filter((card) => card.showInSummary !== false));
@@ -717,7 +743,9 @@ const summary = computed(() => {
   const out = {};
   nonComputerCards.value.forEach((card) => {
     const cat = card.id;
-    const fisik = calcFisikTotal(stockData.value, cat, tableRows.value, getCardDetailMode(cat));
+    const fisik = barcodeCountsByLocCat.value
+      ? tableRows.value.reduce((sum, row) => sum + getQty(cat, row.key), 0)
+      : calcFisikTotal(stockData.value, cat, tableRows.value, getCardDetailMode(cat));
     const komputer = toInt(stockData.value["stok-komputer"]?.[cat]?.quantity);
     out[cat] = {
       fisik,
@@ -805,6 +833,12 @@ function getItem(subDoc, mainCat) {
 }
 
 function getQty(mainCat, subDoc) {
+  const locKey = canonicalizeLocation(subDoc).toLowerCase();
+  // Display supports manual edits into stocks/barang-display, so keep reading its stock counter.
+  if (subDoc !== "stok-komputer" && locKey !== "barang-display" && barcodeCountsByLocCat.value) {
+    const catKey = String(mainCat || "").trim().toUpperCase();
+    return barcodeCountsByLocCat.value[locKey]?.[catKey] ?? 0;
+  }
   const item = getItem(subDoc, mainCat);
   if (!item) return 0;
   const detailMode = getCardDetailMode(mainCat);
@@ -1162,12 +1196,18 @@ async function submitKomputerUpdate({ quantity: qty, details: dets }) {
 }
 
 async function handleBarcodeUpdateSuccess() {
+  syncBarcodeCounts();
   if (!unsubRealtime) {
     await loadData({ force: true, silent: true });
   }
 }
 
-async function handleRevertSuccess({ category, location, subType }) {
+async function handleRevertSuccess(payload) {
+  if (!payload || payload.syncOnly) {
+    syncBarcodeCounts();
+    return;
+  }
+  const { category, location, subType } = payload;
   // Optimistic local stock update for responsive feedback
   const prevSub = stockData.value[location] || {};
   const prevItem = prevSub[category] || {};

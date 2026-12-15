@@ -917,6 +917,8 @@ export async function resolveBarcodeDiscrepancy({
       logs: arrayUnion(newLogItem)
     }, { merge: true });
   });
+
+  markCatalogLocDirty(floorId);
 }
 
 export async function fetchBarcodeCategory(floorId, barcodeId) {

@@ -4,6 +4,7 @@ import {
   applyRecentDeletedToMaps,
   buildCatalogItems,
   collectArchiveCandidateMonths,
+  countBarcodesByLocAndCat,
   filterBarcodesFromLocsMap,
   formatKadar,
   formatWeight,
@@ -584,4 +585,34 @@ test("buildCatalogBreakdown and matchesCatalogBreakdownFilter handle CINCIN, KAL
   );
 
   assert.equal(buildCatalogBreakdown([{ barcode: "B1", category: "BERLIAN" }], "BERLIAN"), null);
+});
+
+test("countBarcodesByLocAndCat matches filterBarcodesFromLocsMap across location aliases and detailType variants", () => {
+  const locs = {
+    "K-1": ["display", "kalung", "putih", 100],
+    "K-2": ["barang-display", "KALUNG", null, 101],
+    "K-3": ["barang-display", "kalung", "Biru", 102],
+    "C-1": ["belum-posting", "CINCIN", null, 103],
+    "C-2": ["posting", "cincin", null, 104],
+    "G-1": ["dp", "GELANG", null, 105],
+    "G-2": ["DP", "gelang", null, 106],
+    "A-1": ["rusak", "ANTING", null, 107],
+    "BAD-1": "not-an-array",
+    "BAD-2": ["", "KALUNG", null, 108],
+    "BAD-3": ["brankas", "", null, 109],
+    "  ": ["brankas", "CINCIN", null, 110],
+  };
+
+  const counts = countBarcodesByLocAndCat(locs);
+  assert.deepEqual(counts, {
+    "barang-display": { KALUNG: 3 },
+    posting: { CINCIN: 2 },
+    dp: { GELANG: 2 },
+    "barang-rusak": { ANTING: 1 },
+  });
+
+  assert.equal(counts["barang-display"].KALUNG, filterBarcodesFromLocsMap(locs, "KALUNG", ["barang-display", "display"]).length);
+  assert.equal(counts.posting.CINCIN, filterBarcodesFromLocsMap(locs, "CINCIN", ["posting", "belum-posting", "belum_posting"]).length);
+  assert.equal(counts.dp.GELANG, filterBarcodesFromLocsMap(locs, "GELANG", ["DP"]).length);
+  assert.equal(counts["barang-rusak"].ANTING, filterBarcodesFromLocsMap(locs, "ANTING", ["barang-rusak", "rusak"]).length);
 });

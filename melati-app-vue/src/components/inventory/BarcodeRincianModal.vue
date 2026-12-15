@@ -387,6 +387,7 @@ import {
   hasCatalogLocationIndex,
   isActiveLocation,
   isDryRunCatalogMode,
+  markCatalogLocDirty,
   reconcileLocalCategoryLocations,
   resolveBarcodePhotoUrl,
   syncCatalogIndex,
@@ -983,7 +984,9 @@ async function handleBarcodeSearch() {
             lastUpdated: serverTimestamp()
           }, { merge: true });
           restoreBatch.delete(snap.ref);
-          restoreBatch.commit().catch(console.warn);
+          await restoreBatch.commit();
+          markCatalogLocDirty(props.activeFloor);
+          syncCatalogIndex(props.activeFloor, { syncDetails: false }).catch(() => {});
         }
 
         const newItem = {
@@ -1094,7 +1097,7 @@ async function handleSyncStockToTable() {
       auth.user?.username || auth.user?.displayName || "Supervisor"
     );
     toast(`Berhasil sinkronisasi stok ${props.mainCat}. Total barcode fisik: ${res.totalCount} pcs (sebelumnya: ${res.previousQty})`, "success");
-    emit("reverted");
+    emit("reverted", { category: props.mainCat, location: props.location, syncOnly: true });
     await loadCategoryBarcodes(false);
   } catch (err) {
     showError("Gagal sinkronisasi stok ke tabel", err.message);

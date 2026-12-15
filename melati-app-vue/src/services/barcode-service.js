@@ -4,6 +4,7 @@ import { query, where, getDocs, writeBatch, Timestamp } from "firebase/firestore
 import { db } from "@/config/firebase";
 import { floorCollection } from "./floor-scope";
 import { resolveCategoryFromPrefix } from "./mutasi-service";
+import { markCatalogLocDirty } from "./catalog-index-service";
 import { useBarcodeDiscrepancies } from "@/composables/useBarcodeDiscrepancies";
 import {
   canSkipDiscrepancyAutoResolve,
@@ -100,18 +101,21 @@ export async function executeBarcodeMutation({ barcodes, origin, destination, pe
 export async function deleteSingleBarcode({ barcodeId, floorId }) {
   const callable = httpsCallable(functions, "deleteSingleBarcode");
   const res = await callable({ barcodeId, floorId });
+  if (res.data?.success) markCatalogLocDirty(floorId);
   return res.data;
 }
 
 export async function deleteBarcodesBatch({ barcodes, floorId }) {
   const callable = httpsCallable(functions, "deleteBarcodesBatch");
   const res = await callable({ barcodes, floorId });
+  if (res.data?.success) markCatalogLocDirty(floorId);
   return res.data;
 }
 
 export async function revertMutationLog({ logId, floorId, accessCode = "" }) {
   const callable = httpsCallable(functions, "revertMutationLog");
   const res = await callable({ logId, floorId, accessCode });
+  if (res.data?.success) markCatalogLocDirty(floorId);
   return res.data;
 }
 
