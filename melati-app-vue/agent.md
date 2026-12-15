@@ -12,6 +12,7 @@ Setiap kali Agent akan melakukan perbaikan kode, penambahan fitur baru, perbaika
 ### Ketentuan Penyusunan Dokumen:
 - Jika permintaan pengguna masih kurang jelas atau ambigu, **tanyakan terlebih dahulu** poin yang diperlukan agar konteks jelas sebelum membuat dokumen fix-plan.
 - Buat dokumen secara **singkat, jelas, dan komprehensif** (langsung ke inti, tanpa penjelasan bertele-tele).
+- Tulis rencana inti agar mudah dibaca pengguna: **jangan** menyertakan tautan `file:///...`, nomor baris (mis. `:L48`), atau rincian baris kode/variabel mentah di dalam narasi fix-plan. Cukup cantumkan nama file secara ringkas pada tabel **Daftar File yang Dimodifikasi**.
 - Buat dokumen fix-plan **setelah** pendekatan/cakupan dikonfirmasi pengguna.
 
 ### Ketentuan Format Penamaan File:
@@ -44,6 +45,7 @@ Setiap kali Agent akan melakukan perbaikan kode, penambahan fitur baru, perbaika
    - Toko fisik berjalan hingga **15 PC** secara bersamaan. Setiap rencana perbaikan wajib **efektif, efisien, dan optimal** agar biaya bulanan tidak naik signifikan, serta mencantumkan dampaknya pada skala multi-PC di dokumen fix-plan:
    - **Firestore (Reads, Writes, Deletes)**: gunakan `limit`/rentang tanggal, hindari `onSnapshot` tanpa batas atau re-subscribe berulang saat pindah tab, pakai agregasi native (`count()`/`getCountFromServer`) daripada mengunduh seluruh dokumen, cegah write/delete palsu atau tidak berubah (cek perubahan sebelum menulis, hindari blind `delete`), dan cegah auto-write konkuren antar browser kasir.
    - **Cloud Functions**: hindari invocation/trigger per-dokumen yang tidak perlu (gunakan batch/chunking atau cron terjadwal), sesuaikan memory/timeout secukupnya (jangan over-provision), hindari retry/polling berlebihan, dan hapus function zombie/usang serta container image lama di Artifact Registry setelah seluruh PC memakai build terbaru.
+   - **Deploy Cloud Functions Selektif**: setiap fix-plan yang menyentuh backend wajib menyebutkan daftar fungsi yang benar-benar terdampak (termasuk fungsi yang memanggil helper bersama) memakai perintah `firebase deploy --only functions:<nama1>,functions:<nama2>` — hindari `firebase deploy --only functions` massal agar tidak gagal deploy, terkena batas kuota, atau mengganggu fungsi lain yang sedang operasional.
    - **Firebase Storage**: tekan egress/download berulang dengan cache lokal (IndexedDB/browser), kompresi (gzip), `Cache-Control`, serta unduh delta/patch dibanding rebuild atau download file base penuh berulang kali. Jangan mengunduh payload detail besar jika hanya membutuhkan indeks ringan (mis. `syncDetails: false`).
    - **Firebase Hosting & Bandwidth Klien**: manfaatkan caching aset build & lazy-loading agar tidak memicu refetch/reload aset statis berulang di banyak PC, dan hentikan polling/refetch background saat tab tidak aktif (`document.hidden`).
    - **Layanan Cloud Lainnya (RTDB, API berbayar seperti TTS, dll.)**: batasi listener/request hanya saat fitur aktif, terapkan debounce/cache agar tidak terjadi panggilan ganda atau boros kuota.

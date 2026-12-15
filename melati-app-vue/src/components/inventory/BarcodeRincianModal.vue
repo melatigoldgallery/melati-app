@@ -45,7 +45,7 @@
             <div class="d-flex align-items-center gap-2 small">
               <i class="fs-5" :class="crossSearchFeedback.found ? 'bi bi-info-circle-fill text-primary' : 'bi bi-exclamation-triangle-fill text-warning'"></i>
               <div>
-                <span v-html="crossSearchFeedback.message"></span>
+                <span>{{ crossSearchFeedback.message }}</span>
               </div>
             </div>
             <button type="button" class="btn-close btn-sm p-1.5" @click="crossSearchFeedback = null"></button>
@@ -367,6 +367,7 @@ import {
   getDoc,
   writeBatch,
   serverTimestamp,
+  increment,
 } from "firebase/firestore";
 import { db } from "@/config/firebase";
 import { useAlert } from "@/composables/useAlert";
@@ -913,7 +914,7 @@ async function handleBarcodeSearch() {
   if (/[\s/]/.test(queryVal)) {
     crossSearchFeedback.value = {
       found: false,
-      message: `Tidak ada barang yang cocok dengan "<strong>${barcodeSearchQuery.value.trim()}</strong>" di kategori ${props.mainCat}.`,
+      message: `Tidak ada barang yang cocok dengan "${barcodeSearchQuery.value.trim()}" di kategori ${props.mainCat}.`,
     };
     return;
   }
@@ -930,11 +931,11 @@ async function handleBarcodeSearch() {
       crossSearchFeedback.value = actualCat !== targetCat
         ? {
             found: true,
-            message: `Barcode <strong>${queryVal}</strong> ada di lokasi <strong>${locLabel}</strong>, tetapi terdaftar pada kategori <strong>${actualCat}</strong> (bukan ${props.mainCat}). Silakan buka modal rincian pada kategori ${actualCat}.`,
+            message: `Barcode ${queryVal} ada di lokasi ${locLabel}, tetapi terdaftar pada kategori ${actualCat} (bukan ${props.mainCat}). Silakan buka modal rincian pada kategori ${actualCat}.`,
           }
         : {
             found: true,
-            message: `Barcode <strong>${queryVal}</strong> adalah kategori ${actualCat}, tetapi saat ini berada di lokasi <strong>${locLabel}</strong> (bukan ${props.locationLabel}).`,
+            message: `Barcode ${queryVal} adalah kategori ${actualCat}, tetapi saat ini berada di lokasi ${locLabel} (bukan ${props.locationLabel}).`,
           };
       return;
     }
@@ -971,19 +972,33 @@ async function handleBarcodeSearch() {
       const currentLocIsDisplay = props.location === "barang-display" || props.location === "display";
 
       if (actualCat === props.mainCat.trim().toUpperCase() && (actualLoc === props.location || (isDisplay && currentLocIsDisplay))) {
+        const targetLabel = props.locationLabel || formatLocationLabel(props.location);
+        const normalizedDetailType = data.detailType ? String(data.detailType).trim().toUpperCase() : null;
         // If it was trapped in barcodesHistory, restore it to active barcodes immediately
         if (isFromHistory) {
           const restoreBatch = writeBatch(db);
           const targetDoc = doc(db, "floors", props.activeFloor, "barcodes", queryVal);
+          const canonicalLoc = getCanonicalLocationKey(props.location);
+          const detailMode = getCardDetailMode(props.mainCat);
           restoreBatch.set(targetDoc, {
             ...data,
             barcode: queryVal,
             location: props.location,
+            detailType: normalizedDetailType,
             in_display: currentLocIsDisplay,
             in_mutasi: false,
             lastUpdated: serverTimestamp()
           }, { merge: true });
           restoreBatch.delete(snap.ref);
+          const stockRef = doc(db, "floors", props.activeFloor, "stocks", canonicalLoc);
+          const stockCatPatch = {
+            quantity: increment(1),
+            lastUpdated: new Date().toISOString(),
+          };
+          if (normalizedDetailType && detailMode !== "default") {
+            stockCatPatch.details = { [normalizedDetailType]: increment(1) };
+          }
+          restoreBatch.set(stockRef, { [props.mainCat]: stockCatPatch }, { merge: true });
           await restoreBatch.commit();
           markCatalogLocDirty(props.activeFloor);
           syncCatalogIndex(props.activeFloor, { syncDetails: false }).catch(() => {});
@@ -992,7 +1007,7 @@ async function handleBarcodeSearch() {
         const newItem = {
           id: queryVal,
           barcode: (data.barcode || queryVal).trim().toUpperCase(),
-          detailType: data.detailType ? String(data.detailType).trim().toUpperCase() : null,
+          detailType: normalizedDetailType,
           category: props.mainCat,
           location: props.location,
           lastUpdated: data.lastUpdated || null,
@@ -1004,26 +1019,26 @@ async function handleBarcodeSearch() {
         activeModalTab.value = "SEMUA";
         crossSearchFeedback.value = {
           found: true,
-          message: isFromHistory 
-            ? `Barcode <strong>${queryVal}</strong> berhasil dipulihkan dari arsip lama ke Display dan ditampilkan!`
-            : `Barcode <strong>${queryVal}</strong> berhasil ditemukan dan ditampilkan!`
+          message: isFromHistory
+            ? `Barcode ${queryVal} berhasil dipulihkan dari arsip lama ke ${targetLabel} dan ditampilkan!`
+            : `Barcode ${queryVal} berhasil ditemukan dan ditampilkan!`
         };
       } else if (actualCat !== props.mainCat.trim().toUpperCase()) {
         // Inform user that barcode is under a different category
         crossSearchFeedback.value = {
           found: true,
-          message: `Barcode <strong>${queryVal}</strong> ada di lokasi <strong>${locLabel}</strong>, tetapi terdaftar pada kategori <strong>${actualCat}</strong> (bukan ${props.mainCat}). Silakan buka modal rincian pada kategori ${actualCat}.`
+          message: `Barcode ${queryVal} ada di lokasi ${locLabel}, tetapi terdaftar pada kategori ${actualCat} (bukan ${props.mainCat}). Silakan buka modal rincian pada kategori ${actualCat}.`
         };
       } else {
         crossSearchFeedback.value = {
           found: true,
-          message: `Barcode <strong>${queryVal}</strong> adalah kategori ${actualCat}, tetapi saat ini berada di lokasi <strong>${locLabel}</strong> (bukan ${props.locationLabel}).`
+          message: `Barcode ${queryVal} adalah kategori ${actualCat}, tetapi saat ini berada di lokasi ${locLabel} (bukan ${props.locationLabel}).`
         };
       }
     } else {
       crossSearchFeedback.value = {
         found: false,
-        message: `Barcode <strong>${queryVal}</strong> tidak terdaftar di database lantai ${props.activeFloor}.`
+        message: `Barcode ${queryVal} tidak terdaftar di database lantai ${props.activeFloor}.`
       };
     }
   } catch (err) {
@@ -1078,7 +1093,7 @@ async function copyAllCategoryBarcodes() {
 async function handleSyncStockToTable() {
   const result = await Swal.fire({
     title: "Sinkronkan Jumlah ke Tabel Stok?",
-    html: `Apakah Anda yakin ingin menyamakan angka kolom jumlah di tabel stok <strong>${props.locationLabel || props.location}</strong> untuk kategori <strong>${props.mainCat}</strong> dengan total barcode fisik riil di sistem?`,
+    text: `Apakah Anda yakin ingin menyamakan angka kolom jumlah di tabel stok ${props.locationLabel || props.location} untuk kategori ${props.mainCat} dengan total barcode fisik riil di sistem?`,
     icon: "question",
     showCancelButton: true,
     confirmButtonText: "Ya, Sinkronkan",

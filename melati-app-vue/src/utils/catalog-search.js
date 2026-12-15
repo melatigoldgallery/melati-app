@@ -634,6 +634,40 @@ export function reconcileCategoryDetailsCounts(totalCount, countsByType = {}) {
 }
 
 /**
+ * Apply normalized per-type detail deltas, falling back to LAINNYA on decrements when a subtype key is missing/zero.
+ */
+export function applyDetailsDeltas(existingDetails = {}, detailDeltas = {}, untypedDec = 0) {
+  const updatedDetails = { ...(existingDetails || {}) };
+  for (const [rawType, rawDiff] of Object.entries(detailDeltas || {})) {
+    const diff = parseInt(rawDiff, 10) || 0;
+    if (diff === 0) continue;
+    const type = String(rawType || "").trim().toUpperCase();
+    if (!type) continue;
+    if (diff < 0) {
+      let remaining = Math.abs(diff);
+      const cur = parseInt(updatedDetails[type], 10) || 0;
+      if (cur > 0) {
+        const take = Math.min(cur, remaining);
+        updatedDetails[type] = cur - take;
+        remaining -= take;
+      }
+      if (remaining > 0 && (parseInt(updatedDetails.LAINNYA, 10) || 0) > 0) {
+        updatedDetails.LAINNYA = Math.max(0, (parseInt(updatedDetails.LAINNYA, 10) || 0) - remaining);
+      } else if (cur === 0 && updatedDetails[type] === undefined) {
+        updatedDetails[type] = 0;
+      }
+    } else {
+      updatedDetails[type] = Math.max(0, (parseInt(updatedDetails[type], 10) || 0) + diff);
+    }
+  }
+  const safeUntypedDec = Math.max(0, parseInt(untypedDec, 10) || 0);
+  if (safeUntypedDec > 0 && (parseInt(updatedDetails.LAINNYA, 10) || 0) > 0) {
+    updatedDetails.LAINNYA = Math.max(0, (parseInt(updatedDetails.LAINNYA, 10) || 0) - safeUntypedDec);
+  }
+  return updatedDetails;
+}
+
+/**
  * Compute updated category stock object after decrementing quantity and per-type details.
  */
 export function applyCategoryDecrementUpdate(
@@ -643,15 +677,19 @@ export function applyCategoryDecrementUpdate(
   const decQty = Math.max(0, parseInt(count, 10) || 0);
   const currentQty = parseInt(existingCat?.quantity, 10) || 0;
   const newQty = Math.max(0, currentQty - decQty);
-  const nextDetails = { ...(existingCat?.details || {}) };
+  const negDeltas = {};
+  let typedDecSum = 0;
 
-  for (const [type, rawDec] of Object.entries(detailCounts || {})) {
-    if (!type) continue;
+  for (const [rawType, rawDec] of Object.entries(detailCounts || {})) {
+    const type = String(rawType || "").trim().toUpperCase();
     const decType = Math.max(0, parseInt(rawDec, 10) || 0);
-    if (decType === 0) continue;
-    const curTypeQty = parseInt(nextDetails[type], 10) || 0;
-    nextDetails[type] = Math.max(0, curTypeQty - decType);
+    if (!type || decType === 0) continue;
+    negDeltas[type] = (negDeltas[type] || 0) - decType;
+    typedDecSum += decType;
   }
+
+  const untypedDec = Math.max(0, decQty - typedDecSum);
+  const nextDetails = applyDetailsDeltas(existingCat?.details || {}, negDeltas, untypedDec);
 
   const history = Array.isArray(existingCat?.history) ? [...existingCat.history] : [];
   const historyEntry = {

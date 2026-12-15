@@ -17,6 +17,7 @@ import {
   resolveSyncedLastCheckedAt,
   resolveTupleLastUpdatedMs,
   reconcileCategoryDetailsCounts,
+  applyDetailsDeltas,
   applyCategoryDecrementUpdate,
   extractLatestPhysicalStockStamp,
   isStockStampSynced,
@@ -615,4 +616,27 @@ test("countBarcodesByLocAndCat matches filterBarcodesFromLocsMap across location
   assert.equal(counts.posting.CINCIN, filterBarcodesFromLocsMap(locs, "CINCIN", ["posting", "belum-posting", "belum_posting"]).length);
   assert.equal(counts.dp.GELANG, filterBarcodesFromLocsMap(locs, "GELANG", ["DP"]).length);
   assert.equal(counts["barang-rusak"].ANTING, filterBarcodesFromLocsMap(locs, "ANTING", ["barang-rusak", "rusak"]).length);
+});
+
+test("applyDetailsDeltas and applyCategoryDecrementUpdate normalize case and fall back to LAINNYA", () => {
+  assert.deepEqual(
+    applyDetailsDeltas({ PUTIH: 1, LAINNYA: 3 }, { putih: -1, biru: -1 }, 1),
+    { PUTIH: 0, LAINNYA: 1 }
+  );
+
+  const { currentQty, newQty, updatedCategory } = applyCategoryDecrementUpdate(
+    { quantity: 5, details: { PUTIH: 2, LAINNYA: 3 }, history: [] },
+    {
+      count: 3,
+      detailCounts: { putih: 1, kuning: 1 },
+      petugas: "Supervisor",
+      keterangan: "Resolusi",
+      origin: "barang-display",
+      destination: "laku",
+      timestampIso: "2026-12-16T00:00:00.000Z",
+    }
+  );
+  assert.equal(currentQty, 5);
+  assert.equal(newQty, 2);
+  assert.deepEqual(updatedCategory.details, { PUTIH: 1, LAINNYA: 1 });
 });

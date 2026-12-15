@@ -544,7 +544,7 @@
 
 <script setup>
 import Swal from "sweetalert2";
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { Modal } from "bootstrap";
 import { useAlert } from "@/composables/useAlert";
 import { normalizeFloorId } from "@/config/floor-config";
@@ -595,6 +595,9 @@ const validasiError = ref("");
 const showPassword = ref(false);
 
 let cleanupTimer = null;
+let retryTimer = null;
+let retryCount = 0;
+const MAX_RETRY = 3;
 let unsubscribeListener = null;
 let detailModal = null;
 let mutasiModal = null;
@@ -663,14 +666,16 @@ function updateCacheBadge() {
   cacheBadgeText.value = `Cache (${formatted})`;
 }
 
-async function loadData(forceRefresh = false) {
+async function loadData(forceRefresh = false, { skipBarcodeSync = false } = {}) {
   loading.value = true;
   selectedActiveIds.value = new Set();
   selectedMutatedIds.value = new Set();
 
   try {
     await fetchInventorySettings(activeFloor.value);
-    await syncActiveMutasiKodeToBarcodes(activeFloor.value);
+    if (!skipBarcodeSync) {
+      await syncActiveMutasiKodeToBarcodes(activeFloor.value);
+    }
 
     if (!forceRefresh) {
       const cached = getCachedKodeData(activeFloor.value);
@@ -700,6 +705,7 @@ function setupListener(sourceOverride = currentDataSource.value) {
     initialData: kodeData.value,
     floorId: activeFloor.value,
     onUpdate: (newData, resolvedSource) => {
+      retryCount = 0;
       kodeData.value = newData;
       if (resolvedSource) {
         currentDataSource.value = resolvedSource;
@@ -709,9 +715,20 @@ function setupListener(sourceOverride = currentDataSource.value) {
     },
     onError: () => {
       loading.value = false;
-      setTimeout(() => {
-        loadData(true);
-      }, 5000);
+      if (retryTimer) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+      if (retryCount >= MAX_RETRY) {
+        showError("Koneksi data terputus", "Gagal memuat ulang otomatis setelah 3 percobaan. Silakan tekan tombol refresh.");
+        return;
+      }
+      retryCount += 1;
+      const delay = 5000 * retryCount;
+      retryTimer = setTimeout(() => {
+        retryTimer = null;
+        loadData(true, { skipBarcodeSync: true });
+      }, delay);
     },
   });
 }
@@ -948,7 +965,26 @@ function cleanup() {
     clearInterval(cleanupTimer);
     cleanupTimer = null;
   }
+  if (retryTimer) {
+    clearTimeout(retryTimer);
+    retryTimer = null;
+  }
 }
+
+watch(activeFloor, (next, prev) => {
+  if (!next || next === prev) return;
+  if (unsubscribeListener) {
+    unsubscribeListener();
+    unsubscribeListener = null;
+  }
+  if (retryTimer) {
+    clearTimeout(retryTimer);
+    retryTimer = null;
+  }
+  retryCount = 0;
+  kodeData.value = { active: [], mutated: [] };
+  loadData();
+});
 
 onMounted(async () => {
   detailModal = new Modal(document.getElementById("kodeDetailModal"));

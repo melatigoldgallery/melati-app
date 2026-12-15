@@ -9,6 +9,7 @@ import {
   where,
   onSnapshot,
   serverTimestamp,
+  arrayRemove,
 } from "firebase/firestore";
 import { db } from "@/config/firebase";
 import { floorCollection, floorDoc } from "./floor-scope";
@@ -180,7 +181,7 @@ export async function createClip(floorId, { code, type, category, subType, barco
 /**
  * Updates an existing clip code document in Firestore
  */
-export async function updateClip(floorId, clipId, { code, type, category, subType, barcodes }) {
+export async function updateClip(floorId, clipId, { code, type, category, subType, barcodes, removeBarcodes }) {
   const colRef = floorCollection(db, "clipCodes", floorId);
   const docRef = floorDoc(db, "clipCodes", clipId, floorId);
 
@@ -199,7 +200,11 @@ export async function updateClip(floorId, clipId, { code, type, category, subTyp
   if (type !== undefined) updateData.type = type;
   if (category !== undefined) updateData.category = category;
   if (subType !== undefined) updateData.subType = subType;
-  if (barcodes !== undefined) updateData.barcodes = barcodes;
+  if (barcodes !== undefined) {
+    updateData.barcodes = barcodes;
+  } else if (Array.isArray(removeBarcodes) && removeBarcodes.length > 0) {
+    updateData.barcodes = arrayRemove(...removeBarcodes);
+  }
   updateData.updatedAt = serverTimestamp();
 
   await updateDoc(docRef, updateData);

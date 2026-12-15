@@ -7,10 +7,12 @@ import { db, admin, SNAPSHOT_FLOORS, WITA_MS } from "../config.js";
 import { resolveCallerRole, verifyPasswordHash } from "../helpers/auth-helpers.js";
 import { toWitaParts, formatYmd, pad2 } from "../helpers/date-helpers.js";
 import {
+  applyDetailsDeltas,
   executeMutationLogic,
   isRevertOrigin,
   markRecentDeletedInTx,
   deleteBarcodesInBatches,
+  normalizeDetailType,
 } from "../helpers/barcode-helpers.js";
 
 export const checkBarcodesStatus = onCall(
@@ -525,13 +527,16 @@ export const revertMutationLog = onCall(
       // - Decrement 'destination' by 1 for each barcode
       // - If origin is a real previous location (!== destination, !== 'sistem_baru'), increment 'origin' by 1
       const changes = {};
-      const addChange = (loc, cat, type, diff) => {
+      const addChange = (loc, cat, rawType, diff) => {
         if (!changes[loc]) changes[loc] = {};
-        if (!changes[loc][cat]) changes[loc][cat] = { quantity: 0, details: {} };
+        if (!changes[loc][cat]) changes[loc][cat] = { quantity: 0, details: {}, untypedDec: 0 };
         changes[loc][cat].quantity += diff;
+        const type = normalizeDetailType(rawType);
         if (type) {
           if (!changes[loc][cat].details[type]) changes[loc][cat].details[type] = 0;
           changes[loc][cat].details[type] += diff;
+        } else if (diff < 0) {
+          changes[loc][cat].untypedDec += Math.abs(diff);
         }
       };
 
@@ -540,7 +545,7 @@ export const revertMutationLog = onCall(
         const barcodeId = b.barcode.trim().toUpperCase();
         const origin = b.origin || destination;
         const category = b.category;
-        const detailType = b.detailType;
+        const detailType = normalizeDetailType(b.detailType);
 
         if (isRevertOrigin(origin, destination)) {
           addChange(destination, category, detailType, -1);
@@ -600,15 +605,11 @@ export const revertMutationLog = onCall(
             }
           }
 
-          const existingDetails = existing.details || {};
-          const updatedDetails = { ...existingDetails };
-          const catDetailsChanges = locChanges[cat].details;
-
-          for (const type of Object.keys(catDetailsChanges)) {
-            const currentTypeQty = parseInt(existingDetails[type], 10) || 0;
-            const diffTypeQty = catDetailsChanges[type];
-            updatedDetails[type] = Math.max(0, currentTypeQty + diffTypeQty);
-          }
+          const updatedDetails = applyDetailsDeltas(
+            existing.details || {},
+            locChanges[cat].details,
+            locChanges[cat].untypedDec
+          );
 
           if (Object.keys(updatedDetails).length > 0) {
             updatedCategory.details = updatedDetails;

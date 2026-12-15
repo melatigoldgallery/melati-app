@@ -128,20 +128,9 @@
             </div>
             <div class="d-flex gap-2">
               <button 
-                v-if="getClipSubType(selectedClip)"
-                class="btn btn-outline-primary btn-sm rounded-pill px-3 py-1.5 d-flex align-items-center gap-1.5 transition-all"
-                @click="syncCurrentClipBarcodes"
-                :disabled="saving || syncingClip"
-                title="Sinkronkan jenis perhiasan barcode di klip ini ke database"
-              >
-                <span v-if="syncingClip" class="spinner-border spinner-border-sm" role="status"></span>
-                <i v-else class="bi bi-arrow-repeat"></i>
-                <span>Sinkronkan Jenis</span>
-              </button>
-              <button 
                 class="btn btn-outline-secondary btn-sm rounded-pill px-3 py-1.5 d-flex align-items-center gap-2 transition-all"
                 @click="renameSelectedClip"
-                :disabled="saving || syncingClip"
+                :disabled="saving"
               >
                 <i class="bi bi-pencil"></i>
                 <span>Ganti Nama</span>
@@ -149,7 +138,7 @@
               <button 
                 class="btn btn-outline-danger btn-sm rounded-pill px-3 py-1.5 d-flex align-items-center gap-2 transition-all"
                 @click="deleteSelectedClip"
-                :disabled="saving || syncingClip"
+                :disabled="saving"
               >
                 <i class="bi bi-trash"></i>
                 <span>Hapus Klip</span>
@@ -420,8 +409,7 @@ import { useAuthStore } from "@/stores/auth";
 import { useAlert } from "@/composables/useAlert";
 import { Modal } from "bootstrap";
 import Swal from "sweetalert2";
-import { doc, getDoc } from "firebase/firestore";
-import { db } from "@/config/firebase";
+import { getCatalogLocationEntry } from "@/services/catalog-index-service";
 
 import {
   subscribeClips,
@@ -672,14 +660,30 @@ const filteredClips = computed(() => {
 });
 
 let lastClipId = null;
+let verifyGen = 0;
 const sessionStatusCache = new Map();
+const autoSyncedKeys = new Set();
 
 function getCachedStatusesForList(barcodesList = []) {
-  const floorPrefix = `${auth.activeFloor || ""}:`;
+  const floorId = auth.activeFloor || "";
+  const floorPrefix = `${floorId}:`;
   const hydrated = {};
   (barcodesList || []).forEach((bc) => {
     const cached = sessionStatusCache.get(`${floorPrefix}${bc}`);
-    if (cached) hydrated[bc] = cached;
+    if (cached) {
+      hydrated[bc] = cached;
+      return;
+    }
+    const localEntry = getCatalogLocationEntry(floorId, bc);
+    if (Array.isArray(localEntry) && localEntry[0]) {
+      hydrated[bc] = {
+        exists: true,
+        location: localEntry[0],
+        category: localEntry[1] ? String(localEntry[1]).trim().toUpperCase() : "",
+        detailType: localEntry[2] ? String(localEntry[2]).trim().toUpperCase() : "",
+        verified: false,
+      };
+    }
   });
   return hydrated;
 }
@@ -687,7 +691,9 @@ function getCachedStatusesForList(barcodesList = []) {
 function setSessionCachedStatuses(statusMap = {}) {
   const floorPrefix = `${auth.activeFloor || ""}:`;
   Object.entries(statusMap).forEach(([bc, val]) => {
-    if (bc && val) sessionStatusCache.set(`${floorPrefix}${bc}`, val);
+    if (bc && val && val.verified !== false) {
+      sessionStatusCache.set(`${floorPrefix}${bc}`, val);
+    }
   });
 }
 
@@ -698,33 +704,31 @@ function removeSessionCachedBarcodes(barcodesList = []) {
   });
 }
 
-// Watcher to load default note and keep cached statuses when selected clip updates
-watch(selectedClip, (newClip) => {
-  if (newClip) {
-    notesInput.value = `Pindah data klip ${newClip.code}`;
-    const isSameClip = newClip.id === lastClipId;
-    const cached = getCachedStatusesForList(newClip.barcodes || []);
-    barcodeStatuses.value = isSameClip ? { ...cached, ...barcodeStatuses.value } : cached;
-    triggerBarcodeVerification(newClip.barcodes || []);
+// Single watcher for selected clip switching and barcode list changes (avoids duplicate verification calls)
+watch(
+  () => [selectedClip.value?.id, (selectedClip.value?.barcodes || []).join("|")],
+  () => {
+    const newClip = selectedClip.value;
+    if (newClip) {
+      const isSameClip = newClip.id === lastClipId;
+      const cached = getCachedStatusesForList(newClip.barcodes || []);
+      barcodeStatuses.value = isSameClip ? { ...cached, ...barcodeStatuses.value } : cached;
+      triggerBarcodeVerification(newClip.barcodes || []);
 
-    if (!isSameClip) {
-      lastClipId = newClip.id;
-      inputDetailType.value = getClipSubType(newClip);
+      if (!isSameClip) {
+        lastClipId = newClip.id;
+        notesInput.value = `Pindah data klip ${newClip.code}`;
+        inputDetailType.value = getClipSubType(newClip);
+      }
+    } else {
+      verifyGen += 1;
+      lastClipId = null;
+      barcodeStatuses.value = {};
+      notesInput.value = "";
+      inputDetailType.value = "";
     }
-  } else {
-    lastClipId = null;
-    barcodeStatuses.value = {};
-    notesInput.value = "";
-    inputDetailType.value = "";
   }
-});
-
-// Watch for barcodes list updates in the selected clip to refresh status
-watch(() => selectedClip.value?.barcodes, (newBarcodes) => {
-  if (newBarcodes) {
-    triggerBarcodeVerification(newBarcodes);
-  }
-}, { deep: true });
+);
 
 // Watch for manual barcode input to count and detect duplicates
 let checkDuplicateTimeout = null;
@@ -789,207 +793,141 @@ function setupClipsListener() {
 let verifyTimeout = null;
 function triggerBarcodeVerification(barcodesArray) {
   if (verifyTimeout) clearTimeout(verifyTimeout);
+  const gen = ++verifyGen;
   if (!barcodesArray || barcodesArray.length === 0) {
     barcodeStatuses.value = {};
+    checkingStatus.value = false;
     return;
   }
-  
+
   verifyTimeout = setTimeout(async () => {
-    checkingStatus.value = true;
     const currentClipId = selectedClip.value?.id;
+    const floorId = auth.activeFloor;
+    if (!currentClipId || gen !== verifyGen) return;
+
+    checkingStatus.value = true;
     try {
       const statuses = { ...barcodeStatuses.value };
-      const missingStatusList = barcodesArray.filter(bc => !statuses[bc]);
-      
+      const missingStatusList = barcodesArray.filter((bc) => !statuses[bc]?.verified);
+
       if (missingStatusList.length > 0) {
-        // Chunk verification list (Cloud Function payload size limits)
         const chunkSize = 200;
+        let checkFailed = false;
         for (let i = 0; i < missingStatusList.length; i += chunkSize) {
+          if (gen !== verifyGen || selectedClip.value?.id !== currentClipId) return;
           const chunk = missingStatusList.slice(i, i + chunkSize);
           try {
-            const res = await checkBarcodesStatus(chunk, auth.activeFloor);
+            const res = await checkBarcodesStatus(chunk, floorId, { skipHistory: true });
+            if (gen !== verifyGen || selectedClip.value?.id !== currentClipId) return;
             if (res && Array.isArray(res.results)) {
               res.results.forEach((item) => {
                 statuses[item.barcode] = {
                   exists: item.exists,
                   location: item.location || (item.exists ? "Ada" : "Belum Terdaftar"),
-                  category: item.category || "",
-                  detailType: item.detailType || "",
+                  category: item.category ? String(item.category).trim().toUpperCase() : "",
+                  detailType: item.detailType ? String(item.detailType).trim().toUpperCase() : "",
+                  verified: true,
                 };
               });
             }
           } catch (cfErr) {
-            console.warn("checkBarcodesStatus Cloud Function failed, falling back to direct Firestore reads:", cfErr);
-            // Fallback direct read
-            for (const bc of chunk) {
-              const docRef = doc(db, "floors", auth.activeFloor, "barcodes", bc);
-              const snap = await getDoc(docRef);
-              if (snap.exists()) {
-                const data = snap.data();
-                statuses[bc] = {
-                  exists: true,
-                  location: data.location || "Ada",
-                  category: data.category || "",
-                  detailType: data.detailType || "",
-                };
-              } else {
-                statuses[bc] = {
-                  exists: false,
-                  location: "Belum Terdaftar",
-                  category: "",
-                  detailType: "",
-                };
-              }
-            }
+            checkFailed = true;
+            console.warn("checkBarcodesStatus Cloud Function failed:", cfErr);
           }
         }
+        if (gen !== verifyGen || selectedClip.value?.id !== currentClipId) return;
         setSessionCachedStatuses(statuses);
         barcodeStatuses.value = statuses;
+        if (checkFailed) {
+          toast("Gagal memeriksa sebagian status barcode di server.", "warning");
+        }
       }
 
-      // Auto-sync: If the selected clip has a bound subType (e.g. 'GA' for Gelang or 'HIJAU'),
-      // check if any registered barcodes currently in 'belum-posting' have mismatched detailType (e.g. 'KA')
+      if (gen !== verifyGen || selectedClip.value?.id !== currentClipId) return;
+
+      // Auto-sync strictly from server-verified statuses
       const canonicalBelumPosting = getCanonicalLocationKey(belumPostingKey.value);
-      const targetSubType = getClipSubType(selectedClip.value);
-      const targetCategory = selectedClip.value.category;
-      if (targetSubType && selectedClip.value && selectedClip.value.id === currentClipId) {
-        const mismatchedBarcodes = barcodesArray.filter(bc => {
+      const targetSubType = String(getClipSubType(selectedClip.value) || "").trim().toUpperCase();
+      const targetCategory = String(selectedClip.value?.category || "").trim().toUpperCase();
+      const makeSyncKey = (bc) => `${floorId}:${currentClipId}:${bc}:${targetCategory}:${targetSubType}`;
+
+      if (targetSubType && selectedClip.value?.id === currentClipId) {
+        const mismatchedBarcodes = barcodesArray.filter((bc) => {
           const status = statuses[bc];
-          return status && status.exists && 
-                 getCanonicalLocationKey(status.location) === canonicalBelumPosting && 
-                 status.detailType !== targetSubType;
+          if (!status || !status.verified || !status.exists) return false;
+          if (getCanonicalLocationKey(status.location) !== canonicalBelumPosting) return false;
+          if (autoSyncedKeys.has(makeSyncKey(bc))) return false;
+          const curDetail = String(status.detailType || "").trim().toUpperCase();
+          const curCategory = String(status.category || "").trim().toUpperCase();
+          return curDetail !== targetSubType || (targetCategory && curCategory !== targetCategory);
         });
 
         if (mismatchedBarcodes.length > 0) {
-          try {
-            await executeBarcodeMutation({
-              barcodes: mismatchedBarcodes,
-              origin: belumPostingKey.value,
-              destination: belumPostingKey.value,
-              pemindah: auth.currentUser?.displayName || auth.currentUser?.email || "System (Auto-Sync)",
-              notes: `Auto-Sync jenis klip ${selectedClip.value.code}: ${targetSubType}`,
-              floorId: auth.activeFloor,
-              category: targetCategory,
-              defaultDetailType: targetSubType,
-              allowCategoryOverride: true,
-              allowInPlaceMetadataSync: true,
-            });
+          let syncedCount = 0;
+          let failedCount = 0;
+          for (let i = 0; i < mismatchedBarcodes.length; i += 200) {
+            if (gen !== verifyGen || selectedClip.value?.id !== currentClipId) return;
+            const chunk = mismatchedBarcodes.slice(i, i + 200);
+            try {
+              await executeBarcodeMutation({
+                barcodes: chunk,
+                origin: belumPostingKey.value,
+                destination: belumPostingKey.value,
+                pemindah: auth.currentUser?.displayName || auth.currentUser?.email || "System (Auto-Sync)",
+                notes: `Auto-Sync jenis klip ${selectedClip.value.code}: ${targetSubType}`,
+                floorId,
+                category: targetCategory,
+                defaultDetailType: targetSubType,
+                allowCategoryOverride: true,
+                allowInPlaceMetadataSync: true,
+              });
+              chunk.forEach((bc) => {
+                autoSyncedKeys.add(makeSyncKey(bc));
+                if (statuses[bc]) {
+                  statuses[bc].detailType = targetSubType;
+                  statuses[bc].category = targetCategory || statuses[bc].category;
+                }
+              });
+              syncedCount += chunk.length;
+            } catch (syncErr) {
+              failedCount += chunk.length;
+              console.warn("Gagal auto-sync detailType barcode klip:", syncErr);
+            }
+          }
 
-            mismatchedBarcodes.forEach(bc => {
-              if (statuses[bc]) {
-                statuses[bc].detailType = targetSubType;
-                statuses[bc].category = targetCategory || statuses[bc].category;
-              }
-            });
+          if (syncedCount > 0) {
             barcodeStatuses.value = { ...statuses };
             setSessionCachedStatuses(statuses);
-            invalidateBarcodeCache(auth.activeFloor, targetCategory, [belumPostingKey.value]);
-
-            toast(`${mismatchedBarcodes.length} barcode otomatis disinkronkan ke jenis ${getClipBadgeLabel(selectedClip.value)}.`);
+            invalidateBarcodeCache(floorId, targetCategory, [belumPostingKey.value]);
+            toast(`${syncedCount} barcode otomatis disinkronkan ke jenis ${getClipBadgeLabel(selectedClip.value)}.`);
             triggerParentReload();
-          } catch (syncErr) {
-            console.warn("Gagal auto-sync detailType barcode klip:", syncErr);
+          }
+          if (failedCount > 0) {
+            toast(`Gagal menyinkronkan otomatis ${failedCount} barcode. Buka ulang klip untuk mencoba lagi.`, "warning");
           }
         }
       }
 
-      // Auto cleanup: if a barcode exists in the database but its location is not 'belum-posting',
-      // remove it from the clip document.
-      const movedBarcodes = barcodesArray.filter(bc => {
+      if (gen !== verifyGen || selectedClip.value?.id !== currentClipId) return;
+
+      // Auto cleanup atomically using arrayRemove, strictly from server-verified statuses
+      const movedBarcodes = barcodesArray.filter((bc) => {
         const status = statuses[bc];
-        return status && status.exists && getCanonicalLocationKey(status.location) !== canonicalBelumPosting;
+        return status && status.verified && status.exists && getCanonicalLocationKey(status.location) !== canonicalBelumPosting;
       });
 
-      if (movedBarcodes.length > 0 && selectedClip.value && selectedClip.value.id === currentClipId) {
-        const cleanList = barcodesArray.filter(bc => !movedBarcodes.includes(bc));
-        await updateClip(auth.activeFloor, currentClipId, { barcodes: cleanList });
+      if (movedBarcodes.length > 0 && selectedClip.value?.id === currentClipId) {
+        await updateClip(floorId, currentClipId, { removeBarcodes: movedBarcodes });
         toast(`${movedBarcodes.length} barcode otomatis dihapus dari klip karena sudah berada di lokasi lain.`, "warning");
       }
     } catch (e) {
       console.error("Barcode verification error:", e);
     } finally {
-      if (selectedClip.value && selectedClip.value.id === currentClipId) {
+      if (gen === verifyGen && selectedClip.value?.id === currentClipId) {
         checkingStatus.value = false;
       }
     }
   }, 300);
-}
-
-const syncingClip = ref(false);
-async function syncCurrentClipBarcodes() {
-  if (!selectedClip.value || !selectedClip.value.barcodes || selectedClip.value.barcodes.length === 0) {
-    return toast("Tidak ada barcode di dalam klip ini.", "warning");
-  }
-  const targetSubType = getClipSubType(selectedClip.value);
-  if (!targetSubType) return;
-  const targetCategory = selectedClip.value.category;
-
-  syncingClip.value = true;
-  try {
-    const list = selectedClip.value.barcodes;
-    const statuses = { ...barcodeStatuses.value };
-    const missing = list.filter((bc) => !statuses[bc]);
-    if (missing.length > 0) {
-      for (let i = 0; i < missing.length; i += 200) {
-        const res = await checkBarcodesStatus(missing.slice(i, i + 200), auth.activeFloor);
-        if (res && Array.isArray(res.results)) {
-          res.results.forEach((item) => {
-            statuses[item.barcode] = {
-              exists: item.exists,
-              location: item.location || (item.exists ? "Ada" : "Belum Terdaftar"),
-              category: item.category || "",
-              detailType: item.detailType || "",
-            };
-          });
-        }
-      }
-      setSessionCachedStatuses(statuses);
-      barcodeStatuses.value = statuses;
-    }
-
-    const canonicalBelumPosting = getCanonicalLocationKey(belumPostingKey.value);
-    const listToSync = list.filter((bc) => {
-      const st = statuses[bc];
-      if (!st || !st.exists) return false;
-      if (getCanonicalLocationKey(st.location) !== canonicalBelumPosting) return false;
-      return (st.detailType || "") !== targetSubType || (targetCategory && st.category !== targetCategory);
-    });
-
-    if (listToSync.length === 0) {
-      toast("Semua barcode di klip ini sudah sesuai jenisnya.");
-      return;
-    }
-
-    await executeBarcodeMutation({
-      barcodes: listToSync,
-      origin: belumPostingKey.value,
-      destination: belumPostingKey.value,
-      pemindah: auth.currentUser?.displayName || auth.currentUser?.email || "System (Manual-Sync)",
-      notes: `Sinkronisasi manual klip ${selectedClip.value.code}: ${targetSubType}`,
-      floorId: auth.activeFloor,
-      category: targetCategory,
-      defaultDetailType: targetSubType,
-      allowCategoryOverride: true,
-      allowInPlaceMetadataSync: true,
-    });
-
-    listToSync.forEach((bc) => {
-      if (statuses[bc]) {
-        statuses[bc].detailType = targetSubType;
-        statuses[bc].category = targetCategory || statuses[bc].category;
-      }
-    });
-    setSessionCachedStatuses(statuses);
-    barcodeStatuses.value = { ...statuses };
-
-    toast(`Berhasil menyinkronkan ${listToSync.length} barcode ke jenis ${getClipBadgeLabel(selectedClip.value)}.`);
-    triggerParentReload();
-    triggerBarcodeVerification(list);
-  } catch (e) {
-    showError("Gagal menyinkronkan barcode", e.message);
-  } finally {
-    syncingClip.value = false;
-  }
 }
 
 function getStatusText(barcode) {
@@ -1051,35 +989,39 @@ async function addBarcodesToClip() {
 
     const nextList = [...currentList, ...addedList];
     
-    const targetDetailType = inputDetailType.value || getClipSubType(selectedClip.value) || "";
+    const targetDetailType = String(inputDetailType.value || getClipSubType(selectedClip.value) || "").trim().toUpperCase();
+    const targetCategoryUpper = String(category || "").trim().toUpperCase();
 
-    // Check barcode status to filter out those already in the target location AND matching category/detailType
-    let barcodesToRegister = [...addedList];
+    // Check barcode status (skip archive) to filter out those already in target location + category/detailType.
+    // Do NOT swallow errors here so failed checks never register existing barcodes as new.
+    let barcodesToRegister = [];
     const resolvedAddedStatuses = {};
-    try {
-      const statusRes = await checkBarcodesStatus(addedList, auth.activeFloor);
-      if (statusRes && Array.isArray(statusRes.results)) {
-        statusRes.results.forEach((item) => {
-          resolvedAddedStatuses[item.barcode] = {
-            exists: item.exists,
-            location: item.location || (item.exists ? "Ada" : "Belum Terdaftar"),
-            category: item.category || "",
-            detailType: item.detailType || "",
-          };
-        });
-        const canonicalBelumPosting = getCanonicalLocationKey(belumPostingKey.value);
-        barcodesToRegister = statusRes.results
-          .filter(item => {
-            if (!item.exists) return true;
-            if (getCanonicalLocationKey(item.location) !== canonicalBelumPosting) return true;
-            if (targetDetailType && item.detailType !== targetDetailType) return true;
-            if (category && item.category !== category) return true;
-            return false;
-          })
-          .map(item => item.barcode);
+    const canonicalBelumPosting = getCanonicalLocationKey(belumPostingKey.value);
+    for (let i = 0; i < addedList.length; i += 200) {
+      const chunk = addedList.slice(i, i + 200);
+      const statusRes = await checkBarcodesStatus(chunk, auth.activeFloor, { skipHistory: true });
+      if (!statusRes || !Array.isArray(statusRes.results)) {
+        throw new Error("Respons pengecekan status barcode tidak valid.");
       }
-    } catch (err) {
-      console.warn("Gagal mengecek status barcode, memproses semua secara default:", err);
+      statusRes.results.forEach((item) => {
+        const itemCat = item.category ? String(item.category).trim().toUpperCase() : "";
+        const itemDetail = item.detailType ? String(item.detailType).trim().toUpperCase() : "";
+        resolvedAddedStatuses[item.barcode] = {
+          exists: item.exists,
+          location: item.location || (item.exists ? "Ada" : "Belum Terdaftar"),
+          category: itemCat,
+          detailType: itemDetail,
+          verified: true,
+        };
+        if (
+          !item.exists ||
+          getCanonicalLocationKey(item.location) !== canonicalBelumPosting ||
+          (targetDetailType && itemDetail !== targetDetailType) ||
+          (targetCategoryUpper && itemCat !== targetCategoryUpper)
+        ) {
+          barcodesToRegister.push(item.barcode);
+        }
+      });
     }
 
     const mutationGroups = [];
@@ -1132,8 +1074,9 @@ async function addBarcodesToClip() {
         resolvedAddedStatuses[bc] = {
           exists: true,
           location: belumPostingKey.value,
-          category,
-          detailType: group.type || "",
+          category: String(category || "").trim().toUpperCase(),
+          detailType: group.type ? String(group.type).trim().toUpperCase() : "",
+          verified: true,
         };
       }
     }
@@ -1334,17 +1277,23 @@ async function executeMoveData() {
   saving.value = true;
   try {
     const category = selectedClip.value.category || "KALUNG";
-    // Real-time verification of barcodes' statuses to filter out moved ones
+    // Real-time verification of barcodes' statuses in chunks of 200 (skip archive)
     const barcodesToCheck = selectedClip.value.barcodes || [];
-    const res = await checkBarcodesStatus(barcodesToCheck, auth.activeFloor);
     const statuses = {};
-    if (res && Array.isArray(res.results)) {
-      res.results.forEach((item) => {
-        statuses[item.barcode] = {
-          exists: item.exists,
-          location: item.location || (item.exists ? "Ada" : "Belum Terdaftar"),
-        };
-      });
+    for (let i = 0; i < barcodesToCheck.length; i += 200) {
+      const chunk = barcodesToCheck.slice(i, i + 200);
+      const res = await checkBarcodesStatus(chunk, auth.activeFloor, { skipHistory: true });
+      if (res && Array.isArray(res.results)) {
+        res.results.forEach((item) => {
+          statuses[item.barcode] = {
+            exists: item.exists,
+            location: item.location || (item.exists ? "Ada" : "Belum Terdaftar"),
+            category: item.category ? String(item.category).trim().toUpperCase() : "",
+            detailType: item.detailType ? String(item.detailType).trim().toUpperCase() : "",
+            verified: true,
+          };
+        });
+      }
     }
 
     const barcodesToMutate = [];
@@ -1365,8 +1314,7 @@ async function executeMoveData() {
     });
 
     if (barcodesToRemove.length > 0) {
-      const cleanList = barcodesToCheck.filter(bc => !barcodesToRemove.includes(bc));
-      await updateClip(auth.activeFloor, selectedClip.value.id, { barcodes: cleanList });
+      await updateClip(auth.activeFloor, selectedClip.value.id, { removeBarcodes: barcodesToRemove });
       toast(`${barcodesToRemove.length} barcode otomatis dihapus dari klip karena sudah berada di lokasi lain.`, "warning");
       
       if (barcodesToMutate.length === 0) {
@@ -1405,8 +1353,9 @@ async function executeMoveData() {
       movedStatusUpdates[bc] = {
         exists: true,
         location: sudahPostingKey.value,
-        category,
-        detailType: targetDetailType || "",
+        category: String(category || "").trim().toUpperCase(),
+        detailType: targetDetailType ? String(targetDetailType).trim().toUpperCase() : "",
+        verified: true,
       };
     });
     setSessionCachedStatuses(movedStatusUpdates);
@@ -1578,7 +1527,9 @@ onMounted(() => {
 
 watch(() => auth.activeFloor, (newFloor, oldFloor) => {
   if (newFloor && newFloor !== oldFloor) {
+    verifyGen += 1;
     sessionStatusCache.clear();
+    autoSyncedKeys.clear();
     barcodeStatuses.value = {};
     selectedClip.value = null;
     setupClipsListener();
@@ -1586,8 +1537,10 @@ watch(() => auth.activeFloor, (newFloor, oldFloor) => {
 });
 
 onUnmounted(() => {
+  verifyGen += 1;
   if (unsubClips) unsubClips();
   if (verifyTimeout) clearTimeout(verifyTimeout);
+  if (checkDuplicateTimeout) clearTimeout(checkDuplicateTimeout);
 });
 
 // Helper formatted dates

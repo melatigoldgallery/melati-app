@@ -370,7 +370,7 @@
 
       <!-- Lacak Barang (Riwayat Pindah Data) Content -->
       <div v-else-if="mainTab === 'lacakFisik'">
-        <MutationLog :can-view-details="canAccessCatalog" />
+        <MutationLog :can-view-details="canAccessCatalog" :cards="nonComputerCards" />
       </div>
 
       <!-- Stok Opname Content -->
