@@ -13,6 +13,7 @@ Setiap kali Agent akan melakukan perbaikan kode, penambahan fitur baru, perbaika
 - Jika permintaan pengguna masih kurang jelas atau ambigu, **tanyakan terlebih dahulu** poin yang diperlukan agar konteks jelas sebelum membuat dokumen fix-plan.
 - Buat dokumen secara **singkat, jelas, dan komprehensif** (langsung ke inti, tanpa penjelasan bertele-tele).
 - Tulis rencana inti agar mudah dibaca pengguna: **jangan** menyertakan tautan `file:///...`, nomor baris (mis. `:L48`), atau rincian baris kode/variabel mentah di dalam narasi fix-plan. Cukup cantumkan nama file secara ringkas pada tabel **Daftar File yang Dimodifikasi**.
+- Jika menyertakan tabel Markdown di dokumen fix-plan, rapikan spasi setiap kolom agar lebar kolom seragam dan garis pemisah (`|`) sejajar lurus pada header, baris pemisah, maupun isi tabel sehingga mudah dibaca.
 - Buat dokumen fix-plan **setelah** pendekatan/cakupan dikonfirmasi pengguna.
 
 ### Ketentuan Format Penamaan File:

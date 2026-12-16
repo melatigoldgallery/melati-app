@@ -77,44 +77,151 @@
                 <label class="form-label small fw-semibold mb-1">Tanggal Akhir</label>
                 <input v-model="historyEndDate" type="date" class="form-control form-control-sm" />
               </div>
+              <div class="col-12 col-md-auto">
+                <button class="btn btn-tampilkan btn-sm" @click="loadHeadcountHistory" :disabled="historyLoading">
+                  <span v-if="historyLoading" class="spinner-border spinner-border-sm me-1"></span>
+                  <i v-else class="fas fa-search me-1"></i>
+                  Tampilkan
+                </button>
+              </div>
+              <div class="col-12 col-md-auto ms-md-auto">
+                <div class="d-flex align-items-center gap-2">
+                  <input
+                    v-model="exportMonth"
+                    type="month"
+                    class="form-control form-control-sm"
+                    style="width: auto"
+                    aria-label="Bulan export riwayat headcount"
+                  />
+                  <button
+                    class="btn btn-success btn-sm text-nowrap"
+                    @click="exportHeadcountExcel"
+                    :disabled="exportingExcel || !exportMonth"
+                  >
+                    <span v-if="exportingExcel" class="spinner-border spinner-border-sm me-1"></span>
+                    <i v-else class="fas fa-file-excel me-1"></i>
+                    Export Excel
+                  </button>
+                </div>
+              </div>
             </div>
 
-            <div class="table-responsive mt-3">
-              <table class="table table-sm table-striped mb-0">
-                <thead>
-                  <tr>
-                    <th>Tanggal</th>
-                    <th>Nama Staf</th>
-                    <th>Alasan</th>
-                    <th class="d-none d-md-table-cell">Dibuat Oleh</th>
-                    <th class="text-center" style="width: 90px">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-if="headcountHistory.length === 0">
-                    <td colspan="5" class="text-center text-muted py-3">
-                      Belum ada riwayat headcount pada rentang ini.
-                    </td>
-                  </tr>
-                  <tr v-for="row in headcountHistory" :key="row.id">
-                    <td>{{ formatDateId(row.date) }}</td>
-                    <td>{{ row.name || "-" }}</td>
-                    <td>{{ row.reason || "Penambahan Headcount" }}</td>
-                    <td class="text-muted d-none d-md-table-cell">{{ row.createdBy || "-" }}</td>
-                    <td class="text-center">
-                      <button
-                        class="btn btn-outline-danger btn-xs"
-                        @click="deleteManualOvertime(row)"
-                        :disabled="deletingOvertimeId === row.id"
-                        title="Hapus data headcount"
-                      >
-                        <span v-if="deletingOvertimeId === row.id" class="spinner-border spinner-border-sm"></span>
-                        <i v-else class="fas fa-trash"></i>
-                      </button>
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
+            <div v-if="historyTruncated" class="small text-warning mt-2">
+              <i class="fas fa-exclamation-triangle me-1"></i>
+              Data dibatasi {{ MANUAL_OVERTIME_QUERY_LIMIT }} baris terbaru. Persempit rentang tanggal untuk melihat seluruh data.
+            </div>
+
+            <div class="row g-3 align-items-start mt-1">
+              <div class="col-12 col-md-8">
+                <div class="table-responsive">
+                  <table class="table table-sm table-striped mb-0">
+                    <thead>
+                      <tr>
+                        <th style="width: 50px">No</th>
+                        <th>Tanggal Input</th>
+                        <th>Tanggal Lembur</th>
+                        <th>Nama Staf</th>
+                        <th>Alasan</th>
+                        <th class="d-none d-md-table-cell">Dibuat Oleh</th>
+                        <th class="text-center" style="width: 90px">Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr v-if="historyLoading">
+                        <td colspan="7" class="text-center text-muted py-3">
+                          <span class="spinner-border spinner-border-sm me-2"></span>
+                          Memuat riwayat headcount...
+                        </td>
+                      </tr>
+                      <tr v-else-if="historyError">
+                        <td colspan="7" class="text-center text-danger py-3">
+                          Gagal memuat riwayat headcount: {{ historyError }}
+                        </td>
+                      </tr>
+                      <tr v-else-if="!loadedHistoryRange.start">
+                        <td colspan="7" class="text-center text-muted py-3">
+                          Pilih rentang tanggal lalu klik Tampilkan untuk melihat riwayat headcount.
+                        </td>
+                      </tr>
+                      <tr v-else-if="headcountHistory.length === 0">
+                        <td colspan="7" class="text-center text-muted py-3">
+                          Belum ada riwayat headcount pada rentang ini.
+                        </td>
+                      </tr>
+                      <tr v-for="(row, idx) in headcountHistory" v-else :key="row.id">
+                        <td>{{ idx + 1 }}</td>
+                        <td class="text-muted">{{ formatDateTimeId(row.createdAt) }}</td>
+                        <td>{{ formatDateId(row.date) }}</td>
+                        <td>{{ row.name || "-" }}</td>
+                        <td>{{ row.reason || "Penambahan Headcount" }}</td>
+                        <td class="text-muted d-none d-md-table-cell">{{ formatCreatedBy(row.createdBy) }}</td>
+                        <td class="text-center">
+                          <button
+                            class="btn btn-outline-danger btn-xs"
+                            @click="deleteManualOvertime(row)"
+                            :disabled="deletingOvertimeId === row.id"
+                            title="Hapus data headcount"
+                          >
+                            <span v-if="deletingOvertimeId === row.id" class="spinner-border spinner-border-sm"></span>
+                            <i v-else class="fas fa-trash"></i>
+                          </button>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="col-12 col-md-4">
+                <aside class="headcount-summary-card" aria-label="Rekap lembur per staf">
+                  <header class="headcount-summary-header">
+                    <div class="headcount-summary-title">Rekap Lembur Staf</div>
+                    <div class="headcount-summary-period">{{ loadedPeriodLabel }}</div>
+                  </header>
+
+                  <div class="headcount-kpis">
+                    <div class="headcount-kpi">
+                      <span class="headcount-kpi-value">{{ overtimeSummary.total }}</span>
+                      <span class="headcount-kpi-label">Total Lembur</span>
+                    </div>
+                    <div class="headcount-kpi">
+                      <span class="headcount-kpi-value">{{ overtimeSummary.staffCount }}</span>
+                      <span class="headcount-kpi-label">Staf</span>
+                    </div>
+                  </div>
+
+                  <div v-if="historyLoading" class="headcount-summary-empty">
+                    <span class="spinner-border spinner-border-sm me-2"></span>
+                    Memuat rekap...
+                  </div>
+                  <div v-else-if="!overtimeSummary.items.length" class="headcount-summary-empty">
+                    {{ loadedHistoryRange.start ? "Belum ada data lembur pada rentang ini." : "Klik Tampilkan untuk melihat rekap." }}
+                  </div>
+                  <ol v-else class="headcount-bars">
+                    <li
+                      v-for="(item, idx) in overtimeSummary.items"
+                      :key="`${loadedHistoryRange.start}-${loadedHistoryRange.end}-${item.name}`"
+                      class="headcount-bar-item"
+                    >
+                      <div class="headcount-bar-meta">
+                        <span class="headcount-rank" :class="{ 'is-top': idx === 0 }">{{ idx + 1 }}</span>
+                        <span class="headcount-staff-name" :title="item.name">{{ item.name }}</span>
+                        <span class="headcount-staff-count">
+                          {{ item.count }}×
+                          <span class="headcount-staff-share">{{ item.share }}%</span>
+                        </span>
+                      </div>
+                      <div class="headcount-bar-track" aria-hidden="true">
+                        <div
+                          class="headcount-bar-fill"
+                          :class="{ 'is-top': idx === 0 }"
+                          :style="{ inlineSize: `${item.percent}%` }"
+                        ></div>
+                      </div>
+                    </li>
+                  </ol>
+                </aside>
+              </div>
             </div>
           </div>
         </div>
@@ -275,12 +382,19 @@ import {
   addManualOvertimeEntry,
   deleteManualOvertimeEntry,
   fetchEmployees,
-  subscribeManualOvertimeByDate,
-  subscribeManualOvertimeByDateRange,
+  fetchFloorUserDisplayMap,
+  fetchManualOvertimeByDateRange,
+  MANUAL_OVERTIME_QUERY_LIMIT,
   createLatePermissionCode,
   subscribeLatePermissionCodesByDateRange,
   deleteLatePermissionCode,
 } from "@/services/absensi-service";
+import {
+  formatCreatedByLabel,
+  getMonthDateRange,
+  sortManualOvertimeRows,
+  summarizeOvertimeByStaff,
+} from "@/utils/headcount-history";
 
 const auth = useAuthStore();
 
@@ -296,12 +410,28 @@ const overtimeDate = ref(todayDateLocal());
 const overtimeName = ref("");
 const overtimeReason = ref("Penambahan Headcount");
 const overtimeSaving = ref(false);
-const overtimeManualList = ref([]);
 const deletingOvertimeId = ref(null);
 
-const historyStartDate = ref(todayDateLocal());
+const currentMonth = todayDateLocal().slice(0, 7);
+const historyStartDate = ref(`${currentMonth}-01`);
 const historyEndDate = ref(todayDateLocal());
 const headcountHistory = ref([]);
+const historyLoading = ref(false);
+const historyError = ref("");
+const historyTruncated = ref(false);
+const loadedHistoryRange = ref({ start: "", end: "" });
+const exportMonth = ref(currentMonth);
+const exportingExcel = ref(false);
+const userDisplayMap = ref({});
+let userDisplayMapLoaded = false;
+
+const overtimeSummary = computed(() => summarizeOvertimeByStaff(headcountHistory.value));
+
+const loadedPeriodLabel = computed(() => {
+  const { start, end } = loadedHistoryRange.value;
+  if (!start || !end) return "Belum dimuat";
+  return start === end ? formatDateId(start) : `${formatDateId(start)} – ${formatDateId(end)}`;
+});
 
 const codeDate = ref(todayDateLocal());
 const codeShift = ref("morning");
@@ -347,9 +477,8 @@ const filteredSalesSuggestions = computed(() => {
 
 const activeTab = ref("headcount");
 
-let unsubOvertimeManual = null;
-let unsubHeadcountHistory = null;
 let unsubLatePermissionCodes = null;
+let historyRequestId = 0;
 
 function showSwal(type, message) {
   const iconMap = {
@@ -408,30 +537,116 @@ function formatDateTimeId(value) {
   });
 }
 
-function subscribeManualOvertime() {
-  if (!overtimeDate.value) return;
-  if (unsubOvertimeManual) unsubOvertimeManual();
-  unsubOvertimeManual = subscribeManualOvertimeByDate(overtimeDate.value, (rows) => {
-    overtimeManualList.value = rows;
-  });
+function formatCreatedBy(value) {
+  return formatCreatedByLabel(value, userDisplayMap.value);
 }
 
-function subscribeHeadcountHistory() {
-  if (!historyStartDate.value || !historyEndDate.value) return;
-  if (unsubHeadcountHistory) unsubHeadcountHistory();
+async function ensureUserDisplayMap() {
+  if (userDisplayMapLoaded) return;
+  try {
+    userDisplayMap.value = await fetchFloorUserDisplayMap();
+    userDisplayMapLoaded = true;
+  } catch (_) {
+    // Fallback strips legacy prefix without blocking history or export.
+  }
+}
+
+async function loadHeadcountHistory() {
+  if (!historyStartDate.value || !historyEndDate.value) {
+    showSwal("warning", "Tanggal mulai dan tanggal akhir wajib diisi.");
+    return;
+  }
 
   const start = historyStartDate.value <= historyEndDate.value ? historyStartDate.value : historyEndDate.value;
   const end = historyStartDate.value <= historyEndDate.value ? historyEndDate.value : historyStartDate.value;
+  historyStartDate.value = start;
+  historyEndDate.value = end;
 
-  unsubHeadcountHistory = subscribeManualOvertimeByDateRange(start, end, (rows) => {
+  const requestId = ++historyRequestId;
+  historyLoading.value = true;
+  historyError.value = "";
+
+  try {
+    const [rows] = await Promise.all([fetchManualOvertimeByDateRange(start, end), ensureUserDisplayMap()]);
+    if (requestId !== historyRequestId) return;
     headcountHistory.value = rows;
-  });
+    loadedHistoryRange.value = { start, end };
+    historyTruncated.value = rows.length >= MANUAL_OVERTIME_QUERY_LIMIT;
+  } catch (e) {
+    if (requestId !== historyRequestId) return;
+    headcountHistory.value = [];
+    loadedHistoryRange.value = { start: "", end: "" };
+    historyTruncated.value = false;
+    historyError.value = e?.message || "Gagal memuat riwayat headcount.";
+  } finally {
+    if (requestId === historyRequestId) {
+      historyLoading.value = false;
+    }
+  }
+}
+
+async function exportHeadcountExcel() {
+  const range = getMonthDateRange(exportMonth.value);
+  if (!range) {
+    showSwal("warning", "Bulan export tidak valid.");
+    return;
+  }
+
+  exportingExcel.value = true;
+  try {
+    const [rows] = await Promise.all([
+      fetchManualOvertimeByDateRange(range.startDate, range.endDate),
+      ensureUserDisplayMap(),
+    ]);
+    if (!rows.length) {
+      showSwal("warning", "Belum ada data riwayat headcount pada bulan tersebut.");
+      return;
+    }
+
+    const periodLabel = new Date(`${range.startDate}T00:00:00`).toLocaleDateString("id-ID", {
+      month: "long",
+      year: "numeric",
+    });
+    const XLSX = (await import("xlsx")).default || (await import("xlsx"));
+    const wsData = [
+      ["Riwayat Headcount"],
+      ["Melati Gold Shop"],
+      [`Periode: ${periodLabel}`],
+      [],
+      ["No", "Tanggal Input", "Tanggal Lembur", "Nama Staf", "Alasan", "Dibuat Oleh"],
+      ...rows.map((row, idx) => [
+        idx + 1,
+        formatDateTimeId(row.createdAt),
+        formatDateId(row.date),
+        row.name || "-",
+        row.reason || "Penambahan Headcount",
+        formatCreatedBy(row.createdBy),
+      ]),
+    ];
+
+    const ws = XLSX.utils.aoa_to_sheet(wsData);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Riwayat Headcount");
+    XLSX.writeFile(wb, `riwayat-headcount-${exportMonth.value}.xlsx`);
+
+    if (rows.length >= MANUAL_OVERTIME_QUERY_LIMIT) {
+      showSwal(
+        "warning",
+        `File berhasil diunduh, tetapi data dibatasi ${MANUAL_OVERTIME_QUERY_LIMIT} baris terbaru.`,
+      );
+    }
+  } catch (e) {
+    showSwal("danger", `Gagal mengekspor riwayat headcount: ${e?.message || e}`);
+  } finally {
+    exportingExcel.value = false;
+  }
 }
 
 async function saveManualOvertime() {
   const name = overtimeName.value.trim();
   const date = overtimeDate.value;
   const reason = overtimeReason.value.trim() || "Penambahan Headcount";
+  const createdBy = auth.user?.uid || "";
 
   if (!date || !name) {
     showSwal("warning", "Tanggal dan nama staf wajib diisi.");
@@ -440,12 +655,19 @@ async function saveManualOvertime() {
 
   overtimeSaving.value = true;
   try {
-    await addManualOvertimeEntry({
+    const newId = await addManualOvertimeEntry({
       date,
       name,
       reason,
-      createdBy: auth.user?.uid || "",
+      createdBy,
     });
+    const { start, end } = loadedHistoryRange.value;
+    if (start && date >= start && date <= end) {
+      headcountHistory.value = sortManualOvertimeRows([
+        { id: newId, date, name, reason, employeeId: "", createdBy, createdAt: new Date() },
+        ...headcountHistory.value,
+      ]);
+    }
     overtimeName.value = "";
     overtimeReason.value = "Penambahan Headcount";
     showSwal("success", "Data lembur manual berhasil disimpan.");
@@ -475,6 +697,7 @@ async function deleteManualOvertime(row) {
   deletingOvertimeId.value = row.id;
   try {
     await deleteManualOvertimeEntry(row.id);
+    headcountHistory.value = headcountHistory.value.filter((item) => item.id !== row.id);
     await Swal.fire({
       icon: "success",
       title: "Berhasil",
@@ -650,10 +873,6 @@ async function deleteLateCode(row) {
   }
 }
 
-watch(overtimeDate, () => {
-  subscribeManualOvertime();
-});
-
 watch(selectedSalesStaffId, (staffId) => {
   if (!staffId) {
     codeEmployeeId.value = "";
@@ -672,20 +891,12 @@ watch([codeStartDate, codeEndDate], () => {
   subscribeLatePermissionCodes();
 });
 
-watch([historyStartDate, historyEndDate], () => {
-  subscribeHeadcountHistory();
-});
-
 onMounted(() => {
-  subscribeManualOvertime();
-  subscribeHeadcountHistory();
   subscribeLatePermissionCodes();
   loadSalesStaffOptions();
 });
 
 onUnmounted(() => {
-  unsubOvertimeManual?.();
-  unsubHeadcountHistory?.();
   unsubLatePermissionCodes?.();
 });
 </script>
@@ -701,6 +912,190 @@ onUnmounted(() => {
   max-height: 220px;
   overflow-y: auto;
   z-index: 20;
+}
+
+.headcount-summary-card {
+  position: sticky;
+  top: 1rem;
+  display: grid;
+  gap: 0.9rem;
+  padding: 1rem;
+  border-radius: 12px;
+  border: 1px solid #e6e8f0;
+  background: #ffffff;
+  box-shadow:
+    0 1px 2px rgba(16, 24, 40, 0.04),
+    0 8px 24px -12px rgba(16, 24, 40, 0.12);
+}
+
+.headcount-summary-header {
+  display: grid;
+  gap: 0.15rem;
+}
+
+.headcount-summary-title {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: #1f2430;
+  letter-spacing: -0.01em;
+}
+
+.headcount-summary-period {
+  font-size: 0.74rem;
+  color: #5c6475;
+}
+
+.headcount-kpis {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.headcount-kpi {
+  display: grid;
+  padding: 0.55rem 0.7rem;
+  border-radius: 9px;
+  background: #f5f7fc;
+  background: color-mix(in oklab, var(--theme-tampilkan-end, #4361ee) 7%, #ffffff);
+}
+
+.headcount-kpi-value {
+  font-size: 1.25rem;
+  font-weight: 700;
+  line-height: 1.15;
+  color: #1f2430;
+  font-variant-numeric: tabular-nums;
+}
+
+.headcount-kpi-label {
+  font-size: 0.72rem;
+  color: #5c6475;
+}
+
+.headcount-summary-empty {
+  font-size: 0.8rem;
+  color: #5c6475;
+  text-align: center;
+  padding-block: 1.25rem;
+}
+
+.headcount-bars {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.7rem;
+  max-block-size: 360px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+
+.headcount-bar-item {
+  display: grid;
+  gap: 0.3rem;
+  min-inline-size: 0;
+  padding: 0.35rem 0.4rem;
+  border-radius: 8px;
+  transition: background-color 0.15s ease;
+}
+
+.headcount-bar-item:hover {
+  background: #f5f7fc;
+}
+
+.headcount-bar-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-inline-size: 0;
+}
+
+.headcount-rank {
+  flex: 0 0 1.35rem;
+  block-size: 1.35rem;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: #495057;
+  background: #eef0f5;
+  font-variant-numeric: tabular-nums;
+}
+
+.headcount-rank.is-top {
+  color: #ffffff;
+  background: var(--theme-tampilkan-start, #3f37c9);
+}
+
+.headcount-staff-name {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #1f2430;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.headcount-staff-count {
+  flex: 0 0 auto;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #1f2430;
+  font-variant-numeric: tabular-nums;
+}
+
+.headcount-staff-share {
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: #5c6475;
+  margin-inline-start: 0.25rem;
+}
+
+.headcount-bar-track {
+  inline-size: 100%;
+  block-size: 8px;
+  border-radius: 999px;
+  background: #edf0f7;
+  background: color-mix(in oklab, var(--theme-tampilkan-end, #4361ee) 11%, #f8f9fc);
+}
+
+.headcount-bar-fill {
+  block-size: 100%;
+  border-radius: 999px;
+  background: #6f86f3;
+  background: color-mix(in oklab, var(--theme-tampilkan-end, #4361ee) 70%, #ffffff);
+  transform-origin: left center;
+  animation: headcount-bar-grow 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.headcount-bar-fill.is-top {
+  background: linear-gradient(90deg, var(--theme-tampilkan-start, #3f37c9), var(--theme-tampilkan-end, #4361ee));
+}
+
+@keyframes headcount-bar-grow {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .headcount-bar-fill {
+    animation: none;
+  }
+}
+
+@media (max-width: 767.98px) {
+  .headcount-summary-card {
+    position: static;
+  }
 }
 
 @media (max-width: 767.98px) {
