@@ -10,7 +10,8 @@ import {
   query, 
   setDoc 
 } from "firebase/firestore";
-import { auth, db } from "@/config/firebase";
+import { httpsCallable } from "firebase/functions";
+import { auth, db, functions } from "@/config/firebase";
 
 export const DEFAULT_HARGA_DISPLAY_SETTINGS = Object.freeze({
   theme: "dark", // 'dark' | 'light'
@@ -70,6 +71,9 @@ export const DEFAULT_HARGA_DISPLAY_SETTINGS = Object.freeze({
   ],
   lastUpdated: null,
   updatedBy: "System",
+  lmPriceImageUrl: "",
+  lmBuybackImageUrl: "",
+  lmUpdatedAtWita: null,
 });
 
 export function getHargaDisplayDoc() {
@@ -118,6 +122,9 @@ export function normalizeHargaDisplaySettings(raw = {}) {
     notes,
     lastUpdated: raw.lastUpdated || null,
     updatedBy: raw.updatedBy || "System",
+    lmPriceImageUrl: String(raw.lmPriceImageUrl || "").trim(),
+    lmBuybackImageUrl: String(raw.lmBuybackImageUrl || "").trim(),
+    lmUpdatedAtWita: raw.lmUpdatedAtWita || null,
   };
 }
 
@@ -280,13 +287,15 @@ export async function saveHargaDisplaySettings(payload, updatedBy = "", note = "
 
   const priceChanges = calculateHargaDiff(previousData.items || [], normalized.items || []);
 
+  // Jangan timpa field preview LM yang dikelola terpisah oleh uploadLmImagesToMember
+  const { lmPriceImageUrl: _p, lmBuybackImageUrl: _b, lmUpdatedAtWita: _u, ...displayFields } = normalized;
   const finalData = {
-    ...normalized,
+    ...displayFields,
     lastUpdated: now,
     updatedBy: staff,
   };
 
-  await setDoc(docRef, finalData);
+  await setDoc(docRef, finalData, { merge: true });
 
   // Record audit log entry in history subcollection
   try {
@@ -311,6 +320,12 @@ export async function saveHargaDisplaySettings(payload, updatedBy = "", note = "
     ...finalData,
     priceChanges,
   };
+}
+
+export async function uploadLmImagesToMember(payload) {
+  const callable = httpsCallable(functions, "uploadLmImagesToMember");
+  const res = await callable(payload);
+  return res.data;
 }
 
 export function subscribeHargaDisplaySettings(onData, onError) {
