@@ -360,3 +360,146 @@ export function buildPostSaleStockMap(stockRows = [], resolvedLines = [], runnin
   }
   return updated;
 }
+
+export const EXTERNAL_STOCK_KEYS = Object.freeze(["brankas", "barang-display", "admin"]);
+
+export const EXTERNAL_CARD_IDS = Object.freeze([
+  "KALUNG",
+  "LIONTIN",
+  "ANTING",
+  "CINCIN",
+  "GELANG",
+  "GIWANG",
+]);
+
+const EXTERNAL_CARD_COLOR_PRESETS = Object.freeze({
+  KALUNG: { colorStart: "#eef7ff", colorEnd: "#8cc8ff" },
+  LIONTIN: { colorStart: "#f1f8e9", colorEnd: "#b7ea72" },
+  ANTING: { colorStart: "#fff3e0", colorEnd: "#ffd06d" },
+  CINCIN: { colorStart: "#eef7ff", colorEnd: "#8cc8ff" },
+  GELANG: { colorStart: "#f1f8e9", colorEnd: "#b7ea72" },
+  GIWANG: { colorStart: "#fff3e0", colorEnd: "#ffd06d" },
+});
+
+export const DEFAULT_EXTERNAL_STOCK = Object.freeze({
+  enabled: false,
+  label: "Ayu Gold",
+});
+
+const EXTERNAL_ROW_LABELS = Object.freeze({
+  brankas: "Stok Brankas",
+  "barang-display": "Display",
+  admin: "Admin",
+});
+
+const STOCK_SCOPE_COLLECTIONS = Object.freeze({
+  toko: {
+    scope: "toko",
+    stocksCollection: "stocks",
+    logsCollection: "dailyStockLogs",
+    reportsCollection: "daily_stock_reports",
+  },
+  external: {
+    scope: "external",
+    stocksCollection: "externalStocks",
+    logsCollection: "externalDailyStockLogs",
+    reportsCollection: "externalDailyStockReports",
+  },
+});
+
+export function normalizeExternalStockConfig(input = {}) {
+  const raw = input && typeof input === "object" ? input : {};
+  const label = String(raw.label || "").trim() || DEFAULT_EXTERNAL_STOCK.label;
+  return {
+    enabled: !!raw.enabled,
+    label,
+  };
+}
+
+export function resolveScopedCards(cards = [], scope = "toko", externalLabel = "") {
+  const list = Array.isArray(cards) ? cards : [];
+  if (scope !== "external") {
+    return list.filter((card) => card && card.enabled);
+  }
+
+  const byId = new Map(
+    list
+      .filter((card) => card && card.id)
+      .map((card) => [String(card.id).trim().toUpperCase(), card]),
+  );
+  const cleanExternalLabel = String(externalLabel || "").trim();
+
+  const scoped = EXTERNAL_CARD_IDS.map((id, index) => {
+    const existing = byId.get(id);
+    const colors = EXTERNAL_CARD_COLOR_PRESETS[id] || { colorStart: "#eef7ff", colorEnd: "#8cc8ff" };
+    const baseLabel = String(existing?.label || "").trim() || id;
+    const isAllUpper = baseLabel === baseLabel.toUpperCase() && baseLabel !== baseLabel.toLowerCase();
+    const suffix = isAllUpper ? cleanExternalLabel.toUpperCase() : cleanExternalLabel;
+    const summaryLabel =
+      cleanExternalLabel && !baseLabel.toLowerCase().includes(cleanExternalLabel.toLowerCase())
+        ? `${baseLabel} ${suffix}`
+        : baseLabel;
+
+    return {
+      id,
+      label: baseLabel,
+      summaryLabel,
+      type: "simple",
+      detailMode: "default",
+      prefixes: [],
+      enabled: true,
+      showInSummary: true,
+      order: index + 1,
+      colorStart: existing?.colorStart || colors.colorStart,
+      colorEnd: existing?.colorEnd || colors.colorEnd,
+    };
+  });
+
+  const existingComputer = list.find((card) => card && card.type === "computer");
+  scoped.push({
+    id: String(existingComputer?.id || "STOK KOMPUTER").trim().toUpperCase(),
+    label: String(existingComputer?.label || "STOK KOMPUTER").trim(),
+    type: "computer",
+    detailMode: "default",
+    prefixes: [],
+    enabled: true,
+    showInSummary: false,
+    order: scoped.length + 1,
+    colorStart: existingComputer?.colorStart || "#e3f2fd",
+    colorEnd: existingComputer?.colorEnd || "#90caf9",
+  });
+
+  return scoped;
+}
+
+export function resolveScopedTableRows(tableRows = [], scope = "toko", fallbackLabels = EXTERNAL_ROW_LABELS) {
+  const rows = Array.isArray(tableRows) ? tableRows : [];
+  if (scope !== "external") {
+    return rows.filter((row) => row && row.enabled);
+  }
+
+  const byKey = new Map(rows.map((row) => [String(row?.key || "").trim(), row]));
+  return EXTERNAL_STOCK_KEYS.map((key, index) => {
+    const configured = byKey.get(key);
+    const label =
+      key === "admin"
+        ? fallbackLabels[key] || "Admin"
+        : String(configured?.label || "").trim() || fallbackLabels[key] || key;
+    return {
+      key,
+      label,
+      enabled: true,
+      order: index + 1,
+    };
+  });
+}
+
+export function getStockScopeCollections(scope = "toko") {
+  return scope === "external" ? STOCK_SCOPE_COLLECTIONS.external : STOCK_SCOPE_COLLECTIONS.toko;
+}
+
+export function getScopedStockCacheKey(prefix, floorId = "", scope = "toko") {
+  const normFloor = String(floorId || "").trim().toUpperCase();
+  if (!normFloor) return "";
+  return scope === "external" ? `${prefix}:${normFloor}:external` : `${prefix}:${normFloor}`;
+}

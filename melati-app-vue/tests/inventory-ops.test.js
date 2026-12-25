@@ -6,9 +6,14 @@ import {
   canSkipDiscrepancyAutoResolve,
   chunkArray,
   extractSaleStockLines,
+  getScopedStockCacheKey,
+  getStockScopeCollections,
   hasMatchingMutasiBarcodeData,
   loadCategoryBarcodesWithCountGuard,
+  normalizeExternalStockConfig,
   planDiscrepancyLakuMoves,
+  resolveScopedCards,
+  resolveScopedTableRows,
   runAutoResolveDiscrepancies,
   runSyncStockCounter,
   shouldSyncMutasiBarcodeDoc,
@@ -303,4 +308,77 @@ test("mutasi barcode no-op guards and kotak sale extraction helpers behave accur
   );
   assert.equal(postMap.get("AK-01"), 8);
   assert.equal(postMap.get("AK-02"), 5);
+});
+
+test("external event stock helpers normalize dynamic label, restrict rows to brankas & display, and isolate collections/cache", () => {
+  assert.deepEqual(normalizeExternalStockConfig(), { enabled: false, label: "Ayu Gold" });
+  assert.deepEqual(
+    normalizeExternalStockConfig({ enabled: true, label: "  UBS Event  " }),
+    { enabled: true, label: "UBS Event" },
+  );
+
+  const allRows = [
+    { key: "brankas", label: "Brankas Utama", enabled: true, order: 1 },
+    { key: "posting", label: "Belum Posting", enabled: true, order: 2 },
+    { key: "barang-display", label: "Etalase Display", enabled: false, order: 3 },
+    { key: "admin", label: "Admin WA1", enabled: true, order: 4 },
+    { key: "manual", label: "Manual", enabled: true, order: 5 },
+  ];
+  assert.deepEqual(
+    resolveScopedTableRows(allRows, "toko").map((r) => r.key),
+    ["brankas", "posting", "admin", "manual"],
+  );
+  assert.deepEqual(resolveScopedTableRows(allRows, "external"), [
+    { key: "brankas", label: "Brankas Utama", enabled: true, order: 1 },
+    { key: "barang-display", label: "Etalase Display", enabled: true, order: 2 },
+    { key: "admin", label: "Admin", enabled: true, order: 3 },
+  ]);
+
+  assert.deepEqual(getStockScopeCollections("toko"), {
+    scope: "toko",
+    stocksCollection: "stocks",
+    logsCollection: "dailyStockLogs",
+    reportsCollection: "daily_stock_reports",
+  });
+  assert.deepEqual(getStockScopeCollections("external"), {
+    scope: "external",
+    stocksCollection: "externalStocks",
+    logsCollection: "externalDailyStockLogs",
+    reportsCollection: "externalDailyStockReports",
+  });
+
+  assert.equal(getScopedStockCacheKey("melati-stock-cache-v2", "l1", "toko"), "melati-stock-cache-v2:L1");
+  assert.equal(getScopedStockCacheKey("melati-stock-cache-v2", "L1", "external"), "melati-stock-cache-v2:L1:external");
+  assert.equal(getScopedStockCacheKey("melati-stock-cache-v2", "", "external"), "");
+
+  const storeCards = [
+    { id: "KALUNG", label: "Kalung", type: "color", detailMode: "color", enabled: true, showInSummary: true, colorStart: "#111111", colorEnd: "#222222" },
+    { id: "LIONTIN", label: "Liontin", type: "color", detailMode: "color", enabled: false, showInSummary: true },
+    { id: "HALA & SDW", label: "HALA & SDW", type: "hala", detailMode: "hala", enabled: true, showInSummary: true },
+    { id: "STOK KOMPUTER", label: "STOK KOMPUTER", type: "computer", detailMode: "default", enabled: true, showInSummary: false },
+  ];
+  assert.deepEqual(resolveScopedCards(storeCards, "toko").map((c) => c.id), ["KALUNG", "HALA & SDW", "STOK KOMPUTER"]);
+  const eventCards = resolveScopedCards(storeCards, "external", "Ayu Gold");
+  assert.deepEqual(
+    eventCards.map((c) => c.id),
+    ["KALUNG", "LIONTIN", "ANTING", "CINCIN", "GELANG", "GIWANG", "STOK KOMPUTER"],
+  );
+  assert.deepEqual(
+    eventCards.slice(0, 6).map((c) => c.label),
+    ["Kalung", "Liontin", "ANTING", "CINCIN", "GELANG", "GIWANG"],
+  );
+  assert.deepEqual(
+    eventCards.slice(0, 6).map((c) => c.summaryLabel),
+    [
+      "Kalung Ayu Gold",
+      "Liontin Ayu Gold",
+      "ANTING AYU GOLD",
+      "CINCIN AYU GOLD",
+      "GELANG AYU GOLD",
+      "GIWANG AYU GOLD",
+    ],
+  );
+  assert.equal(eventCards.slice(0, 6).every((c) => c.type === "simple" && c.detailMode === "default" && c.enabled && c.showInSummary), true);
+  assert.equal(eventCards[0].colorStart, "#111111");
+  assert.equal(eventCards[6].type, "computer");
 });

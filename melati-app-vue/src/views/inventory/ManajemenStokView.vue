@@ -14,8 +14,38 @@
           </ol>
         </nav>
       </div>
-    </div>
 
+      <div
+        v-if="isExternalEnabled"
+        class="p-1 bg-light rounded-pill d-inline-flex align-items-center border shadow-sm"
+        role="group"
+        aria-label="Pilih mode manajemen stok"
+      >
+        <button
+          type="button"
+          class="btn btn-sm rounded-pill px-3 fw-semibold d-inline-flex align-items-center gap-1"
+          :class="!isExternalMode ? 'btn-primary shadow-sm' : 'btn-light text-secondary border-0 bg-transparent'"
+          :aria-pressed="!isExternalMode"
+          :disabled="saving"
+          @click="switchStockScope('toko')"
+        >
+          <i class="bi bi-shop" aria-hidden="true"></i>
+          <span>Stok Toko</span>
+        </button>
+        <button
+          type="button"
+          class="btn btn-sm rounded-pill px-3 fw-semibold d-inline-flex align-items-center gap-1"
+          :class="isExternalMode ? 'btn-warning text-dark shadow-sm' : 'btn-light text-secondary border-0 bg-transparent'"
+          :aria-pressed="isExternalMode"
+          :disabled="saving"
+          @click="switchStockScope('external')"
+        >
+          <i class="bi bi-box2-heart" aria-hidden="true"></i>
+          <span>{{ externalLabel }}</span>
+        </button>
+      </div>
+    </div>
+    
     <div v-if="loading" class="text-center py-5">
       <div class="spinner-border text-warning" role="status"></div>
       <p class="mt-2 text-muted small">Memuat data stok...</p>
@@ -168,7 +198,7 @@
                       </svg>
                     </div>
                     <div class="category-info">
-                      <h3 class="category-name">{{ card.label }}</h3>
+                      <h3 class="category-name">{{ card.summaryLabel || card.label }}</h3>
                     </div>
                   </div>
 
@@ -532,7 +562,10 @@ import {
   normalizeInventorySettings,
   subscribeInventorySettings,
   readSettingsCache,
+  resolveScopedCards,
+  resolveScopedTableRows,
 } from "@/services/inventory-setting-service";
+import { getStockScopeCollections, getScopedStockCacheKey } from "@/utils/inventory-ops";
 import { extractLatestPhysicalStockStamp, hasFeatureUserAccess } from "@/utils/catalog-search";
 
 const { toast, error: showError } = useAlert();
@@ -541,19 +574,18 @@ const auth = useAuthStore();
 
 const CACHE_KEY_PREFIX = "melati-stock-cache-v2";
 const CACHE_TTL = 5 * 60 * 1000;
+const stockScope = ref("toko");
 
 function getCacheFloorId() {
   return String(auth.activeFloor || "").trim().toUpperCase();
 }
 
-function getCacheKey() {
-  const floorId = getCacheFloorId();
-  if (!floorId) return "";
-  return `${CACHE_KEY_PREFIX}:${floorId}`;
+function getCacheKey(scope = activeScopeKey.value) {
+  return getScopedStockCacheKey(CACHE_KEY_PREFIX, getCacheFloorId(), scope);
 }
 
-function readCache() {
-  const cacheKey = getCacheKey();
+function readCache(scope = activeScopeKey.value) {
+  const cacheKey = getCacheKey(scope);
   if (!cacheKey) return null;
   try {
     const raw = localStorage.getItem(cacheKey);
@@ -568,8 +600,8 @@ function readCache() {
   }
 }
 
-function writeCache(data) {
-  const cacheKey = getCacheKey();
+function writeCache(data, scope = activeScopeKey.value) {
+  const cacheKey = getCacheKey(scope);
   if (!cacheKey) return;
   try {
     localStorage.setItem(
@@ -585,8 +617,8 @@ function writeCache(data) {
   }
 }
 
-const initialCache = readCache();
 const initialSettings = readSettingsCache(auth.activeFloor) || normalizeInventorySettings({}, auth.activeFloor);
+const initialCache = readCache("toko");
 const loading = ref(!initialCache);
 const saving = ref(false);
 const stockData = ref(initialCache || {});
@@ -677,19 +709,27 @@ const rincianForm = ref({
   locationLabel: "",
 });
 
+const externalStockConfig = computed(() => displaySettings.value?.externalStock || { enabled: false, label: "Ayu Gold" });
+const isExternalEnabled = computed(() => !!externalStockConfig.value?.enabled);
+const isExternalMode = computed(() => isExternalEnabled.value && stockScope.value === "external");
+const activeScopeKey = computed(() => (isExternalMode.value ? "external" : "toko"));
+const externalLabel = computed(() => externalStockConfig.value?.label || "Ayu Gold");
+
 const isBarcodeEnabled = computed(() => {
-  return !!displaySettings.value?.barcodeEnabled;
+  return isExternalMode.value ? false : !!displaySettings.value?.barcodeEnabled;
 });
 
-const enabledCards = computed(() => displaySettings.value.cards.filter((card) => card.enabled));
+const enabledCards = computed(() =>
+  resolveScopedCards(displaySettings.value.cards, activeScopeKey.value, externalLabel.value),
+);
 const nonComputerCards = computed(() => enabledCards.value.filter((card) => card.type !== "computer"));
 const summaryCards = computed(() => nonComputerCards.value.filter((card) => card.showInSummary !== false));
 const tabs = computed(() => enabledCards.value);
 const hasTabs = computed(() => tabs.value.length > 0);
-const tableRows = computed(() => displaySettings.value.tableRows.filter((row) => row.enabled));
+const tableRows = computed(() => resolveScopedTableRows(displaySettings.value.tableRows, activeScopeKey.value));
 const isComputerTab = computed(() => getCardType(activeTab.value) === "computer");
 const showRincianColumn = computed(() => {
-  const mode = getCardDetailMode(activeTab.value);
+  const mode = getScopedDetailMode(activeTab.value);
   return mode === "color" || mode === "hala";
 });
 const isSupervisorOrAdmin = computed(() => ["supervisor", "admin"].includes(auth.userRole?.toLowerCase()));
@@ -705,6 +745,14 @@ const unresolvedDiscrepanciesCount = barcodeDiscrepanciesStore.unresolvedCount;
 
 const summaryGridStyle = computed(() => {
   const grid = displaySettings.value.summaryGrid || {};
+  if (isExternalMode.value) {
+    return {
+      "--summary-md-cols": "3",
+      "--summary-lg-cols": "3",
+      "--summary-xl-cols": "3",
+      "--summary-gap": `${grid.gap || 12}px`,
+    };
+  }
   return {
     "--summary-md-cols": String(grid.md || 2),
     "--summary-lg-cols": String(grid.lg || 3),
@@ -717,7 +765,7 @@ const summary = computed(() => {
   const out = {};
   nonComputerCards.value.forEach((card) => {
     const cat = card.id;
-    const fisik = calcFisikTotal(stockData.value, cat, tableRows.value, getCardDetailMode(cat));
+    const fisik = calcFisikTotal(stockData.value, cat, tableRows.value, getScopedDetailMode(cat));
     const komputer = toInt(stockData.value["stok-komputer"]?.[cat]?.quantity);
     out[cat] = {
       fisik,
@@ -732,8 +780,13 @@ function toInt(value) {
   return parseInt(value, 10) || 0;
 }
 
+function getScopedDetailMode(mainCat) {
+  if (isExternalMode.value) return "default";
+  return getCardDetailMode(mainCat);
+}
+
 function getCardById(id) {
-  return displaySettings.value.cards.find((card) => card.id === id) || null;
+  return enabledCards.value.find((card) => card.id === id) || displaySettings.value.cards.find((card) => card.id === id) || null;
 }
 
 function getCardType(id) {
@@ -807,7 +860,7 @@ function getItem(subDoc, mainCat) {
 function getQty(mainCat, subDoc) {
   const item = getItem(subDoc, mainCat);
   if (!item) return 0;
-  const detailMode = getCardDetailMode(mainCat);
+  const detailMode = getScopedDetailMode(mainCat);
   if ((detailMode === "color" || detailMode === "hala") && item.details && Object.keys(item.details).length > 0) {
     return Object.values(item.details).reduce((sum, v) => sum + toInt(v), 0);
   }
@@ -881,20 +934,24 @@ function applyLocalUpdate({ subDoc, mainCat, details = null, quantity = null }) 
 }
 
 async function loadData({ force = false, silent = false } = {}) {
+  const targetScope = activeScopeKey.value;
+  const { stocksCollection } = getStockScopeCollections(targetScope);
   if (!silent && (!stockData.value || Object.keys(stockData.value).length === 0)) {
     loading.value = true;
   }
   try {
     if (!force) {
-      const cacheData = readCache();
+      const cacheData = readCache(targetScope);
       if (cacheData) {
         stockData.value = cacheData;
         if (!silent) loading.value = false;
         return;
       }
     }
-    stockData.value = await fetchAllStockData(auth.activeFloor);
-    writeCache(stockData.value);
+    const fetched = await fetchAllStockData(auth.activeFloor, stocksCollection);
+    if (activeScopeKey.value !== targetScope) return;
+    stockData.value = fetched;
+    writeCache(stockData.value, targetScope);
   } catch (e) {
     showError("Gagal memuat data stok", e.message);
   } finally {
@@ -911,18 +968,20 @@ async function loadStaffOptions() {
 }
 
 async function syncFloorScopedState() {
-  const cacheData = readCache();
   const cachedSettings = readSettingsCache(auth.activeFloor);
+  if (cachedSettings) {
+    applyDisplaySettings(cachedSettings);
+  }
+
+  const targetScope = activeScopeKey.value;
+  const cacheData = readCache(targetScope);
 
   if (cacheData) {
     stockData.value = cacheData;
     loading.value = false;
   } else {
+    stockData.value = {};
     loading.value = true;
-  }
-
-  if (cachedSettings) {
-    applyDisplaySettings(cachedSettings);
   }
 
   setupRealtimeListener();
@@ -936,6 +995,24 @@ async function syncFloorScopedState() {
   } catch (err) {
     console.error("[syncFloorScopedState error]:", err);
   }
+}
+
+function switchStockScope(nextScope) {
+  if (saving.value) return;
+  const target = nextScope === "external" && isExternalEnabled.value ? "external" : "toko";
+  if (stockScope.value === target) return;
+
+  ["stockUpdateModal", "komputerUpdateModal", "historyModal", "barcodeUpdateModal", "barcodeRincianModal"].forEach(closeModal);
+  if (target === "external") {
+    mainTab.value = "agregat";
+  }
+
+  stockScope.value = target;
+  ensureActiveTab();
+  const cacheData = readCache(target);
+  stockData.value = cacheData || {};
+  loading.value = !cacheData;
+  setupRealtimeListener();
 }
 
 function ensureActiveTab() {
@@ -993,8 +1070,14 @@ watch(
   }
 );
 
+watch(isExternalEnabled, (enabled) => {
+  if (!enabled && stockScope.value === "external") {
+    switchStockScope("toko");
+  }
+});
+
 function openUpdateModal(mainCat, sub) {
-  const detailMode = getCardDetailMode(mainCat);
+  const detailMode = getScopedDetailMode(mainCat);
   const item = getItem(sub.key, mainCat) || {};
   let originalDetails = {};
   let quantity = 0;
@@ -1048,7 +1131,7 @@ function openQuickScanModal() {
 
 function openKomputerModal(mainCat) {
   const item = getItem("stok-komputer", mainCat) || { quantity: 0, details: {} };
-  const detailMode = getCardDetailMode(mainCat);
+  const detailMode = getScopedDetailMode(mainCat);
   let details = {};
   let quantity = 0;
   let detailTypes = [];
@@ -1113,6 +1196,7 @@ function openBarcodeRincianModal(mainCat, sub) {
 async function submitStockUpdate({ quantity: qty, details: dets, petugas, keterangan }) {
   saving.value = true;
   const isDefault = updateForm.value.detailMode === "default";
+  const { stocksCollection, logsCollection } = getStockScopeCollections(activeScopeKey.value);
   try {
     await updateStockItem({
       subDoc: updateForm.value.subDoc,
@@ -1121,8 +1205,10 @@ async function submitStockUpdate({ quantity: qty, details: dets, petugas, ketera
       newDetails: !isDefault ? dets : null,
       petugas,
       keterangan,
-      detailType: !isDefault ? updateForm.value.detailMode : "",
+      detailType: !isDefault ? updateForm.value.detailMode : (isExternalMode.value ? "default" : ""),
       floorId: auth.activeFloor,
+      stocksCollection,
+      logsCollection,
     });
     
     if (!isDefault) {
@@ -1144,13 +1230,15 @@ async function submitStockUpdate({ quantity: qty, details: dets, petugas, ketera
 async function submitKomputerUpdate({ quantity: qty, details: dets }) {
   saving.value = true;
   const isDefault = komputerForm.value.detailMode === "default";
+  const { stocksCollection } = getStockScopeCollections(activeScopeKey.value);
   try {
     await updateKomputerStock({
       mainCat: komputerForm.value.mainCat,
       newQuantity: isDefault ? qty : null,
       newDetails: !isDefault ? dets : null,
-      detailType: !isDefault ? komputerForm.value.detailMode : "",
+      detailType: !isDefault ? komputerForm.value.detailMode : (isExternalMode.value ? "default" : ""),
       floorId: auth.activeFloor,
+      stocksCollection,
     });
     closeModal("komputerUpdateModal");
     toast("Stok komputer diperbarui");
@@ -1198,10 +1286,13 @@ async function handleRevertSuccess({ category, location, subType }) {
 
 function setupRealtimeListener() {
   if (unsubRealtime) unsubRealtime();
+  const targetScope = activeScopeKey.value;
+  const { stocksCollection } = getStockScopeCollections(targetScope);
   unsubRealtime = subscribeStocksRealtime(
     (incoming) => {
+      if (activeScopeKey.value !== targetScope) return;
       stockData.value = incoming;
-      writeCache(stockData.value);
+      writeCache(stockData.value, targetScope);
       loading.value = false;
     },
     auth.activeFloor,
@@ -1209,6 +1300,7 @@ function setupRealtimeListener() {
       loading.value = false;
       showError("Gagal menyinkronkan data stok", err?.message || "Terjadi kesalahan");
     },
+    stocksCollection,
   );
 }
 

@@ -32,6 +32,7 @@ import {
   applyCategoryDecrementUpdate,
 } from "../utils/catalog-search";
 import {
+  EXTERNAL_STOCK_KEYS,
   runSyncStockCounter,
   planDiscrepancyLakuMoves,
 } from "../utils/inventory-ops";
@@ -184,7 +185,11 @@ function getDetailTypesByMode(detailType = "") {
 }
 
 function resolveDetailTypes(mainCat, detailType = "") {
-  return getDetailTypesByMode(detailType) || getDetailTypes(mainCat);
+  const normalized = String(detailType || "")
+    .trim()
+    .toLowerCase();
+  if (normalized === "default") return null;
+  return getDetailTypesByMode(normalized) || getDetailTypes(mainCat);
 }
 
 // ── Firestore Operations ───────────────────────────────────────────────────
@@ -194,22 +199,24 @@ function resolveDetailTypes(mainCat, detailType = "") {
  * @param {string} [floorId] - Optional floor ID; uses active floor if not provided
  * @returns {Object} { [subDoc]: { [mainCat]: { quantity, details, lastUpdated, history } } }
  */
-export async function fetchAllStockData(floorId = "") {
+export async function fetchAllStockData(floorId = "", stocksCollection = "stocks") {
   const result = {};
-  const snap = await getDocs(floorCollection(db, "stocks", floorId));
+  const snap = await getDocs(floorCollection(db, stocksCollection, floorId));
   snap.forEach((docSnap) => {
     result[docSnap.id] = docSnap.data() || {};
   });
 
-  ALL_SUB_DOCS.forEach((id) => {
+  const subDocs = stocksCollection === "externalStocks" ? [...EXTERNAL_STOCK_KEYS, "stok-komputer"] : ALL_SUB_DOCS;
+  subDocs.forEach((id) => {
     if (!result[id]) result[id] = {};
   });
 
   return result;
 }
 
-export function subscribeStocksRealtime(onData, floorId = "", onError) {
-  const ref = floorCollection(db, "stocks", floorId);
+export function subscribeStocksRealtime(onData, floorId = "", onError, stocksCollection = "stocks") {
+  const ref = floorCollection(db, stocksCollection, floorId);
+  const subDocs = stocksCollection === "externalStocks" ? [...EXTERNAL_STOCK_KEYS, "stok-komputer"] : ALL_SUB_DOCS;
   return onSnapshot(
     ref,
     (snap) => {
@@ -217,7 +224,7 @@ export function subscribeStocksRealtime(onData, floorId = "", onError) {
       snap.forEach((d) => {
         incoming[d.id] = d.data() || {};
       });
-      ALL_SUB_DOCS.forEach((id) => {
+      subDocs.forEach((id) => {
         if (!incoming[id]) incoming[id] = {};
       });
       onData(incoming);
@@ -299,10 +306,12 @@ export async function updateStockItem({
   keterangan,
   detailType = "",
   floorId = "",
+  stocksCollection = "stocks",
+  logsCollection = "dailyStockLogs",
 }) {
   const { todayStringWITA } = useWITA();
 
-  const ref = floorDoc(db, "stocks", subDoc, floorId);
+  const ref = floorDoc(db, stocksCollection, subDoc, floorId);
   const snap = await getDoc(ref);
   const docData = snap.exists() ? snap.data() : {};
   const existing = docData[mainCat] || { quantity: 0, lastUpdated: null, history: [] };
@@ -387,10 +396,10 @@ export async function updateStockItem({
 
   await setDoc(ref, { [mainCat]: updated }, { merge: true });
 
-  // Log to daily_stock_logs only if there is an actual change
+  // Log to daily stock logs only if there is an actual change
   if (petugas && keterangan && netChange !== 0) {
     const dateStr = todayStringWITA();
-    const logRef = floorDoc(db, "dailyStockLogs", dateStr, floorId);
+    const logRef = floorDoc(db, logsCollection, dateStr, floorId);
     await setDoc(
       logRef,
       {
@@ -584,8 +593,15 @@ export async function batchAdjustManualStock({
   }
 }
 
-export async function updateKomputerStock({ mainCat, newQuantity, newDetails = null, detailType = "", floorId = "" }) {
-  const ref = floorDoc(db, "stocks", "stok-komputer", floorId);
+export async function updateKomputerStock({
+  mainCat,
+  newQuantity,
+  newDetails = null,
+  detailType = "",
+  floorId = "",
+  stocksCollection = "stocks",
+}) {
+  const ref = floorDoc(db, stocksCollection, "stok-komputer", floorId);
   const snap = await getDoc(ref);
   const docData = snap.exists() ? snap.data() : {};
   const existing = docData[mainCat] || { quantity: 0, lastUpdated: null };
@@ -648,8 +664,8 @@ export function getCardDetailMode(mainCat) {
  * @param {string} mainCat
  * @returns {number}
  */
-export function calcFisikTotal(stockData, mainCat, subCategories = SUB_CATEGORIES) {
-  const detailMode = getCardDetailMode(mainCat);
+export function calcFisikTotal(stockData, mainCat, subCategories = SUB_CATEGORIES, detailModeOverride = "") {
+  const detailMode = detailModeOverride || getCardDetailMode(mainCat);
   const useDetails = detailMode === "color" || detailMode === "hala";
 
   return subCategories.reduce((sum, sub) => {
@@ -679,6 +695,7 @@ export async function cleanupDeletedDetailTypes({
   deletedHalas = [],
   floorId = "",
   currentStockData = {},
+  stocksCollection = "stocks",
 }) {
   if (deletedColors.length === 0 && deletedHalas.length === 0) return;
 
@@ -732,7 +749,7 @@ export async function cleanupDeletedDetailTypes({
     }
 
     if (docChanged) {
-      const ref = floorDoc(db, "stocks", subDoc, floorId);
+      const ref = floorDoc(db, stocksCollection, subDoc, floorId);
       await setDoc(ref, updatedDocData, { merge: true });
     }
   }

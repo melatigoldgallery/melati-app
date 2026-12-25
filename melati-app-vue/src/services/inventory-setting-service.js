@@ -2,6 +2,9 @@ import { getDoc, onSnapshot, setDoc } from "firebase/firestore";
 import { auth, db } from "@/config/firebase";
 import { getActiveFloor, normalizeFloorId } from "@/config/floor-config";
 import { floorDoc } from "@/services/floor-scope";
+import { normalizeExternalStockConfig, resolveScopedCards, resolveScopedTableRows } from "@/utils/inventory-ops";
+
+export { resolveScopedCards, resolveScopedTableRows };
 
 const DEFAULT_CARD_PRESETS = {
   KALUNG: { type: "color", detailMode: "color", colorStart: "#eef7ff", colorEnd: "#8cc8ff", prefixes: ["KM", "KB", "KP", "K"] },
@@ -231,6 +234,7 @@ export function buildDefaultInventorySettings(floorId = "") {
     colorTypes: [...DEFAULT_COLOR_TYPES],
     halaTypes: [...DEFAULT_HALA_TYPES],
     barcodeEnabled: normalizedFloor === "L2",
+    externalStock: normalizeExternalStockConfig(),
     discrepancyAccessUsers: [],
     catalogAccessUsers: [],
     lastUpdated: null,
@@ -302,6 +306,7 @@ export function normalizeInventorySettings(raw = {}, floorId = "") {
         })).filter(h => h.key)
       : defaults.halaTypes,
     barcodeEnabled: raw.barcodeEnabled !== undefined ? !!raw.barcodeEnabled : defaults.barcodeEnabled,
+    externalStock: normalizeExternalStockConfig(raw.externalStock),
     discrepancyAccessUsers: Array.isArray(raw.discrepancyAccessUsers) ? raw.discrepancyAccessUsers.map(String) : [],
     catalogAccessUsers: Array.isArray(raw.catalogAccessUsers) ? raw.catalogAccessUsers.map(String) : [],
     lastUpdated: raw.lastUpdated || null,

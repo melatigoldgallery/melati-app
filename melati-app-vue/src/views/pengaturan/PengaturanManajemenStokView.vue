@@ -414,6 +414,47 @@
               </div>
             </div>
 
+            <!-- Mode Event / Stok Pabrik Lain -->
+            <div class="card border-0 shadow-sm mb-3">
+              <div class="card-header bg-white border-0 py-3">
+                <h6 class="mb-0 fw-bold d-flex align-items-center gap-2">
+                  <i class="bi bi-calendar2-event text-warning"></i>
+                  <span>Mode Event / Pabrik Lain</span>
+                </h6>
+              </div>
+              <div class="card-body pt-0 text-start">
+                <div class="form-check form-switch mb-2">
+                  <input
+                    v-model="form.externalStock.enabled"
+                    type="checkbox"
+                    role="switch"
+                    class="form-check-input"
+                    id="externalStockEnabledSwitch"
+                    aria-describedby="externalStockHelp"
+                  />
+                  <label class="form-check-label fw-bold text-dark" for="externalStockEnabledSwitch">
+                    Aktifkan Toggle Stok Pabrik Lain
+                  </label>
+                </div>
+                <div v-if="form.externalStock.enabled" class="mt-2 mb-2">
+                  <label class="form-label small fw-semibold text-dark mb-1" for="externalStockLabelInput">
+                    Nama Pabrik / Event
+                  </label>
+                  <input
+                    id="externalStockLabelInput"
+                    v-model="form.externalStock.label"
+                    type="text"
+                    class="form-control form-control-sm"
+                    placeholder="Contoh: Ayu Gold"
+                    maxlength="50"
+                  />
+                </div>
+                <small id="externalStockHelp" class="text-muted d-block lh-sm">
+                  Menampilkan toggle sementara di Manajemen Stok &amp; Laporan Harian (tanpa export). Tracking barcode selalu <strong>OFF</strong>, memakai 6 kategori default (<strong>Kalung, Liontin, Anting, Cincin, Gelang, Giwang</strong>) dengan input angka total langsung untuk lokasi <strong>Stok Brankas</strong>, <strong>Display</strong>, &amp; <strong>Admin</strong>.
+                </small>
+              </div>
+            </div>
+
             <!-- Hak Akses Fitur Khusus (Laporan Selisih & Cari Detail Barang) -->
             <div v-for="sec in accessSections" :key="sec.field" class="card border-0 shadow-sm mb-3">
               <div class="card-header bg-white border-0 py-3">
@@ -609,6 +650,10 @@ const form = reactive({
   colorTypes: [],
   halaTypes: [],
   barcodeEnabled: false,
+  externalStock: {
+    enabled: false,
+    label: "Ayu Gold",
+  },
   discrepancyAccessUsers: [],
   catalogAccessUsers: [],
   lastUpdated: null,
@@ -654,6 +699,10 @@ function applySettings(data = {}) {
   form.colorTypes = normalized.colorTypes.map((c) => ({ ...c }));
   form.halaTypes = normalized.halaTypes.map((h) => ({ ...h }));
   form.barcodeEnabled = !!normalized.barcodeEnabled;
+  form.externalStock = {
+    enabled: !!normalized.externalStock?.enabled,
+    label: normalized.externalStock?.label || "Ayu Gold",
+  };
   form.discrepancyAccessUsers = Array.isArray(normalized.discrepancyAccessUsers)
     ? [...normalized.discrepancyAccessUsers]
     : [];
@@ -799,12 +848,21 @@ function getPayload() {
       label: String(h.label || "").trim(),
     })),
     barcodeEnabled: !!form.barcodeEnabled,
+    externalStock: {
+      enabled: !!form.externalStock.enabled,
+      label: String(form.externalStock.label || "").trim(),
+    },
     discrepancyAccessUsers: Array.isArray(form.discrepancyAccessUsers) ? form.discrepancyAccessUsers.map(String) : [],
     catalogAccessUsers: Array.isArray(form.catalogAccessUsers) ? form.catalogAccessUsers.map(String) : [],
   };
 }
 
 function validatePayload(payload) {
+  if (payload.externalStock?.enabled && !payload.externalStock?.label) {
+    toast("Nama pabrik / event tidak boleh kosong", "warning");
+    return false;
+  }
+
   if (!payload.cards.length) {
     toast("Card minimal harus 1", "warning");
     return false;

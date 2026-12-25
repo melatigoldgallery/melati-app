@@ -1,17 +1,63 @@
 <template>
   <div class="container-fluid py-3">
-    <div class="page-header mb-3">
-      <h1>
-        <i class="bi bi-calendar-day me-2 text-dark"></i>
-        Laporan Stok Harian
-      </h1>
-      <nav aria-label="breadcrumb">
-        <ol class="breadcrumb mb-0">
-          <li class="breadcrumb-item"><router-link to="/dashboard">Home</router-link></li>
-          <li class="breadcrumb-item"><router-link to="/inventory/manajemen">Inventory</router-link></li>
-          <li class="breadcrumb-item active" aria-current="page">Laporan Harian</li>
-        </ol>
-      </nav>
+    <div class="page-header mb-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <div>
+        <h1>
+          <i class="bi bi-calendar-day me-2 text-dark"></i>
+          Laporan Stok Harian
+        </h1>
+        <nav aria-label="breadcrumb">
+          <ol class="breadcrumb mb-0">
+            <li class="breadcrumb-item"><router-link to="/dashboard">Home</router-link></li>
+            <li class="breadcrumb-item"><router-link to="/inventory/manajemen">Inventory</router-link></li>
+            <li class="breadcrumb-item active" aria-current="page">Laporan Harian</li>
+          </ol>
+        </nav>
+      </div>
+
+      <div
+        v-if="isExternalEnabled"
+        class="p-1 bg-light rounded-pill d-inline-flex align-items-center border shadow-sm"
+        role="group"
+        aria-label="Pilih mode laporan stok"
+      >
+        <button
+          type="button"
+          class="btn btn-sm rounded-pill px-3 fw-semibold d-inline-flex align-items-center gap-1"
+          :class="!isExternalMode ? 'btn-primary shadow-sm' : 'btn-light text-secondary border-0 bg-transparent'"
+          :aria-pressed="!isExternalMode"
+          :disabled="loading || savingWarna"
+          @click="switchStockScope('toko')"
+        >
+          <i class="bi bi-shop" aria-hidden="true"></i>
+          <span>Stok Toko</span>
+        </button>
+        <button
+          type="button"
+          class="btn btn-sm rounded-pill px-3 fw-semibold d-inline-flex align-items-center gap-1"
+          :class="isExternalMode ? 'btn-warning text-dark shadow-sm' : 'btn-light text-secondary border-0 bg-transparent'"
+          :aria-pressed="isExternalMode"
+          :disabled="loading || savingWarna"
+          @click="switchStockScope('external')"
+        >
+          <i class="bi bi-box2-heart" aria-hidden="true"></i>
+          <span>{{ externalLabel }}</span>
+        </button>
+      </div>
+    </div>
+
+    <div
+      v-if="isExternalMode"
+      class="alert alert-warning py-2 px-3 mb-3 border-0 rounded-3 shadow-sm d-flex align-items-center justify-content-between flex-wrap gap-2"
+      role="status"
+    >
+      <div class="d-flex align-items-center gap-2">
+        <i class="bi bi-info-circle-fill text-warning-emphasis" aria-hidden="true"></i>
+        <span class="small fw-semibold text-dark">
+          Mode Event Aktif: <strong>{{ externalLabel }}</strong> (6 Kategori Default · Stok Brankas, Display &amp; Admin · Tanpa Export)
+        </span>
+      </div>
+      <span class="badge text-bg-dark">Event Pabrik</span>
     </div>
 
     <div class="card border-0 shadow-sm" id="daily-stock-report-card">
@@ -92,7 +138,7 @@
       </div>
     </div>
 
-    <div class="card mt-4 border-0 shadow-sm">
+    <div v-if="!isExternalMode" class="card mt-4 border-0 shadow-sm">
       <div class="card-header p-2 bg-success text-white">
         <h6 class="mb-0">
           <i class="bi bi-file-earmark-excel me-2"></i>
@@ -246,26 +292,29 @@ import { db } from "@/config/firebase";
 import { useAlert } from "@/composables/useAlert";
 import { useWITA } from "@/composables/useWITA";
 import { MAIN_CATEGORIES, SUB_CATEGORIES, fetchAllStockData } from "@/services/inventory-service";
-import { fetchInventorySettings } from "@/services/inventory-setting-service";
+import { fetchInventorySettings, resolveScopedCards, resolveScopedTableRows } from "@/services/inventory-setting-service";
+import { getStockScopeCollections } from "@/utils/inventory-ops";
 
 const { toast, error: showError } = useAlert();
 const { todayStringWITA } = useWITA();
 
-const SUMMARY_CATEGORIES = computed(() => {
-  if (dynamicSettings.value && Array.isArray(dynamicSettings.value.tableRows)) {
-    return dynamicSettings.value.tableRows.filter((row) => row.enabled).map((row) => row.key);
-  }
-  return SUB_CATEGORIES.map((sub) => sub.key);
+const stockScope = ref("toko");
+const externalStockConfig = computed(() => dynamicSettings.value?.externalStock || { enabled: false, label: "Ayu Gold" });
+const isExternalEnabled = computed(() => !!externalStockConfig.value?.enabled);
+const isExternalMode = computed(() => isExternalEnabled.value && stockScope.value === "external");
+const activeScopeKey = computed(() => (isExternalMode.value ? "external" : "toko"));
+const externalLabel = computed(() => externalStockConfig.value?.label || "Ayu Gold");
+
+const scopedTableRows = computed(() => {
+  const sourceRows = dynamicSettings.value?.tableRows || SUB_CATEGORIES.map((sub, idx) => ({ ...sub, order: idx + 1, enabled: true }));
+  return resolveScopedTableRows(sourceRows, activeScopeKey.value);
 });
 
-const REVERSE_CATEGORY_MAPPING = computed(() => {
-  if (dynamicSettings.value && Array.isArray(dynamicSettings.value.tableRows)) {
-    return Object.fromEntries(
-      dynamicSettings.value.tableRows.filter((row) => row.enabled).map((row) => [row.key, row.label])
-    );
-  }
-  return Object.fromEntries(SUB_CATEGORIES.map((sub) => [sub.key, sub.label]));
-});
+const SUMMARY_CATEGORIES = computed(() => scopedTableRows.value.map((row) => row.key));
+
+const REVERSE_CATEGORY_MAPPING = computed(() =>
+  Object.fromEntries(scopedTableRows.value.map((row) => [row.key, row.label])),
+);
 
 const COLOR_TYPES = computed(() => {
   if (dynamicSettings.value && Array.isArray(dynamicSettings.value.colorTypes)) {
@@ -326,6 +375,7 @@ const exporting = ref(false);
 const dynamicSettings = ref(null);
 
 function getCardDetailMode(mainCat) {
+  if (isExternalMode.value) return "default";
   if (dynamicSettings.value && Array.isArray(dynamicSettings.value.cards)) {
     const card = dynamicSettings.value.cards.find(c => c.id === mainCat);
     if (card) {
@@ -342,7 +392,16 @@ function getCardDetailMode(mainCat) {
   return "default";
 }
 
+const scopedCards = computed(() =>
+  resolveScopedCards(dynamicSettings.value?.cards || [], activeScopeKey.value, externalLabel.value),
+);
+
 const enabledMainCategories = computed(() => {
+  if (isExternalMode.value) {
+    return scopedCards.value
+      .filter((card) => card.type !== "computer" && card.showInSummary !== false)
+      .map((card) => card.id);
+  }
   if (dynamicSettings.value && Array.isArray(dynamicSettings.value.cards)) {
     return dynamicSettings.value.cards
       .filter((card) => card.enabled && card.showInSummary)
@@ -352,6 +411,9 @@ const enabledMainCategories = computed(() => {
 });
 
 const activeMainCategories = computed(() => {
+  if (isExternalMode.value) {
+    return enabledMainCategories.value;
+  }
   if (dynamicSettings.value && Array.isArray(dynamicSettings.value.cards)) {
     return dynamicSettings.value.cards.filter((card) => card.enabled).map((card) => card.id);
   }
@@ -481,6 +543,9 @@ function normalizeReport(rawData, dateKey) {
 
 async function getStockSnapshot({ force = false } = {}) {
   const now = Date.now();
+  const targetScope = activeScopeKey.value;
+  const targetFloor = activeFloor.value;
+  const { stocksCollection } = getStockScopeCollections(targetScope);
   const hasCache = Object.keys(stockDataSnapshot.value).length > 0;
   if (!force && hasCache && now - lastStockFetchAt.value < STOCK_SNAPSHOT_TTL) {
     return stockDataSnapshot.value;
@@ -488,11 +553,16 @@ async function getStockSnapshot({ force = false } = {}) {
   if (stockFetchPromise) return stockFetchPromise;
 
   stockFetchPromise = (async () => {
-    const stockData = await fetchAllStockData(activeFloor.value);
-    stockDataSnapshot.value = stockData;
-    lastStockFetchAt.value = Date.now();
-    stockFetchPromise = null;
-    return stockDataSnapshot.value;
+    try {
+      const stockData = await fetchAllStockData(targetFloor, stocksCollection);
+      if (activeScopeKey.value === targetScope && activeFloor.value === targetFloor) {
+        stockDataSnapshot.value = stockData;
+        lastStockFetchAt.value = Date.now();
+      }
+      return stockData;
+    } finally {
+      stockFetchPromise = null;
+    }
   })();
 
   return stockFetchPromise;
@@ -554,9 +624,12 @@ async function saveSnapshotByDate(dateKey, reason = "manual") {
 async function loadReport() {
   if (!selectedDate.value) return;
   loading.value = true;
+  const targetScope = activeScopeKey.value;
+  const targetFloor = activeFloor.value;
+  const { reportsCollection } = getStockScopeCollections(targetScope);
 
   try {
-    const docRef = floorDoc(db, "daily_stock_reports", selectedDate.value, activeFloor.value);
+    const docRef = floorDoc(db, reportsCollection, selectedDate.value, targetFloor);
     const snap = await getDoc(docRef);
 
     let normalized;
@@ -569,8 +642,9 @@ async function loadReport() {
       normalized = normalizeReport(computeCurrentSummarySnapshot(live), selectedDate.value);
     }
 
+    if (activeScopeKey.value !== targetScope || activeFloor.value !== targetFloor) return;
     reportData.value = normalized;
-    dailyDataCache.value[selectedDate.value] = normalized;
+    dailyDataCache.value[`${targetScope}:${selectedDate.value}`] = normalized;
     statusInfo.value = dataSource.value === "saved" ? "Snapshot tersimpan" : "Data live";
     createdAtText.value = normalized.createdAt ? `Snapshot: ${formatDateTime(normalized.createdAt)}` : "";
   } catch (err) {
@@ -723,7 +797,8 @@ async function saveWarnaEdit() {
     });
     detailJenisTotal.value = detailJenisRows.value.reduce((sum, row) => sum + toInt(row.qty), 0);
 
-    const docRef = floorDoc(db, "daily_stock_reports", selectedDate.value, activeFloor.value);
+    const { reportsCollection } = getStockScopeCollections(activeScopeKey.value);
+    const docRef = floorDoc(db, reportsCollection, selectedDate.value, activeFloor.value);
     await setDoc(
       docRef,
       {
@@ -745,7 +820,7 @@ async function saveWarnaEdit() {
       { merge: true },
     );
 
-    dailyDataCache.value[selectedDate.value] = reportData.value;
+    dailyDataCache.value[`${activeScopeKey.value}:${selectedDate.value}`] = reportData.value;
     toast("Perubahan tersimpan");
     warnaModalInstance?.hide();
   } catch (err) {
@@ -1221,12 +1296,37 @@ async function loadDynamicSettings() {
   try {
     const settings = await fetchInventorySettings(activeFloor.value);
     dynamicSettings.value = settings;
+    if (!settings?.externalStock?.enabled && stockScope.value === "external") {
+      stockScope.value = "toko";
+    }
   } catch (e) {
     console.error("Gagal load dynamic settings di laporan harian:", e);
   }
 }
 
+async function switchStockScope(nextScope) {
+  if (loading.value || savingWarna.value) return;
+  const target = nextScope === "external" && isExternalEnabled.value ? "external" : "toko";
+  if (stockScope.value === target) return;
+
+  detailJenisModalInstance?.hide();
+  warnaModalInstance?.hide();
+
+  stockScope.value = target;
+  stockDataSnapshot.value = {};
+  lastStockFetchAt.value = 0;
+  stockFetchPromise = null;
+  reportData.value = null;
+
+  await getStockSnapshot({ force: true });
+  await loadReport();
+}
+
 watch(activeFloor, async () => {
+  stockDataSnapshot.value = {};
+  lastStockFetchAt.value = 0;
+  stockFetchPromise = null;
+  dailyDataCache.value = {};
   await loadDynamicSettings();
   await getStockSnapshot({ force: true });
   await loadReport();

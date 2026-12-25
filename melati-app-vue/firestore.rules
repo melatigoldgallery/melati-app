@@ -101,16 +101,18 @@ service cloud.firestore {
       // Inventory stocks, barcodes, logs, and metadata (exclude non-inventory roles like hrd)
       match /{invCol}/{docId} {
         allow read: if hasFloorAccess(floorId) && invCol in [
-          'stocks', 'barcodes', 'barcodesHistory', 'barcodeMutationLogs',
-          'barcodeDiscrepancies', 'clipCodes', 'dailyStockLogs',
+          'stocks', 'externalStocks', 'barcodes', 'barcodesHistory', 'barcodeMutationLogs',
+          'barcodeDiscrepancies', 'clipCodes', 'dailyStockLogs', 'externalDailyStockLogs',
           'syncDailyStats', 'meta', 'barcodeStockOpnames',
-          'dailyStockSnapshot', 'daily_stock_reports', 'catalogDeltas', 'desktopSyncLogs'
+          'dailyStockSnapshot', 'daily_stock_reports', 'externalDailyStockReports',
+          'catalogDeltas', 'desktopSyncLogs'
         ];
         allow write: if invCol in [
-          'stocks', 'barcodes', 'barcodesHistory', 'barcodeMutationLogs',
-          'barcodeDiscrepancies', 'clipCodes', 'dailyStockLogs',
+          'stocks', 'externalStocks', 'barcodes', 'barcodesHistory', 'barcodeMutationLogs',
+          'barcodeDiscrepancies', 'clipCodes', 'dailyStockLogs', 'externalDailyStockLogs',
           'syncDailyStats', 'meta', 'barcodeStockOpnames',
-          'dailyStockSnapshot', 'daily_stock_reports', 'catalogDeltas', 'desktopSyncLogs'
+          'dailyStockSnapshot', 'daily_stock_reports', 'externalDailyStockReports',
+          'catalogDeltas', 'desktopSyncLogs'
         ] && isFloorRoleIn(floorId, ['supervisor', 'admin', 'admin_custom', 'staff', 'kasir']);
       }
 
@@ -118,10 +120,11 @@ service cloud.firestore {
       match /{otherCol}/{document=**} {
         allow read, write: if hasFloorAccess(floorId) && !(otherCol in [
           'settings', 'users', 'userRoles',
-          'stocks', 'barcodes', 'barcodesHistory', 'barcodeMutationLogs',
-          'barcodeDiscrepancies', 'clipCodes', 'dailyStockLogs',
+          'stocks', 'externalStocks', 'barcodes', 'barcodesHistory', 'barcodeMutationLogs',
+          'barcodeDiscrepancies', 'clipCodes', 'dailyStockLogs', 'externalDailyStockLogs',
           'syncDailyStats', 'meta', 'barcodeStockOpnames',
-          'dailyStockSnapshot', 'daily_stock_reports', 'catalogDeltas', 'desktopSyncLogs'
+          'dailyStockSnapshot', 'daily_stock_reports', 'externalDailyStockReports',
+          'catalogDeltas', 'desktopSyncLogs'
         ]);
       }
     }
