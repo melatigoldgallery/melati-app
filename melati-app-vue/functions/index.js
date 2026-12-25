@@ -40,3 +40,9 @@ export { maintenanceMonthlyCleanup } from "./services/maintenance.js";
 
 // 6. Media & Text-to-Speech Service
 export { getSpeechTTS } from "./services/media.js";
+
+// 7. Public Website Gold Price & LM Table Sync Service
+export {
+  syncGoldPricesToMember,
+  uploadLmImagesToMember,
+} from "./services/gold-price-sync.js";

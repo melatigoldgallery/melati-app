@@ -1500,6 +1500,21 @@ watch(selectedCategory, () => {
 });
 watch(selectedLocation, resetFilters);
 watch(selectedSubType, resetFilters);
+watch(
+  () => auth.activeFloor,
+  (next, prev) => {
+    if (!next || next === prev) return;
+    activeSessionMeta.value = null;
+    historyRecords.value = [];
+    historyCurrentPage.value = 1;
+    historyHasMore.value = false;
+    historyPageDocs.value = [];
+    resetFilters();
+    if (viewMode.value === "history") {
+      fetchHistory(1);
+    }
+  }
+);
 
 onUnmounted(() => {
   if (unsubOpname) {

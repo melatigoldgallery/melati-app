@@ -8,6 +8,7 @@ import {
   buildStorageDownloadUrl,
   canonicalizeLocation,
   collectArchiveCandidateMonths,
+  countBarcodesByLocAndCat,
   filterBarcodesFromLocsMap,
   getBarcodePhotoUrl,
   getCatalogFilterOptions,
@@ -572,6 +573,13 @@ export function getBarcodesByCategoryAndLocation(floorId, mainCat, locVariants =
   const state = memoryCache.get(effectiveFloor);
   if (!state) return [];
   return filterBarcodesFromLocsMap(state.locs, mainCat, locVariants, state.locAtMs || 0);
+}
+
+export function getBarcodeCountsByLocationAndCategory(floorId = "") {
+  const effectiveFloor = resolveCatalogFloor(floorId);
+  const state = memoryCache.get(effectiveFloor);
+  if (!state) return {};
+  return countBarcodesByLocAndCat(state.locs);
 }
 
 export const getDryRunBarcodesByCategoryAndLocation = getBarcodesByCategoryAndLocation;

@@ -1018,18 +1018,23 @@ export async function mutateSelectedKodes({
 
   const currentTimestamp = Timestamp.now();
 
-  const deltas = selectedItems.map((item) => {
-    const resolved = resolveCategoryFromPrefix(item.kode, item.nama, item.jenisPrefix);
-    return {
-      mainCat: item.mainCat || resolved.mainCat,
-      detailType: item.detailType || resolved.detailType,
-      diff: -1,
-      barcode: item.kode && item.kode !== "-" ? String(item.kode).trim().toUpperCase() : undefined,
-      sales: item.sales || petugas,
-      keterangan: item.keterangan ? `Catatan Barang: ${item.keterangan}` : "",
-      nama: item.nama || "",
-    };
-  });
+  const deltas = selectedItems
+    .filter((item) => {
+      const cleanKode = String(item.kode || "").trim();
+      return cleanKode && cleanKode !== "-";
+    })
+    .map((item) => {
+      const resolved = resolveCategoryFromPrefix(item.kode, item.nama, item.jenisPrefix);
+      return {
+        mainCat: item.mainCat || resolved.mainCat,
+        detailType: item.detailType || resolved.detailType,
+        diff: -1,
+        barcode: String(item.kode).trim().toUpperCase(),
+        sales: item.sales || petugas,
+        keterangan: item.keterangan ? `Catatan Barang: ${item.keterangan}` : "",
+        nama: item.nama || "",
+      };
+    });
 
   const mainKeterangan = keteranganMutasi
     ? `Mutasi Kode (${keteranganMutasi})`
@@ -1037,13 +1042,15 @@ export async function mutateSelectedKodes({
 
   await runTransaction(db, async (t) => {
     // 1. Kurangi stok manual di stocks/manual dan dailyStockLogs secara atomik
-    await batchAdjustManualStock({
-      floorId,
-      deltas,
-      petugas,
-      keterangan: mainKeterangan,
-      transaction: t,
-    });
+    if (deltas.length > 0) {
+      await batchAdjustManualStock({
+        floorId,
+        deltas,
+        petugas,
+        keterangan: mainKeterangan,
+        transaction: t,
+      });
+    }
 
     // 2. Update dokumen mutasiKode (isMutated: true) dan hapus dari koleksi barcodes
     const deletedBarcodes = [];

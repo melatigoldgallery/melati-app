@@ -799,6 +799,27 @@ export async function fetchBarcodeDiscrepancies({ floorId = "", resolved = false
   return results;
 }
 
+export async function fetchBarcodeDiscrepanciesByMonth(floorId = "", monthStr = "") {
+  if (!floorId || !/^\d{4}-\d{2}$/.test(String(monthStr || ""))) return [];
+  const [year, month] = monthStr.split("-").map(Number);
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const startDate = new Date(`${monthStr}-01T00:00:00+08:00`);
+  const endDate = new Date(`${monthStr}-${String(lastDay).padStart(2, "0")}T23:59:59.999+08:00`);
+  const colRef = floorCollection(db, "barcodeDiscrepancies", floorId);
+  const q = query(
+    colRef,
+    where("detectedAt", ">=", Timestamp.fromDate(startDate)),
+    where("detectedAt", "<=", Timestamp.fromDate(endDate)),
+    orderBy("detectedAt", "desc")
+  );
+  const snaps = await getDocs(q);
+  const results = [];
+  snaps.forEach((docSnap) => {
+    results.push({ ...docSnap.data(), id: docSnap.id });
+  });
+  return results;
+}
+
 export async function resolveBarcodeDiscrepancy({
   floorId = "",
   discrepancyId = "",
@@ -820,7 +841,7 @@ export async function resolveBarcodeDiscrepancy({
     }
 
     const barcodeId = discData.barcode;
-    const webLocation = discData.webLocation || "barang-display";
+    const webLocation = getCanonicalLocationKey(discData.webLocation || "barang-display");
 
     // 2. Ambil dokumen barcode
     const barcodeRef = floorDoc(db, "barcodes", barcodeId, floorId);
@@ -836,7 +857,7 @@ export async function resolveBarcodeDiscrepancy({
     const stockData = stockSnap.exists() ? stockSnap.data() : {};
 
     const category = barcodeData.category;
-    const detailType = barcodeData.detailType || "";
+    const detailType = barcodeData.detailType ? String(barcodeData.detailType).trim().toUpperCase() : "";
 
     // 4. Update status barcode ke 'laku'
     transaction.update(barcodeRef, {
@@ -849,41 +870,16 @@ export async function resolveBarcodeDiscrepancy({
     // 5. Potong stok pada webLocation
     const updatedStockData = { ...stockData };
     const existingCat = updatedStockData[category] || { quantity: 0, lastUpdated: null, history: [] };
-    const currentQty = parseInt(existingCat.quantity, 10) || 0;
-    const newQty = Math.max(0, currentQty - 1);
-
-    const updatedCategory = {
-      quantity: newQty,
-      lastUpdated: new Date().toISOString(),
-      history: Array.isArray(existingCat.history) ? [...existingCat.history] : [],
-      details: { ...(existingCat.details || {}) }
-    };
-
-    // Update details (warna/kadar) jika ada
-    if (detailType) {
-      const currentDetailQty = parseInt(updatedCategory.details[detailType], 10) || 0;
-      updatedCategory.details[detailType] = Math.max(0, currentDetailQty - 1);
-    }
-
-    // Tambah log history ke dalam stok
-    updatedCategory.history.unshift({
-      date: new Date().toISOString(),
-      action: "Kurangi",
-      quantity: 1,
-      oldQuantity: currentQty,
-      newQuantity: newQty,
+    const { currentQty, newQty, updatedCategory } = applyCategoryDecrementUpdate(existingCat, {
+      count: 1,
+      detailCounts: detailType ? { [detailType]: 1 } : {},
       petugas: resolvedBy,
       keterangan: `Resolusi Selisih: ${note}`,
-      barcodes: [{ barcode: barcodeId, detailType }],
-      totalBarcodesCount: 1,
       origin: webLocation,
-      destination: "laku"
+      destination: "laku",
+      barcodes: [{ barcode: barcodeId, detailType }],
+      timestampIso: new Date().toISOString(),
     });
-
-    // Batasi riwayat stok maksimal 25 entri
-    if (updatedCategory.history.length > 25) {
-      updatedCategory.history = updatedCategory.history.slice(0, 25);
-    }
 
     updatedStockData[category] = updatedCategory;
     transaction.set(stockRef, updatedStockData, { merge: true });
@@ -934,6 +930,8 @@ export async function resolveBarcodeDiscrepancy({
       logs: arrayUnion(newLogItem)
     }, { merge: true });
   });
+
+  markCatalogLocDirty(floorId);
 }
 
 export async function fetchBarcodeCategory(floorId, barcodeId) {
@@ -1366,7 +1364,10 @@ export async function syncStockCounterFromBarcodes(floorId, mainCat, location, p
   const stockDocRef = floorDoc(db, "stocks", canonicalLoc, floorId);
 
   const detailMode = getCardDetailMode(mainCat);
-  const detailTypes = detailMode === "default" ? null : resolveDetailTypes(catUpper, detailMode);
+  const rawDetailTypes = detailMode === "default" ? null : resolveDetailTypes(catUpper, detailMode);
+  const detailTypes = Array.isArray(rawDetailTypes)
+    ? [...new Set(rawDetailTypes.map((dt) => String(dt || "").trim().toUpperCase()).filter(Boolean))]
+    : null;
 
   return runSyncStockCounter({
     mainCat,
@@ -1383,10 +1384,11 @@ export async function syncStockCounterFromBarcodes(floorId, mainCat, location, p
       return countSnap.data().count;
     },
     countDetailType: async (dt) => {
+      const dtUpper = String(dt || "").trim().toUpperCase();
       const qType = query(
         colRef,
         where("category", "==", catUpper),
-        where("detailType", "==", dt),
+        where("detailType", "==", dtUpper),
         where("location", "in", locVariants)
       );
       const snap = await getCountFromServer(qType);

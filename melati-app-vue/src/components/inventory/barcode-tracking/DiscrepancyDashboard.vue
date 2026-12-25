@@ -191,7 +191,7 @@
                         <button 
                           class="btn btn-success btn-sm px-3 py-1 text-nowrap rounded-2 shadow-sm d-inline-flex align-items-center gap-2 hover-lift"
                           @click="handleExportEvaluationExcel"
-                          :disabled="exporting || monthlyExportDiscrepancies.length === 0"
+                          :disabled="exporting || !exportMonth"
                           style="height: 31px;"
                         >
                           <span v-if="exporting" class="spinner-border spinner-border-sm" role="status"></span>
@@ -738,10 +738,10 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted, onUnmounted, computed, watch } from "vue";
+import { ref, reactive, onMounted, computed, watch } from "vue";
 import { useAuthStore } from "@/stores/auth";
 import { useAlert } from "@/composables/useAlert";
-import { fetchBarcodeDiscrepancies, resolveBarcodeDiscrepancy, fetchBarcodeCategory, fetchDailySyncStatsByDate, fetchStaffOptions, resolveSingleIgnoredSyncBarcode, resolveAllBarcodeDiscrepancies } from "@/services/inventory-service";
+import { fetchBarcodeDiscrepancies, fetchBarcodeDiscrepanciesByMonth, resolveBarcodeDiscrepancy, fetchDailySyncStatsByDate, fetchStaffOptions, resolveSingleIgnoredSyncBarcode, resolveAllBarcodeDiscrepancies } from "@/services/inventory-service";
 import { checkBarcodesStatus } from "@/services/barcode-service";
 import {
   catalogRevision,
@@ -755,7 +755,6 @@ import { formatIsoDateToDmy, parseDmyToIsoDate } from "@/utils/date-input";
 import {
   formatLocationLabel,
   readSettingsCache,
-  subscribeInventorySettings,
 } from "@/services/inventory-setting-service";
 import { clampPage, getVisiblePages, paginateItems } from "@/utils/pagination";
 import Swal from "sweetalert2";
@@ -791,6 +790,15 @@ const resolvedList = ref([]);
 const isSupervisor = computed(() => {
   return ["supervisor", "admin"].includes(auth.userRole?.toLowerCase());
 });
+
+function escapeHtml(val) {
+  return String(val ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
 
 function getTimestampMs(val) {
   if (!val) return 0;
@@ -906,12 +914,18 @@ const monthlyExportStats = computed(() => {
 });
 
 async function handleExportEvaluationExcel() {
-  if (monthlyExportDiscrepancies.value.length === 0) {
-    toast("Tidak ada data selisih pada bulan yang dipilih.");
-    return;
-  }
+  if (!exportMonth.value) return;
   exporting.value = true;
   try {
+    const monthDiscrepancies = await fetchBarcodeDiscrepanciesByMonth(
+      auth.activeFloor,
+      exportMonth.value
+    );
+    if (monthDiscrepancies.length === 0) {
+      toast("Tidak ada data selisih pada bulan yang dipilih.");
+      return;
+    }
+
     const XLSX = (await import("xlsx")).default || (await import("xlsx"));
     const wb = XLSX.utils.book_new();
 
@@ -921,7 +935,7 @@ async function handleExportEvaluationExcel() {
 
     // ── SHEET 1: REKAPITULASI EVALUASI SALES ──
     const salesMap = {};
-    monthlyExportDiscrepancies.value.forEach(item => {
+    monthDiscrepancies.forEach(item => {
       const salesName = item.namaSales || "Tanpa Nama";
       if (!salesMap[salesName]) {
         salesMap[salesName] = {
@@ -1011,7 +1025,7 @@ async function handleExportEvaluationExcel() {
       ]
     ];
 
-    const sortedDiscrepancies = [...monthlyExportDiscrepancies.value].sort((a, b) => {
+    const sortedDiscrepancies = [...monthDiscrepancies].sort((a, b) => {
       const timeA = a.detectedAt?.toDate ? a.detectedAt.toDate().getTime() : new Date(a.detectedAt || 0).getTime();
       const timeB = b.detectedAt?.toDate ? b.detectedAt.toDate().getTime() : new Date(b.detectedAt || 0).getTime();
       return timeB - timeA;
@@ -1135,33 +1149,20 @@ async function loadData({ silent = false } = {}) {
       });
 
       if (unindexedBarcodes.length > 0) {
-        const missingFallback = [];
         for (let i = 0; i < unindexedBarcodes.length; i += 200) {
           const chunk = unindexedBarcodes.slice(i, i + 200);
           try {
             const res = await checkBarcodesStatus(chunk, floorId);
-            const resolvedSet = new Set();
             if (res && Array.isArray(res.results)) {
               res.results.forEach((item) => {
                 if (item.category) {
                   categoryMap[item.barcode] = String(item.category).trim().toUpperCase();
-                  resolvedSet.add(item.barcode);
                 }
               });
             }
-            chunk.forEach((bc) => {
-              if (!resolvedSet.has(bc) && !categoryMap[bc]) missingFallback.push(bc);
-            });
-          } catch {
-            missingFallback.push(...chunk);
+          } catch (cfErr) {
+            console.warn("Gagal mengecek kategori barcode selisih:", cfErr);
           }
-        }
-        if (missingFallback.length > 0) {
-          await Promise.all(
-            missingFallback.map(async (bc) => {
-              categoryMap[bc] = await fetchBarcodeCategory(floorId, bc);
-            })
-          );
         }
       }
     }
@@ -1226,9 +1227,10 @@ async function handleResolveAllDiscrepancies() {
 const resolvingIgnored = ref(false);
 
 async function handleResolveSingleIgnored(item) {
+  const originLabel = formatLocationLabel(item.webLocation || "barang-display", effectiveTableRows.value);
   const result = await Swal.fire({
     title: `Tandai ${item.barcode} Terjual?`,
-    text: `Barcode ${item.barcode} akan dipindahkan dari Display ke lokasi Terjual (Laku) dan stok Display akan dipotong 1.`,
+    text: `Barcode ${item.barcode} akan dipindahkan dari ${originLabel} ke lokasi Terjual (Laku) dan stok ${originLabel} akan dipotong 1.`,
     icon: "question",
     showCancelButton: true,
     confirmButtonText: "Ya, Tandai Terjual",
@@ -1247,7 +1249,7 @@ async function handleResolveSingleIgnored(item) {
       auth.user?.username || auth.user?.displayName || "Supervisor"
     );
     toast(`Barcode ${item.barcode} berhasil dipindahkan ke Terjual.`);
-    await loadSyncStats();
+    await loadSyncStats(true);
     await loadData({ silent: true });
   } catch (err) {
     showError("Gagal menandai terjual", err.message);
@@ -1265,14 +1267,18 @@ async function handleResolve(item) {
   }
 
   const staffOptionsHtml = staffList
-    .map(name => `<option value="${name}">${name}</option>`)
+    .map(name => {
+      const safeName = escapeHtml(name);
+      return `<option value="${safeName}">${safeName}</option>`;
+    })
     .join("");
 
+  const safeBarcode = escapeHtml(item.barcode);
   const { value: formValues } = await Swal.fire({
     title: "Selesaikan Selisih Stok",
     html: `
       <div class="text-start">
-        <p class="small text-muted mb-3">Selesaikan selisih barcode <b>${item.barcode}</b>.</p>
+        <p class="small text-muted mb-3">Selesaikan selisih barcode <b>${safeBarcode}</b>.</p>
         
         <div class="mb-3">
           <label class="form-label small fw-bold text-secondary">Nama Sales</label>
@@ -1429,7 +1435,7 @@ function handleSyncDateSubmit() {
     dateDisplayInputRef.value?.focus();
     return;
   }
-  loadSyncStats();
+  loadSyncStats(true);
 }
 
 const enrichedSyncItems = computed(() => {
@@ -1504,18 +1510,24 @@ async function resolveSyncStatsDetails(floorId, items, dateId) {
   }
 }
 
-async function loadSyncStats() {
+let lastSyncStatsKey = "";
+
+async function loadSyncStats(force = false) {
   if (!auth.activeFloor || !selectedDate.value) return;
+  const floorId = auth.activeFloor;
+  const dateId = selectedDate.value;
+  const cacheKey = `${floorId}:${dateId}`;
+  if (!force && cacheKey === lastSyncStatsKey) return;
+
   syncDetailsRequestId++;
   syncDetailsLoading.value = false;
   syncStatsLoading.value = true;
   syncStatsData.value = null;
   syncPager.page = 1;
-  const floorId = auth.activeFloor;
-  const dateId = selectedDate.value;
   try {
     const res = await fetchDailySyncStatsByDate(floorId, dateId);
     syncStatsData.value = res;
+    lastSyncStatsKey = cacheKey;
     if (!res) {
       toast("Tidak ada data sinkronisasi untuk tanggal ini.");
     } else if (Array.isArray(res.items) && res.items.length > 0) {
@@ -1533,35 +1545,22 @@ watch(searchQuery, () => {
   syncPager.page = 1;
 });
 
-let unsubscribeSettings = null;
-
-function setupSettingsListener(floorId) {
-  if (unsubscribeSettings) {
-    unsubscribeSettings();
-    unsubscribeSettings = null;
+function loadSettingsCache(floorId) {
+  if (!floorId) {
+    internalTableRows.value = [];
+    return;
   }
-  if (!floorId) return;
   const cached = readSettingsCache(floorId);
-  if (cached?.tableRows) {
-    internalTableRows.value = cached.tableRows;
-  }
-  unsubscribeSettings = subscribeInventorySettings(
-    (settings) => {
-      if (settings?.tableRows) {
-        internalTableRows.value = settings.tableRows;
-      }
-    },
-    null,
-    floorId
-  );
+  internalTableRows.value = cached?.tableRows || [];
 }
 
 watch(() => auth.activeFloor, (newFloor) => {
   discrepancyPager.page = 1;
+  lastSyncStatsKey = "";
   loadData();
-  setupSettingsListener(newFloor);
+  loadSettingsCache(newFloor);
   if (currentTab.value === 'syncStats') {
-    loadSyncStats();
+    loadSyncStats(true);
   } else {
     syncStatsData.value = null;
   }
@@ -1575,14 +1574,7 @@ watch(currentTab, (newTab) => {
 
 onMounted(() => {
   loadData();
-  setupSettingsListener(auth.activeFloor);
-});
-
-onUnmounted(() => {
-  if (unsubscribeSettings) {
-    unsubscribeSettings();
-    unsubscribeSettings = null;
-  }
+  loadSettingsCache(auth.activeFloor);
 });
 </script>
 

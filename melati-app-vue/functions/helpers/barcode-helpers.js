@@ -86,6 +86,42 @@ export function parseBarcodeCategoryAndType(code, fallbackCategory = "", floorId
   return { mainCat, subType };
 }
 
+export function normalizeDetailType(val) {
+  const clean = String(val || "").trim().toUpperCase();
+  return clean || null;
+}
+
+export function applyDetailsDeltas(existingDetails = {}, detailDeltas = {}, untypedDec = 0) {
+  const updatedDetails = { ...(existingDetails || {}) };
+  for (const [rawType, rawDiff] of Object.entries(detailDeltas || {})) {
+    const diff = parseInt(rawDiff, 10) || 0;
+    if (diff === 0) continue;
+    const type = normalizeDetailType(rawType);
+    if (!type) continue;
+    if (diff < 0) {
+      let remaining = Math.abs(diff);
+      const cur = parseInt(updatedDetails[type], 10) || 0;
+      if (cur > 0) {
+        const take = Math.min(cur, remaining);
+        updatedDetails[type] = cur - take;
+        remaining -= take;
+      }
+      if (remaining > 0 && (parseInt(updatedDetails.LAINNYA, 10) || 0) > 0) {
+        updatedDetails.LAINNYA = Math.max(0, (parseInt(updatedDetails.LAINNYA, 10) || 0) - remaining);
+      } else if (cur === 0 && updatedDetails[type] === undefined) {
+        updatedDetails[type] = 0;
+      }
+    } else {
+      updatedDetails[type] = Math.max(0, (parseInt(updatedDetails[type], 10) || 0) + diff);
+    }
+  }
+  const safeUntypedDec = Math.max(0, parseInt(untypedDec, 10) || 0);
+  if (safeUntypedDec > 0 && (parseInt(updatedDetails.LAINNYA, 10) || 0) > 0) {
+    updatedDetails.LAINNYA = Math.max(0, (parseInt(updatedDetails.LAINNYA, 10) || 0) - safeUntypedDec);
+  }
+  return updatedDetails;
+}
+
 export function isRevertOrigin(origin, destination) {
   return Boolean(origin && origin !== destination && origin !== "sistem_baru");
 }
@@ -131,11 +167,16 @@ export async function executeMutationLogic(t, dbFloorRef, barcodes, destination,
       exists = true;
       const data = snap.data();
       oldCategory = data.category;
-      oldDetailType = data.detailType;
+      oldDetailType = normalizeDetailType(data.detailType);
       resolvedOrigin = data.location ? getCanonicalLocationKey(data.location) : destination;
       
       category = allowCategoryOverride ? (inputCategory || defaultCategory || data.category) : (data.category || defaultCategory || parsed.mainCat);
-      detailType = allowCategoryOverride ? (inputDetailType || defaultDetailType || data.detailType) : (data.detailType || defaultDetailType || parsed.subType);
+      // Do not fabricate parsed.subType on existing records lacking detailType.
+      detailType = normalizeDetailType(
+        allowCategoryOverride
+          ? (inputDetailType || defaultDetailType || data.detailType)
+          : (data.detailType || defaultDetailType || null)
+      );
       
       if (data.in_mutasi && !bypassLockCheck) {
         throw new HttpsError("failed-precondition", `Barcode ${id} terkunci (sudah laku/mutasi).`);
@@ -151,7 +192,7 @@ export async function executeMutationLogic(t, dbFloorRef, barcodes, destination,
     } else {
       exists = false;
       category = inputCategory || defaultCategory || parsed.mainCat;
-      detailType = inputDetailType || defaultDetailType || parsed.subType;
+      detailType = normalizeDetailType(inputDetailType || defaultDetailType || parsed.subType);
       resolvedOrigin = destination; // Base registration
       oldCategory = category;
       oldDetailType = detailType;
@@ -217,13 +258,16 @@ export async function executeMutationLogic(t, dbFloorRef, barcodes, destination,
 
   // Step 3: Accumulate stock changes
   const changes = {};
-  const addChange = (loc, cat, type, diff) => {
+  const addChange = (loc, cat, rawType, diff) => {
     if (!changes[loc]) changes[loc] = {};
-    if (!changes[loc][cat]) changes[loc][cat] = { quantity: 0, details: {} };
+    if (!changes[loc][cat]) changes[loc][cat] = { quantity: 0, details: {}, untypedDec: 0 };
     changes[loc][cat].quantity += diff;
+    const type = normalizeDetailType(rawType);
     if (type) {
       if (!changes[loc][cat].details[type]) changes[loc][cat].details[type] = 0;
       changes[loc][cat].details[type] += diff;
+    } else if (diff < 0) {
+      changes[loc][cat].untypedDec += Math.abs(diff);
     }
   };
 
@@ -360,16 +404,12 @@ export async function executeMutationLogic(t, dbFloorRef, barcodes, destination,
         }
       }
       
-      const existingDetails = existing.details || {};
-      const updatedDetails = { ...existingDetails };
-      const catDetailsChanges = locChanges[cat].details;
-      
-      for (const type of Object.keys(catDetailsChanges)) {
-        const currentTypeQty = parseInt(existingDetails[type], 10) || 0;
-        const diffTypeQty = catDetailsChanges[type];
-        updatedDetails[type] = Math.max(0, currentTypeQty + diffTypeQty);
-      }
-      
+      const updatedDetails = applyDetailsDeltas(
+        existing.details || {},
+        locChanges[cat].details,
+        locChanges[cat].untypedDec
+      );
+
       if (Object.keys(updatedDetails).length > 0) {
         updatedCategory.details = updatedDetails;
       }
@@ -488,7 +528,7 @@ export async function deleteBarcodesInBatches(runTransaction, dbFloorRef, rawBar
           historyRef: dbFloorRef.collection("barcodesHistory").doc(id),
           cat: data.category,
           loc: data.location ? getCanonicalLocationKey(data.location) : "",
-          detailType: data.detailType || null,
+          detailType: normalizeDetailType(data.detailType),
         });
       });
 
@@ -513,13 +553,15 @@ export async function deleteBarcodesInBatches(runTransaction, dbFloorRef, rawBar
         if (!item.loc || !item.cat) continue;
         if (!changesByLoc[item.loc]) changesByLoc[item.loc] = {};
         if (!changesByLoc[item.loc][item.cat]) {
-          changesByLoc[item.loc][item.cat] = { count: 0, detailCounts: {}, ids: [] };
+          changesByLoc[item.loc][item.cat] = { count: 0, detailCounts: {}, untypedDec: 0, ids: [] };
         }
         const entry = changesByLoc[item.loc][item.cat];
         entry.count += 1;
         entry.ids.push(item.id);
         if (item.detailType) {
-          entry.detailCounts[item.detailType] = (entry.detailCounts[item.detailType] || 0) + 1;
+          entry.detailCounts[item.detailType] = (entry.detailCounts[item.detailType] || 0) - 1;
+        } else {
+          entry.untypedDec += 1;
         }
       }
 
@@ -558,12 +600,7 @@ export async function deleteBarcodesInBatches(runTransaction, dbFloorRef, rawBar
           };
 
           if (existing.details || Object.keys(group.detailCounts).length > 0) {
-            const updatedDetails = { ...(existing.details || {}) };
-            for (const [dt, dec] of Object.entries(group.detailCounts)) {
-              const curDt = parseInt(updatedDetails[dt], 10) || 0;
-              updatedDetails[dt] = Math.max(0, curDt - dec);
-            }
-            updatedCat.details = updatedDetails;
+            updatedCat.details = applyDetailsDeltas(existing.details || {}, group.detailCounts, group.untypedDec);
           }
 
           stockPatch[cat] = updatedCat;

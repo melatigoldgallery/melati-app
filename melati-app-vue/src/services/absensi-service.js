@@ -23,12 +23,38 @@ import { db, storage, auth } from "@/config/firebase";
 import { ref as storageRef, uploadBytesResumable, getDownloadURL } from "firebase/storage";
 import { hashSecret, isSha256Hex, verifyStoredSecret } from "@/utils/security";
 import { floorCollection, floorDoc } from "@/services/floor-scope";
+import { sortManualOvertimeRows } from "@/utils/headcount-history";
+
+export const MANUAL_OVERTIME_QUERY_LIMIT = 1000;
 
 // ── Employee CRUD ─────────────────────────────────────────────────────────
 
 export async function fetchEmployees(floorId = "") {
   const snap = await getDocs(floorCollection(db, "employees", floorId));
   return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+}
+
+export async function fetchFloorUserDisplayMap(floorId = "") {
+  const snap = await getDocs(floorCollection(db, "users", floorId));
+  const map = {};
+  snap.docs.forEach((d) => {
+    const data = d.data() || {};
+    const displayName = String(data.displayName || data.username || "").trim();
+    if (!displayName) return;
+
+    const username = String(data.username || "")
+      .trim()
+      .toLowerCase();
+    const uid = String(data.uid || "")
+      .trim()
+      .toLowerCase();
+    if (username) {
+      map[username] = displayName;
+      map[username.replace(/[^a-z0-9_-]/g, "_")] = displayName;
+    }
+    if (uid) map[uid] = displayName;
+  });
+  return map;
 }
 
 export async function saveEmployee(data, floorId = "") {
@@ -1017,19 +1043,40 @@ export function subscribeManualOvertimeByDate(date, callback, floorId = "") {
   });
 }
 
-/** Subscribe manual overtime entries within a date range for headcount history. */
-export function subscribeManualOvertimeByDateRange(startDate, endDate, callback, floorId = "") {
+/** Fetch manual overtime entries within a date range (one-shot, bounded) for headcount history and export. */
+export async function fetchManualOvertimeByDateRange(startDate, endDate, floorId = "") {
   const q = query(
     floorCollection(db, "manualOvertime", floorId),
     where("date", ">=", startDate),
     where("date", "<=", endDate),
     orderBy("date", "desc"),
-    orderBy("createdAt", "desc"),
+    limit(MANUAL_OVERTIME_QUERY_LIMIT),
   );
 
-  return onSnapshot(q, (snap) => {
-    callback(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-  });
+  const snap = await getDocs(q);
+  return sortManualOvertimeRows(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+}
+
+/** Subscribe manual overtime entries within a date range for headcount history. */
+export function subscribeManualOvertimeByDateRange(startDate, endDate, callback, floorId = "", onError = null) {
+  const q = query(
+    floorCollection(db, "manualOvertime", floorId),
+    where("date", ">=", startDate),
+    where("date", "<=", endDate),
+    orderBy("date", "desc"),
+    limit(MANUAL_OVERTIME_QUERY_LIMIT),
+  );
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      callback(sortManualOvertimeRows(snap.docs.map((d) => ({ id: d.id, ...d.data() }))));
+    },
+    (err) => {
+      if (typeof onError === "function") onError(err);
+      else console.error("Gagal memuat riwayat headcount:", err);
+    },
+  );
 }
 
 /** Delete a single manual overtime entry by document ID. */

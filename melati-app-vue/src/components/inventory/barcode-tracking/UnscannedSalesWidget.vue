@@ -213,56 +213,18 @@ function parseItemDate(item) {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
-// Stats Today
-const statsToday = computed(() => {
-  const now = new Date();
-  const todayItems = discrepancies.value.filter((item) => {
-    const d = parseItemDate(item);
-    return d && isSameDay(d, now);
-  });
+function toLocalDateKey(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
 
-  const salesMap = {};
-  todayItems.forEach((item) => {
-    const sName = item.namaSales || "Tanpa Nama";
-    salesMap[sName] = (salesMap[sName] || 0) + 1;
-  });
-
-  return {
-    totalItems: todayItems.length,
-    totalSales: Object.keys(salesMap).length,
-    salesMap,
-  };
-});
-
-// Stats Month
-const statsMonth = computed(() => {
-  const now = new Date();
-  const monthItems = discrepancies.value.filter((item) => {
-    const d = parseItemDate(item);
-    return d && isSameMonth(d, now);
-  });
-
-  const salesMap = {};
-  monthItems.forEach((item) => {
-    const sName = item.namaSales || "Tanpa Nama";
-    salesMap[sName] = (salesMap[sName] || 0) + 1;
-  });
-
-  return {
-    totalItems: monthItems.length,
-    totalSales: Object.keys(salesMap).length,
-    salesMap,
-  };
-});
-
-// Combined list of sales for ranking table & chart
+// Combined list of sales for ranking table & chart (counted per unique local day)
 const combinedSalesList = computed(() => {
   const now = new Date();
   const salesData = {};
 
   discrepancies.value.forEach((item) => {
     const d = parseItemDate(item);
-    if (!d) return;
+    if (!d || !isSameMonth(d, now)) return;
 
     const sName = item.namaSales || "Tanpa Nama";
     if (!salesData[sName]) {
@@ -270,26 +232,45 @@ const combinedSalesList = computed(() => {
         name: sName,
         todayCount: 0,
         monthCount: 0,
+        monthDates: new Set(),
         items: [],
       };
     }
 
-    if (isSameMonth(d, now)) {
-      salesData[sName].monthCount++;
-      salesData[sName].items.push(item);
-      if (isSameDay(d, now)) {
-        salesData[sName].todayCount++;
-      }
+    salesData[sName].monthDates.add(toLocalDateKey(d));
+    salesData[sName].items.push(item);
+    if (isSameDay(d, now)) {
+      salesData[sName].todayCount = 1;
     }
   });
 
-  return Object.values(salesData).sort((a, b) => {
-    const aUnresolved = hasUnresolved(a) ? 1 : 0;
-    const bUnresolved = hasUnresolved(b) ? 1 : 0;
-    if (bUnresolved !== aUnresolved) return bUnresolved - aUnresolved;
-    return b.todayCount - a.todayCount || b.monthCount - a.monthCount;
-  });
+  return Object.values(salesData)
+    .map(({ monthDates, ...rest }) => ({
+      ...rest,
+      monthCount: monthDates.size,
+    }))
+    .sort((a, b) => {
+      const aUnresolved = hasUnresolved(a) ? 1 : 0;
+      const bUnresolved = hasUnresolved(b) ? 1 : 0;
+      if (bUnresolved !== aUnresolved) return bUnresolved - aUnresolved;
+      return b.todayCount - a.todayCount || b.monthCount - a.monthCount;
+    });
 });
+
+// Stats Today (max 1 per sales per day)
+const statsToday = computed(() => {
+  const count = combinedSalesList.value.filter((s) => s.todayCount > 0).length;
+  return {
+    totalItems: count,
+    totalSales: count,
+  };
+});
+
+// Stats Month (sum of unique days per sales)
+const statsMonth = computed(() => ({
+  totalItems: combinedSalesList.value.reduce((sum, s) => sum + s.monthCount, 0),
+  totalSales: combinedSalesList.value.length,
+}));
 
 function hasUnresolved(sales) {
   if (!sales || !Array.isArray(sales.items)) return false;
@@ -374,7 +355,7 @@ function initOrUpdateChart() {
         legend: { display: false },
         tooltip: {
           callbacks: {
-            label: (ctx) => ` ${ctx.raw} barang tidak scan`,
+            label: (ctx) => ` ${ctx.raw} hari tidak scan`,
           },
         },
       },

@@ -368,3 +368,31 @@ test("executeMutationLogic preserves desktopSyncLogs behavior without throwing o
   await executeMutationLogic(t, dbFloorRef, ["GP-004175"], "laku", "Sync Agent Sales", "Retry", "barang-display", "", "", false, true, "desktopSyncLogs");
   assert.equal(store.get("barcodes/GP-004175")?.location, "laku");
 });
+
+test("executeMutationLogic avoids guessing subType on existing untyped docs, normalizes case, and falls back to LAINNYA", async () => {
+  const { store, dbFloorRef, t } = createMockFirestore({
+    "barcodes/K-100": { barcode: "K-100", category: "KALUNG", detailType: null, location: "barang-display" },
+    "barcodes/K-101": { barcode: "K-101", category: "KALUNG", detailType: "putih", location: "barang-display" },
+    "stocks/barang-display": { KALUNG: { quantity: 4, details: { PUTIH: 1, LAINNYA: 3 } } },
+  });
+
+  await executeMutationLogic(t, dbFloorRef, ["K-100", "K-101"], "laku", "EMI", "Terjual", "barang-display", "", "", false, true);
+
+  assert.equal(store.get("barcodes/K-100")?.detailType ?? null, null);
+  assert.equal(store.get("barcodes/K-101")?.detailType, "PUTIH");
+  assert.equal(store.get("stocks/barang-display")?.KALUNG?.quantity, 2);
+  assert.deepEqual(store.get("stocks/barang-display")?.KALUNG?.details, { PUTIH: 0, LAINNYA: 2 });
+});
+
+test("deleteBarcodesInBatches normalizes lowercase detailType and decrements LAINNYA for untyped barcodes", async () => {
+  const { store, dbFloorRef, t } = createMockFirestore({
+    "barcodes/K-201": { barcode: "K-201", category: "KALUNG", detailType: "putih", location: "posting" },
+    "barcodes/K-202": { barcode: "K-202", category: "KALUNG", detailType: null, location: "posting" },
+    "stocks/posting": { KALUNG: { quantity: 3, details: { PUTIH: 1, LAINNYA: 2 } } },
+  });
+
+  await deleteBarcodesInBatches(async (fn) => fn(t), dbFloorRef, ["K-201", "K-202"], { deletedAtMs: 999 });
+
+  assert.equal(store.get("stocks/posting")?.KALUNG?.quantity, 1);
+  assert.deepEqual(store.get("stocks/posting")?.KALUNG?.details, { PUTIH: 0, LAINNYA: 1 });
+});

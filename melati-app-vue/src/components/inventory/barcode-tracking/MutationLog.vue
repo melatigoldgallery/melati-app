@@ -428,7 +428,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted, computed } from "vue";
+import { ref, onMounted, onUnmounted, computed, watch } from "vue";
 import { collection, query, where, getDocs, orderBy, limit, onSnapshot } from "firebase/firestore";
 import { db } from "@/config/firebase";
 import { useAuthStore } from "@/stores/auth";
@@ -437,7 +437,7 @@ import { Modal } from "bootstrap";
 import BulkDetailModal from "./BulkDetailModal.vue";
 import Swal from "sweetalert2";
 import { revertMutationLog } from "@/services/barcode-service";
-import { formatLocationLabel, subscribeInventorySettings } from "@/services/inventory-setting-service";
+import { formatLocationLabel, getCachedSettings } from "@/services/inventory-setting-service";
 import { verifyInputBaruPassword } from "@/services/inventory-service";
 import {
   catalogRevision,
@@ -453,6 +453,7 @@ import BarcodePhotoPreviewModal from "@/components/inventory/BarcodePhotoPreview
 
 const props = defineProps({
   canViewDetails: { type: Boolean, default: false },
+  cards: { type: Array, default: () => [] },
 });
 
 const auth = useAuthStore();
@@ -797,7 +798,7 @@ async function loadLogs() {
     const q = query(
       collection(db, "floors", auth.activeFloor, "barcodeMutationLogs"),
       orderBy("timestamp", "desc"),
-      limit(500)
+      limit(100)
     );
     
     unsubLogs = onSnapshot(q, (snaps) => {
@@ -838,19 +839,23 @@ async function handleSearch() {
   try {
     const qSingle = query(
       collection(db, "floors", auth.activeFloor, "barcodeMutationLogs"),
-      where("barcode", "==", queryVal)
+      where("barcode", "==", queryVal),
+      limit(50)
     );
     const qBulk = query(
       collection(db, "floors", auth.activeFloor, "barcodeMutationLogs"),
-      where("barcodeIds", "array-contains", queryVal)
+      where("barcodeIds", "array-contains", queryVal),
+      limit(50)
     );
     const qSyncSingle = query(
       collection(db, "floors", auth.activeFloor, "desktopSyncLogs"),
-      where("barcode", "==", queryVal)
+      where("barcode", "==", queryVal),
+      limit(50)
     );
     const qSyncBulk = query(
       collection(db, "floors", auth.activeFloor, "desktopSyncLogs"),
-      where("barcodeIds", "array-contains", queryVal)
+      where("barcodeIds", "array-contains", queryVal),
+      limit(50)
     );
 
     const [snapSingle, snapBulk, snapSyncSingle, snapSyncBulk] = await Promise.all([
@@ -884,33 +889,54 @@ async function handleSearch() {
   }
 }
 
-let unsubSettings = null;
+function applyCardsList(cardsList = []) {
+  activeCards.value = (cardsList || [])
+    .filter((card) => card && card.enabled !== false && card.type !== "computer")
+    .map((card) => (typeof card === "string" ? card : card.id))
+    .filter(Boolean);
+
+  if (activeCards.value.length > 0) {
+    if (!selectedCategory.value || !activeCards.value.includes(selectedCategory.value)) {
+      selectedCategory.value = activeCards.value.includes("KALUNG")
+        ? "KALUNG"
+        : activeCards.value[0];
+    }
+  }
+}
+
+watch(
+  () => props.cards,
+  (cards) => {
+    if (Array.isArray(cards) && cards.length > 0) {
+      applyCardsList(cards);
+    } else {
+      applyCardsList(getCachedSettings(auth.activeFloor)?.cards || []);
+    }
+  },
+  { immediate: true }
+);
+
+watch(
+  () => auth.activeFloor,
+  (next, prev) => {
+    if (!next || next === prev) return;
+    searchQuery.value = "";
+    isSearchMode.value = false;
+    searchedBarcode.value = "";
+    logs.value = [];
+    if (!Array.isArray(props.cards) || props.cards.length === 0) {
+      applyCardsList(getCachedSettings(next)?.cards || []);
+    }
+    loadLogs();
+  }
+);
 
 onMounted(() => {
   loadLogs();
-  
-  unsubSettings = subscribeInventorySettings((settings) => {
-    activeCards.value = (settings.cards || [])
-      .filter(card => card.enabled && card.type !== "computer")
-      .map(card => card.id);
-      
-    if (activeCards.value.length > 0) {
-      if (!selectedCategory.value || !activeCards.value.includes(selectedCategory.value)) {
-        if (activeCards.value.includes("KALUNG")) {
-          selectedCategory.value = "KALUNG";
-        } else {
-          selectedCategory.value = activeCards.value[0];
-        }
-      }
-    }
-  }, (err) => {
-    console.error("Gagal berlangganan pengaturan manajemen stok:", err.message);
-  }, auth.activeFloor);
 });
 
 onUnmounted(() => {
   if (unsubLogs) unsubLogs();
-  if (unsubSettings) unsubSettings();
 });
 
 function clearSearch() {

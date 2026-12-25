@@ -135,6 +135,7 @@ const props = defineProps({
 
 const mutationLogsCache = ref([]);
 const isFetchingLogs = ref(false);
+let lastLogsCacheKey = "";
 
 const filteredHistoryList = computed(() => {
   return (props.historyList || []).filter(h => {
@@ -424,10 +425,16 @@ async function handleShowBulkDetail(h) {
 
 // Watcher to fetch mutation logs from Firestore on history list load
 watch(
-  () => [filteredHistoryList.value, props.activeFloor],
+  () => [filteredHistoryList.value, props.activeFloor, props.mainCat],
   async () => {
+    const cacheKey = `${props.activeFloor}:${props.mainCat}`;
+    if (cacheKey !== lastLogsCacheKey) {
+      mutationLogsCache.value = [];
+      lastLogsCacheKey = cacheKey;
+    }
+
     const list = filteredHistoryList.value;
-    if (!list || !list.length || !props.activeFloor) return;
+    if (!list || !list.length || !props.activeFloor || !props.mainCat) return;
 
     const needFetch = list.some(h => h.barcodes?.length > 0 && (!h.origin || !h.destination));
     if (needFetch && mutationLogsCache.value.length === 0 && !isFetchingLogs.value) {
