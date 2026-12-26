@@ -1,123 +1,99 @@
 <template>
-  <div class="modal fade" id="stockUpdateModal" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog" :class="{ 'modal-md': detailMode !== 'default', 'modal-dialog-centered': true }">
-      <div class="modal-content border-0 shadow-lg rounded-3">
+  <div class="modal fade" id="stockUpdateModal" tabindex="-1" aria-labelledby="stockUpdateModalTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered" :class="detailMode === 'default' ? 'inv-dialog-sm' : 'inv-dialog-md'">
+      <div class="modal-content inv-modal inv-modal-emerald border-0 overflow-hidden">
         <form @submit.prevent="submitForm">
-          <div class="modal-header py-3 bg-success text-white border-0">
-            <h6 class="modal-title fw-bold">
-              <i class="bi bi-pencil-square me-2"></i>
-              Update Display: {{ mainCat }}
-            </h6>
-            <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+          <div class="modal-header text-white border-0 d-flex align-items-center justify-content-between gap-2">
+            <div class="d-flex align-items-center gap-2">
+              <span class="inv-header-badge" aria-hidden="true"><i class="bi bi-pencil-square"></i></span>
+              <h6 id="stockUpdateModalTitle" class="modal-title fw-bold mb-0">
+                Update Display: {{ mainCat }}
+              </h6>
+            </div>
+            <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Tutup"></button>
           </div>
-          <div class="modal-body p-4">
-            <div class="mb-3">
-              <label class="form-label small fw-bold text-secondary">Jenis & Lokasi</label>
-              <input
-                class="form-control form-control-sm border-2 rounded-2 bg-light text-dark fw-semibold"
-                :value="`${mainCat} - ${subLabel}`"
-                readonly
-              />
-            </div>
-
-            <!-- 1. Default Simple Quantity Input -->
-            <div v-if="detailMode === 'default'" class="mb-3">
-              <label class="form-label small fw-bold text-secondary">Jumlah Stok Fisik</label>
-              <input
-                v-model.number="quantity"
-                type="number"
-                min="0"
-                class="form-control form-control-sm border-2 rounded-2"
-                required
-              />
-            </div>
-
-            <!-- 2. Color Breakdown Table -->
-            <div v-else-if="detailMode === 'color'" class="table-responsive mb-3 border rounded-2 bg-white">
-              <table class="table table-sm table-hover align-middle mb-0">
-                <thead class="table-light">
-                  <tr>
-                    <th class="ps-3 text-secondary small fw-semibold">Warna</th>
-                    <th class="text-center text-secondary small fw-semibold" style="width: 120px;">Stok Saat Ini</th>
-                    <th class="pe-3 text-secondary small fw-semibold" style="width: 120px;">Update</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-for="ct in Object.keys(details)" :key="ct">
-                    <td class="ps-3 fw-medium text-dark">{{ colorLabels[ct] || `${ct} (Lainnya)` }}</td>
-                    <td class="text-center text-muted fw-semibold">{{ originalDetails[ct] ?? 0 }}</td>
-                    <td class="pe-3">
-                      <input
-                        v-model.number="details[ct]"
-                        type="number"
-                        min="0"
-                        class="form-control form-control-sm text-center border-2 rounded-2"
-                      />
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-
-            <!-- 3. Hala Breakdown Table -->
-            <div v-else-if="detailMode === 'hala'" class="table-responsive mb-3 border rounded-2 bg-white">
-              <table class="table table-sm table-hover align-middle mb-0">
-                <thead class="table-light">
-                  <tr>
-                    <th class="ps-3 text-secondary small fw-semibold">Jenis Perhiasan</th>
-                    <th class="text-center text-secondary small fw-semibold" style="width: 120px;">Stok Saat Ini</th>
-                    <th class="pe-3 text-secondary small fw-semibold" style="width: 120px;">Update</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-for="ht in Object.keys(details)" :key="ht">
-                    <td class="ps-3 fw-medium text-dark">{{ halaLabels[ht] || `${ht} (Lainnya)` }}</td>
-                    <td class="text-center text-muted fw-semibold">{{ originalDetails[ht] ?? 0 }}</td>
-                    <td class="pe-3">
-                      <input
-                        v-model.number="details[ht]"
-                        type="number"
-                        min="0"
-                        class="form-control form-control-sm text-center border-2 rounded-2"
-                      />
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-
-            <div class="mb-3">
-              <label class="form-label small fw-bold text-secondary">Petugas</label>
-              <select v-model="petugas" class="form-select form-select-sm border-2 rounded-2" required>
-                <option value="">-- Pilih Nama Staff --</option>
-                <option v-for="staff in staffOptions" :key="`staff-${staff}`" :value="staff">
-                  {{ staff }}
-                </option>
-              </select>
-            </div>
-
+          <div class="modal-body inv-modal-body">
             <div class="mb-2">
-              <label class="form-label small fw-bold text-secondary">Keterangan / Catatan</label>
-              <select v-model="keterangan" class="form-select form-select-sm border-2 rounded-2" required>
-                <option value="">-- Pilih Keterangan --</option>
-                <option v-for="opt in keteranganOpts" :key="`keterangan-${opt}`" :value="opt">
-                  {{ opt }}
-                </option>
-              </select>
+              <span class="inv-field-label">Jenis &amp; Lokasi</span>
+              <div class="inv-context-card">
+                <div class="d-flex align-items-center gap-2 min-w-0">
+                  <span class="inv-context-icon" aria-hidden="true"><i class="bi bi-shop-window"></i></span>
+                  <div class="min-w-0">
+                    <div class="fw-bold text-dark text-truncate" style="font-size: 0.85rem;">{{ mainCat }} — {{ subLabel }}</div>
+                    <div class="text-secondary" style="font-size: 0.7rem;">Update manual stok fisik</div>
+                  </div>
+                </div>
+                <span class="inv-context-pill">Restok</span>
+              </div>
+            </div>
+
+            <div v-if="detailMode === 'default'" class="mb-2">
+              <label for="stock-update-qty" class="inv-field-label">Jumlah Stok Fisik</label>
+              <div class="inv-qty-wrap">
+                <input
+                  id="stock-update-qty"
+                  v-model.number="quantity"
+                  type="number"
+                  min="0"
+                  class="form-control inv-control inv-qty-input inv-tabular-num"
+                  required
+                />
+                <span class="inv-qty-unit">pcs</span>
+              </div>
+            </div>
+
+            <div v-else class="mb-2">
+              <span class="inv-field-label">Rincian {{ detailMode === 'color' ? 'Warna' : 'Jenis Perhiasan' }}</span>
+              <div
+                tabindex="0"
+                role="region"
+                aria-label="Tabel rincian stok fisik"
+                class="table-responsive inv-table-card inv-scrollbar"
+                style="max-height: 340px; overflow-y: auto;"
+              >
+                <table class="table inv-table table-hover align-middle mb-0">
+                  <thead>
+                    <tr>
+                      <th scope="col" class="ps-3">{{ detailMode === 'color' ? 'Warna' : 'Jenis Perhiasan' }}</th>
+                      <th scope="col" class="text-center" style="width: 115px;">Stok Kini</th>
+                      <th scope="col" class="pe-3 text-center" style="width: 120px;">Update</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="ct in Object.keys(details)" :key="ct">
+                      <td class="ps-3 fw-semibold text-dark small">
+                        {{ (detailMode === 'color' ? colorLabels[ct] : halaLabels[ct]) || `${ct} (Lainnya)` }}
+                      </td>
+                      <td class="text-center">
+                        <span class="current-qty-pill inv-tabular-num">{{ originalDetails[ct] ?? 0 }}</span>
+                      </td>
+                      <td class="pe-3">
+                        <input
+                          v-model.number="details[ct]"
+                          type="number"
+                          min="0"
+                          class="form-control form-control-sm inv-control text-center fw-bold inv-tabular-num"
+                          :aria-label="`Jumlah ${ct}`"
+                        />
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div>
+              <StaffCombobox v-model="petugas" :staff-options="staffOptions" tone="success" />
             </div>
           </div>
-          <div class="modal-footer py-2 border-0 bg-light-subtle">
-            <button
-              type="button"
-              class="btn btn-secondary btn-sm rounded-pill px-3"
-              data-bs-dismiss="modal"
-              :disabled="saving"
-            >
-              Batal
-            </button>
-            <button class="btn btn-success btn-sm rounded-pill px-4" :disabled="saving">
-              <span class="spinner-border spinner-border-sm me-1" role="status" v-if="saving"></span>
-              Simpan
+          <div class="modal-footer inv-modal-footer bg-white border-0 d-flex align-items-center justify-content-end gap-2">
+            <button type="button" class="inv-cancel-btn" data-bs-dismiss="modal" :disabled="saving">Batal</button>
+            <button type="submit" class="inv-cta-btn" :disabled="saving">
+              <span>{{ saving ? 'Menyimpan...' : 'Simpan Perubahan' }}</span>
+              <span class="inv-cta-orb" aria-hidden="true">
+                <span v-if="saving" class="spinner-border spinner-border-sm" role="status" style="width: 0.85rem; height: 0.85rem;"></span>
+                <i v-else class="bi bi-check2"></i>
+              </span>
             </button>
           </div>
         </form>
@@ -129,6 +105,8 @@
 <script setup>
 import { ref, watch } from "vue";
 import { useAlert } from "@/composables/useAlert";
+import StaffCombobox from "@/components/inventory/StaffCombobox.vue";
+import "@/assets/css/inventory-modals.css";
 
 const props = defineProps({
   mainCat: { type: String, default: "" },
@@ -140,7 +118,6 @@ const props = defineProps({
   colorLabels: { type: Object, default: () => ({}) },
   halaLabels: { type: Object, default: () => ({}) },
   staffOptions: { type: Array, default: () => [] },
-  keteranganOpts: { type: Array, default: () => [] },
   saving: { type: Boolean, default: false },
 });
 
@@ -150,23 +127,20 @@ const { toast } = useAlert();
 const quantity = ref(0);
 const details = ref({});
 const petugas = ref("");
-const keterangan = ref("");
 
-// Reset local states to copy props when a different record is loaded
 watch(
   () => [props.subDoc, props.mainCat, props.quantity, props.originalDetails],
   () => {
     quantity.value = props.quantity;
     details.value = props.originalDetails ? { ...props.originalDetails } : {};
     petugas.value = "";
-    keterangan.value = "";
   },
   { deep: true, immediate: true }
 );
 
 function hasChanges() {
   if (props.detailMode === "default") {
-    return true; // Simple update will be committed as long as form is valid
+    return true;
   }
   return Object.keys(details.value).some((key) => {
     return (parseInt(details.value[key], 10) || 0) !== (parseInt(props.originalDetails?.[key], 10) || 0);
@@ -177,9 +151,6 @@ function submitForm() {
   if (!petugas.value.trim()) {
     return toast("Petugas wajib diisi", "warning");
   }
-  if (!keterangan.value) {
-    return toast("Keterangan wajib dipilih", "warning");
-  }
   if (!hasChanges()) {
     return toast("Tidak ada perubahan data", "warning");
   }
@@ -188,16 +159,19 @@ function submitForm() {
     quantity: quantity.value,
     details: details.value,
     petugas: petugas.value.trim(),
-    keterangan: keterangan.value,
+    keterangan: "Restok",
   });
 }
 </script>
 
 <style scoped>
-.modal-header {
-  background: linear-gradient(135deg, #10b981 0%, #059669 100%) !important;
-}
-.modal-header .btn-close {
-  filter: invert(1);
+.current-qty-pill {
+  display: inline-flex;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  background: #f1f5f9;
+  color: #475569;
 }
 </style>

@@ -554,6 +554,22 @@ export function countBarcodesByLocAndCat(locsMap = {}) {
   return counts;
 }
 
+export function countBarcodeDetailsByLocAndCat(locsMap = {}) {
+  const counts = {};
+  for (const [rawBc, tuple] of Object.entries(locsMap || {})) {
+    if (!Array.isArray(tuple)) continue;
+    const bc = String(rawBc || "").trim();
+    const loc = canonicalizeLocation(tuple[0]).toLowerCase();
+    const cat = String(tuple[1] || "").trim().toUpperCase();
+    if (!bc || !loc || !cat) continue;
+    const dt = tuple[2] ? String(tuple[2]).trim().toUpperCase() : "__NONE__";
+    if (!counts[loc]) counts[loc] = {};
+    if (!counts[loc][cat]) counts[loc][cat] = {};
+    counts[loc][cat][dt] = (counts[loc][cat][dt] || 0) + 1;
+  }
+  return counts;
+}
+
 export function applyRecentDeletedToMaps(locsMap, detailsMap, recentDeleted, sinceMs = 0) {
   if (!recentDeleted || typeof recentDeleted !== "object") {
     return { removedCount: 0, maxDeletedMs: sinceMs };
@@ -590,6 +606,15 @@ export function hasFeatureUserAccess(allowedUsers = [], userRole = "", user = nu
   if (candidates.length === 0) return false;
   const allowed = new Set(allowedUsers.map((u) => String(u || "").trim().toLowerCase()).filter(Boolean));
   return candidates.some((c) => allowed.has(c));
+}
+
+/**
+ * Display uses manual stock edits, so barcode rincian is restricted to username "supervisor".
+ */
+export function isDisplayBarcodeRestricted(location, user = null) {
+  if (canonicalizeLocation(location).toLowerCase() !== "barang-display") return false;
+  const username = String(user?.username || "").trim().toLowerCase();
+  return username !== "supervisor" && user?.uid !== "legacy_supervisor";
 }
 
 /**
@@ -1089,4 +1114,123 @@ export function buildCatalogBreakdown(items = [], category = "", { detailTypeLab
   }
 
   return null;
+}
+
+/**
+ * Build per-subtype (color / jewelry type) physical vs computer stock breakdown for a summary card.
+ */
+export function buildSummaryDetailBreakdown({
+  category = "",
+  detailMode = "default",
+  types = [],
+  labels = {},
+  stockData = {},
+  tableRows = [],
+  barcodeDetailCountsByLocCat = null,
+} = {}) {
+  const cat = String(category || "").trim().toUpperCase();
+  const mode = String(detailMode || "default").trim().toLowerCase();
+  if (!cat || (mode !== "color" && mode !== "hala")) {
+    return { detailMode: mode, rows: [], totalFisik: 0, totalKomputer: 0, totalDiff: 0 };
+  }
+
+  const configuredKeys = (Array.isArray(types) ? types : [])
+    .map((t) => String(t || "").trim().toUpperCase())
+    .filter(Boolean);
+  const configuredSet = new Set(configuredKeys);
+
+  const fisikByKey = Object.create(null);
+  const kompByKey = Object.create(null);
+  let fisikOther = 0;
+  let kompOther = 0;
+
+  const accumulateMap = (sourceMap, targetByKey, addOther) => {
+    for (const [rawDt, rawVal] of Object.entries(sourceMap || {})) {
+      const val = parseInt(rawVal, 10) || 0;
+      if (val <= 0) continue;
+      const dt = String(rawDt || "").trim().toUpperCase();
+      if (dt && dt !== "__NONE__" && configuredSet.has(dt)) {
+        targetByKey[dt] = (targetByKey[dt] || 0) + val;
+      } else {
+        addOther(val);
+      }
+    }
+  };
+
+  for (const row of Array.isArray(tableRows) ? tableRows : []) {
+    const rawKey = String(row?.key || "").trim();
+    if (!rawKey) continue;
+    const locKey = canonicalizeLocation(rawKey).toLowerCase();
+
+    if (locKey !== "barang-display" && barcodeDetailCountsByLocCat) {
+      accumulateMap(barcodeDetailCountsByLocCat[locKey]?.[cat], fisikByKey, (v) => {
+        fisikOther += v;
+      });
+      continue;
+    }
+
+    const item = stockData?.[rawKey]?.[category] || stockData?.[rawKey]?.[cat];
+    if (!item) continue;
+    if (item.details && Object.keys(item.details).length > 0) {
+      accumulateMap(item.details, fisikByKey, (v) => {
+        fisikOther += v;
+      });
+    } else {
+      const qty = parseInt(item.quantity, 10) || 0;
+      if (qty > 0) fisikOther += qty;
+    }
+  }
+
+  const kompItem = stockData?.["stok-komputer"]?.[category] || stockData?.["stok-komputer"]?.[cat];
+  if (kompItem) {
+    const kompQty = parseInt(kompItem.quantity, 10) || 0;
+    if (kompItem.details && Object.keys(kompItem.details).length > 0) {
+      let kompDetailSum = 0;
+      accumulateMap(kompItem.details, kompByKey, (v) => {
+        kompOther += v;
+        kompDetailSum += v;
+      });
+      kompDetailSum += Object.values(kompByKey).reduce((sum, v) => sum + v, 0);
+      if (kompQty > kompDetailSum) {
+        kompOther += kompQty - kompDetailSum;
+      }
+    } else if (kompQty > 0) {
+      kompOther += kompQty;
+    }
+  }
+
+  const rows = configuredKeys.map((key) => {
+    const fisik = fisikByKey[key] || 0;
+    const komputer = kompByKey[key] || 0;
+    return {
+      key,
+      label: labels?.[key] || key,
+      fisik,
+      komputer,
+      diff: fisik - komputer,
+      isOther: false,
+    };
+  });
+
+  if (fisikOther > 0 || kompOther > 0) {
+    rows.push({
+      key: "__LAINNYA__",
+      label: "Lainnya / Tanpa Klasifikasi",
+      fisik: fisikOther,
+      komputer: kompOther,
+      diff: fisikOther - kompOther,
+      isOther: true,
+    });
+  }
+
+  const totalFisik = rows.reduce((sum, r) => sum + r.fisik, 0);
+  const totalKomputer = rows.reduce((sum, r) => sum + r.komputer, 0);
+
+  return {
+    detailMode: mode,
+    rows,
+    totalFisik,
+    totalKomputer,
+    totalDiff: totalFisik - totalKomputer,
+  };
 }

@@ -6,12 +6,18 @@ import {
   canSkipDiscrepancyAutoResolve,
   chunkArray,
   extractSaleStockLines,
+  filterStaffOptions,
   hasMatchingMutasiBarcodeData,
+  isCautionDestinationLocation,
+  isPrimaryDestinationLocation,
   loadCategoryBarcodesWithCountGuard,
+  partitionDestinationLocations,
   planDiscrepancyLakuMoves,
+  resolveDefaultDestinationNote,
   runAutoResolveDiscrepancies,
   runSyncStockCounter,
   shouldSyncMutasiBarcodeDoc,
+  summarizeBarcodeOrigins,
 } from "../src/utils/inventory-ops.js";
 
 const DELETE_MARKER = Symbol("DELETE_FIELD");
@@ -303,4 +309,80 @@ test("mutasi barcode no-op guards and kotak sale extraction helpers behave accur
   );
   assert.equal(postMap.get("AK-01"), 8);
   assert.equal(postMap.get("AK-02"), 5);
+});
+
+test("partitionDestinationLocations separates primary vs other locations and flags caution targets", () => {
+  const rows = [
+    { key: "barang-display", label: "Display", enabled: true },
+    { key: "brankas", label: "Stok Brankas", enabled: true },
+    { key: "posting", label: "Belum Posting", enabled: true },
+    { key: "sudah-posting", label: "Sudah Posting", enabled: true },
+    { key: "barang-rusak", label: "Rusak / Batu Lepas", enabled: true },
+    { key: "manual", label: "Manual", enabled: true },
+    { key: "keep-staf", label: "Keep Staf", enabled: true },
+    { key: "jenis-9", label: "Owner", enabled: true },
+    { key: "kode-bermasalah", label: "Kode Bermasalah", enabled: true },
+    { key: "disabled-loc", label: "Nonaktif", enabled: false },
+  ];
+
+  const { primary, other } = partitionDestinationLocations(rows, true);
+  assert.deepEqual(
+    primary.map((r) => r.key),
+    ["brankas", "posting", "sudah-posting", "barang-display"],
+  );
+  assert.deepEqual(
+    other.map((r) => r.key),
+    ["keep-staf", "jenis-9", "barang-rusak", "kode-bermasalah", "mutasi"],
+  );
+  assert.equal(other.some((r) => r.key === "manual"), false);
+  assert.equal(other.find((r) => r.key === "barang-rusak")?.caution, true);
+  assert.equal(other.find((r) => r.key === "kode-bermasalah")?.caution, true);
+  assert.equal(other.find((r) => r.key === "mutasi")?.caution, true);
+  assert.equal(other.find((r) => r.key === "keep-staf")?.caution, false);
+
+  assert.equal(resolveDefaultDestinationNote("brankas", "Stok Brankas"), "Restok");
+  assert.equal(resolveDefaultDestinationNote("posting", "Belum Posting"), "Restok");
+  assert.equal(resolveDefaultDestinationNote("sudah-posting", "Sudah Posting"), "Sudah Posting");
+  assert.equal(resolveDefaultDestinationNote("barang-display", "Display"), "Dipajang");
+  assert.equal(resolveDefaultDestinationNote("barang-rusak", "Rusak / Batu Lepas"), "Rusak / Batu Lepas");
+  assert.equal(resolveDefaultDestinationNote("admin", "Admin"), "Wishlist Customer");
+  assert.equal(resolveDefaultDestinationNote("dp", "DP"), "Wishlist Customer");
+  assert.equal(resolveDefaultDestinationNote("keep-staf", "Keep Staf"), "Keep Staf");
+  assert.equal(resolveDefaultDestinationNote("jenis-9", "Owner"), "Owner / Contoh Custom");
+  assert.equal(resolveDefaultDestinationNote("kode-bermasalah", "Kode Bermasalah"), "Kode Bermasalah");
+  assert.equal(resolveDefaultDestinationNote("mutasi", "Mutasi"), "Mutasi");
+  assert.equal(resolveDefaultDestinationNote("lainnya", "Lainnya"), "Lainnya");
+
+  assert.equal(isPrimaryDestinationLocation("display"), true);
+  assert.equal(isPrimaryDestinationLocation("belum-posting"), true);
+  assert.equal(isPrimaryDestinationLocation("rusak"), false);
+  assert.equal(isCautionDestinationLocation("barang-rusak", "Rusak / Batu Lepas"), true);
+  assert.equal(isCautionDestinationLocation("dp", "DP"), false);
+
+  assert.deepEqual(
+    summarizeBarcodeOrigins(
+      [
+        { exists: true, location: "belum-posting" },
+        { exists: true, location: "posting" },
+        { exists: true, location: "brankas" },
+        { exists: false },
+      ],
+      true,
+    ),
+    [
+      { key: "posting", count: 2 },
+      { key: "brankas", count: 1 },
+      { key: "sistem_baru", count: 1 },
+    ],
+  );
+
+  assert.deepEqual(
+    filterStaffOptions(["Halimah", "Alim", "Salim", "Budi"], "alim"),
+    ["Alim", "Halimah", "Salim"],
+  );
+  assert.deepEqual(
+    filterStaffOptions(["Alimuddin", "Halimah"], "ALIM"),
+    ["Alimuddin", "Halimah"],
+  );
+  assert.deepEqual(filterStaffOptions(["Budi", "Ani"], ""), ["Budi", "Ani"]);
 });

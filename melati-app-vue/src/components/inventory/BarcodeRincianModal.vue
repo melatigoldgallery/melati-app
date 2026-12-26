@@ -1,47 +1,66 @@
 <template>
   <div class="modal fade" id="barcodeRincianModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered modal-xl">
-      <div class="modal-content border-0 shadow-lg rounded-4 overflow-hidden">
-        <div class="modal-header py-3 bg-primary text-white border-0 d-flex align-items-center justify-content-between gap-2">
+      <div class="modal-content rincian-modal-content border-0 overflow-hidden">
+        <div class="modal-header py-3 px-4 bg-primary text-white border-0 d-flex align-items-center justify-content-between gap-2">
           <div class="d-flex align-items-center flex-wrap gap-2">
+            <span class="modal-header-icon-badge" aria-hidden="true"><i class="bi bi-qr-code-scan"></i></span>
             <h6 class="modal-title fw-bold mb-0">
-              <i class="bi bi-qr-code-scan me-2"></i>
               Rincian Barcode: {{ mainCat }} - {{ locationLabel }}
             </h6>
-            <span
-              v-if="stockMismatchNote"
-              class="badge bg-white bg-opacity-25 text-white border border-white border-opacity-25 rounded-pill fw-semibold"
-              style="font-size: 0.72rem;"
-            >
+            <span v-if="stockMismatchNote" class="header-mismatch-pill">
               {{ stockMismatchNote }}
             </span>
           </div>
-          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Tutup"></button>
         </div>
-        <div class="modal-body p-4 bg-light-subtle" style="min-height: 460px;">
-          <!-- Sub-tabs based on color / hala types + Tab Semua -->
-          <ul v-if="modalTabs.length > 0" class="nav nav-pills mb-3 justify-content-center scrollable-pills modal-pills">
-            <li v-for="tab in modalTabs" :key="tab.key" class="nav-item">
-              <button
-                class="nav-link btn-sm py-1 px-3 me-2 rounded-pill fw-semibold d-flex align-items-center gap-1 border-0"
-                :class="getTabClass(tab.key)"
-                :style="getTabStyle(tab.key)"
-                @click="selectModalTab(tab.key)"
+        <div class="modal-body p-4 rincian-modal-body" style="min-height: 460px;">
+          <div
+            v-if="isDisplayRestricted"
+            class="d-flex align-items-center justify-content-center"
+            style="min-height: 380px;"
+          >
+            <div class="rincian-surface-card text-center p-4 p-md-5" style="max-width: 520px;">
+              <div
+                class="d-inline-flex align-items-center justify-content-center rounded-circle bg-warning-subtle text-warning-emphasis mb-3"
+                style="width: 56px; height: 56px;"
               >
-                {{ tab.label }}
-                <span 
-                  class="badge ms-1" 
-                  :class="getTabBadgeClass(tab.key)"
-                  :style="getTabBadgeStyle(tab.key)"
+                <i class="bi bi-info-circle-fill fs-3"></i>
+              </div>
+              <h6 class="fw-bold text-dark mb-2">Rincian Barcode Display Tidak Ditampilkan</h6>
+              <p class="text-secondary small mb-0 lh-base">
+                Lokasi Display menggunakan metode update stok manual, sehingga rincian barcode tidak ditampilkan agar tidak menimbulkan perbedaan dengan jumlah stok di tabel.
+              </p>
+            </div>
+          </div>
+
+          <template v-else>
+          <!-- Sub-tabs based on color / hala types + Tab Semua -->
+          <div v-if="modalTabs.length > 0" class="d-flex justify-content-center mb-3">
+            <ul class="nav nav-pills scrollable-pills modal-pills">
+              <li v-for="tab in modalTabs" :key="tab.key" class="nav-item">
+                <button
+                  type="button"
+                  class="nav-link btn-sm py-1 px-3 rounded-pill fw-semibold d-flex align-items-center gap-1 border-0"
+                  :class="getTabClass(tab.key)"
+                  :style="getTabStyle(tab.key)"
+                  @click="selectModalTab(tab.key)"
                 >
-                  {{ getTabItemCount(tab.key) }}
-                </span>
-              </button>
-            </li>
-          </ul>
+                  {{ tab.label }}
+                  <span 
+                    class="badge ms-1 tabular-num" 
+                    :class="getTabBadgeClass(tab.key)"
+                    :style="getTabBadgeStyle(tab.key)"
+                  >
+                    {{ getTabItemCount(tab.key) }}
+                  </span>
+                </button>
+              </li>
+            </ul>
+          </div>
 
           <!-- Diagnostic Alert Banner for Cross-Category Search -->
-          <div v-if="crossSearchFeedback" class="alert py-2.5 px-3 mb-3 border-0 rounded-3 shadow-xs d-flex align-items-center justify-content-between gap-2" :class="crossSearchFeedback.found ? 'alert-info' : 'alert-warning'">
+          <div v-if="crossSearchFeedback" class="alert py-2.5 px-3 mb-3 border-0 rounded-3 d-flex align-items-center justify-content-between gap-2" :class="crossSearchFeedback.found ? 'alert-info' : 'alert-warning'">
             <div class="d-flex align-items-center gap-2 small">
               <i class="fs-5" :class="crossSearchFeedback.found ? 'bi bi-info-circle-fill text-primary' : 'bi bi-exclamation-triangle-fill text-warning'"></i>
               <div>
@@ -62,7 +81,8 @@
                 <div class="d-flex align-items-center gap-2 flex-wrap">
                   <!-- Copy active tab / view -->
                   <button 
-                    class="btn btn-secondary btn-sm rounded-pill px-3 py-1.5 d-flex align-items-center gap-2 shadow-sm transition-all hover-btn-scale"
+                    type="button"
+                    class="rincian-pill-btn pill-neutral"
                     @click="copyAllBarcodes"
                     :disabled="copyingAll || copyingCategory || currentTabBarcodes.length === 0"
                     :title="`Salin barcode ${activeTabLabel}`"
@@ -75,7 +95,8 @@
                   <!-- Copy all colors of this main category -->
                   <button 
                     v-if="modalTabs.length > 0 && activeModalTab !== 'SEMUA'"
-                    class="btn btn-outline-primary btn-sm rounded-pill px-3 py-1.5 d-flex align-items-center gap-2 shadow-sm transition-all hover-btn-scale"
+                    type="button"
+                    class="rincian-pill-btn pill-indigo"
                     @click="copyAllCategoryBarcodes"
                     :disabled="copyingCategory || copyingAll || categoryBarcodes.length === 0"
                     :title="`Salin seluruh barcode ${mainCat}`"
@@ -89,7 +110,7 @@
                   <button
                     v-if="canSyncStock"
                     type="button"
-                    class="btn btn-success btn-sm rounded-pill px-2.5 py-1 d-inline-flex align-items-center gap-1 shadow-xs hover-btn-scale"
+                    class="rincian-pill-btn pill-emerald"
                     @click="handleSyncStockToTable"
                     :disabled="syncingStock || loadingBarcodes"
                     title="Sinkronkan angka kolom jumlah tabel stok dengan total barcode fisik riil"
@@ -103,7 +124,7 @@
                   <button
                     v-if="isSupervisor"
                     type="button"
-                    class="btn btn-outline-secondary btn-sm rounded-pill px-2.5 py-1 d-inline-flex align-items-center gap-1 shadow-xs hover-btn-scale"
+                    class="rincian-pill-btn pill-ghost"
                     @click="loadCategoryBarcodes(true)"
                     :disabled="loadingBarcodes || syncingStock"
                     title="Muat daftar barcode langsung dari server Firestore (bypass cache indeks)"
@@ -114,23 +135,23 @@
                   </button>
                 </div>
                 <div>
-                  <form @submit.prevent="handleBarcodeSearch" class="d-flex gap-1 align-items-center">
-                    <div class="input-group input-group-sm rounded-pill overflow-hidden border shadow-sm search-input-group" style="max-width: 280px; background: white;">
-                      <span class="input-group-text bg-white text-muted border-0 pe-1 ps-2">
-                        <i class="bi bi-search" style="font-size: 0.85rem;"></i>
+                  <form @submit.prevent="handleBarcodeSearch" class="d-flex gap-1.5 align-items-center">
+                    <div class="input-group input-group-sm rincian-search-box" style="max-width: 280px;">
+                      <span class="input-group-text bg-transparent text-muted border-0 pe-1 ps-3">
+                        <i class="bi bi-search" style="font-size: 0.82rem;"></i>
                       </span>
                       <input 
                         v-model="barcodeSearchQuery" 
                         type="text" 
-                        class="form-control border-0 ps-1 py-1" 
+                        class="form-control border-0 bg-transparent ps-1 py-1.5" 
                         :placeholder="canViewCatalogDetails ? 'Cari barcode, nama, berat, kadar, size...' : 'Cari barcode...'" 
-                        style="font-size: 0.85rem;"
+                        style="font-size: 0.83rem;"
                       />
                       <button v-if="barcodeSearchQuery" type="button" class="btn btn-link btn-xs p-1 text-secondary bg-transparent border-0 d-inline-flex align-items-center justify-content-center hover-primary" @click="clearBarcodeSearch" style="width: 26px;">
                         <i class="bi bi-x fs-6"></i>
                       </button>
                     </div>
-                    <button type="submit" class="btn btn-sm btn-primary rounded-pill px-3 py-1.5 d-flex align-items-center gap-1 shadow-sm transition-all hover-btn-scale" style="font-size: 0.85rem;" :disabled="searchingGlobal">
+                    <button type="submit" class="rincian-search-submit" :disabled="searchingGlobal">
                       <span v-if="searchingGlobal" class="spinner-border spinner-border-sm" role="status"></span>
                       <span v-else>Cari</span>
                     </button>
@@ -139,71 +160,71 @@
               </div>
 
               <!-- Barcodes empty list -->
-              <div v-if="categoryBarcodes.length === 0" class="text-center py-5 border border-dashed rounded-4 bg-white shadow-sm">
+              <div v-if="categoryBarcodes.length === 0" class="rincian-empty-card text-center py-5">
                 <i class="bi bi-inbox fs-2 d-block mb-2 text-muted"></i>
                 <p class="text-secondary small mb-0">Tidak ada barcode terdaftar untuk kategori <strong>{{ mainCat }}</strong> di lokasi ini.</p>
               </div>
 
               <!-- Barcodes empty tab list -->
-              <div v-else-if="currentTabBarcodes.length === 0 && !barcodeSearchQuery" class="text-center py-5 border border-dashed rounded-4 bg-white shadow-sm">
+              <div v-else-if="currentTabBarcodes.length === 0 && !barcodeSearchQuery" class="rincian-empty-card text-center py-5">
                 <i class="bi bi-tag fs-2 d-block mb-2 text-muted"></i>
                 <p class="text-secondary small mb-1">Tidak ada barcode {{ mainCat }} untuk warna/jenis <strong>{{ activeTabLabel }}</strong>.</p>
                 <small class="text-muted">Silakan pilih tab warna/jenis lain di atas.</small>
               </div>
 
               <!-- Barcodes empty search result -->
-              <div v-else-if="filteredBarcodes.length === 0" class="text-center py-5 border border-dashed rounded-4 bg-white shadow-sm">
+              <div v-else-if="filteredBarcodes.length === 0" class="rincian-empty-card text-center py-5">
                 <i class="bi bi-search fs-2 d-block mb-2 text-muted"></i>
                 <p class="text-secondary small mb-1">Barcode "<strong>{{ barcodeSearchQuery }}</strong>" tidak ditemukan di kategori {{ mainCat }}.</p>
-                <div class="d-flex justify-content-center gap-2 mt-2">
-                  <button type="button" class="btn btn-sm btn-outline-primary rounded-pill px-3 py-1" @click="handleBarcodeSearch" :disabled="searchingGlobal">
+                <div class="d-flex justify-content-center gap-2 mt-3">
+                  <button type="button" class="rincian-pill-btn pill-indigo" @click="handleBarcodeSearch" :disabled="searchingGlobal">
                     <span v-if="searchingGlobal" class="spinner-border spinner-border-sm me-1" role="status"></span>
-                    <i v-else class="bi bi-globe me-1"></i> Periksa di Seluruh Database
+                    <i v-else class="bi bi-globe"></i> Periksa di Seluruh Database
                   </button>
-                  <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill px-3 py-1" @click="clearBarcodeSearch">
-                    <i class="bi bi-x-circle me-1"></i> Reset
+                  <button type="button" class="rincian-pill-btn pill-ghost" @click="clearBarcodeSearch">
+                    <i class="bi bi-x-circle"></i> Reset
                   </button>
                 </div>
               </div>
 
               <!-- Barcodes list table -->
               <div v-else>
-                <div class="table-responsive border border-light rounded-4 shadow-sm bg-white custom-scrollbar" style="max-height: 350px; overflow-y: auto;">
-                  <table class="table table-hover align-middle mb-0">
-                    <thead class="table-light border-bottom">
+                <div class="table-responsive rincian-table-card custom-scrollbar" style="max-height: 360px; overflow-y: auto;">
+                  <table class="table rincian-table table-hover align-middle mb-0">
+                    <thead>
                       <tr>
-                        <th class="ps-3 text-secondary fw-semibold small" style="width: 56px;">No</th>
-                        <th v-if="canViewCatalogDetails" class="text-secondary fw-semibold small text-center" style="width: 64px;">Foto</th>
-                        <th class="text-secondary fw-semibold small">Barcode</th>
-                        <th v-if="canViewCatalogDetails" class="text-secondary fw-semibold small">Nama Barang</th>
-                        <th v-if="canViewCatalogDetails" class="text-secondary fw-semibold small text-end">Berat</th>
-                        <th v-if="canViewCatalogDetails" class="text-secondary fw-semibold small text-end">Kadar</th>
-                        <th v-if="canViewCatalogDetails" class="text-secondary fw-semibold small">Size</th>
-                        <th v-if="modalTabs.length > 0" class="text-secondary fw-semibold small" style="width: 130px;">Sub-Kategori</th>
-                        <th class="pe-3 text-secondary fw-semibold small">Terakhir Update</th>
+                        <th class="ps-3" style="width: 56px;">No</th>
+                        <th v-if="canViewCatalogDetails" class="text-center" style="width: 64px;">Foto</th>
+                        <th>Barcode</th>
+                        <th v-if="canViewCatalogDetails">Nama Barang</th>
+                        <th v-if="canViewCatalogDetails" class="text-end">Berat</th>
+                        <th v-if="canViewCatalogDetails" class="text-end">Kadar</th>
+                        <th v-if="canViewCatalogDetails">Size</th>
+                        <th v-if="modalTabs.length > 0" style="width: 130px;">Sub-Kategori</th>
+                        <th class="pe-3">Terakhir Update</th>
                       </tr>
                     </thead>
                     <tbody>
                       <tr
                         v-for="(b, idx) in enrichedPaginatedBarcodes"
                         :key="b.id || b.barcode"
-                        class="barcode-row transition-all"
+                        class="barcode-row"
                         :style="canViewCatalogDetails ? 'cursor: pointer;' : ''"
                         @click="canViewCatalogDetails && openPhotoPreview(b)"
                       >
-                        <td class="ps-3 text-muted small">{{ (currentPage - 1) * pageSize + idx + 1 }}</td>
+                        <td class="ps-3 text-muted small tabular-num">{{ (currentPage - 1) * pageSize + idx + 1 }}</td>
                         <td v-if="canViewCatalogDetails" class="text-center">
                           <img
                             v-if="b.photoUrl && !brokenPhotos[b.barcode]"
                             :src="b.photoUrl"
                             :alt="b.detail.n || b.barcode"
                             loading="lazy"
-                            class="rounded border modal-thumb"
+                            class="modal-thumb"
                             @error="brokenPhotos[b.barcode] = true"
                           />
                           <div
                             v-else
-                            class="modal-thumb-placeholder rounded border bg-light text-muted d-inline-flex align-items-center justify-content-center"
+                            class="modal-thumb-placeholder bg-light text-muted d-inline-flex align-items-center justify-content-center"
                             :title="b.isInactive ? 'Foto disembunyikan' : 'Tanpa Foto'"
                           >
                             <i class="bi bi-image"></i>
@@ -219,7 +240,7 @@
                             </span>
                             <button 
                               type="button"
-                              class="btn btn-link btn-xs p-1 text-secondary hover-primary border-0 bg-transparent rounded-circle d-inline-flex align-items-center justify-content-center transition-all hover-bg-light"
+                              class="btn btn-link btn-xs p-1 text-secondary hover-primary border-0 bg-transparent rounded-circle d-inline-flex align-items-center justify-content-center hover-bg-light"
                               @click.stop="copySingleBarcode(b.barcode, (currentPage - 1) * pageSize + idx)"
                               title="Salin Barcode"
                               style="width: 26px; height: 26px;"
@@ -234,15 +255,15 @@
                             Menunggu sync detail desktop
                           </small>
                         </td>
-                        <td v-if="canViewCatalogDetails" class="text-end small fw-semibold text-nowrap">{{ formatWeight(b.detail.b) }}</td>
-                        <td v-if="canViewCatalogDetails" class="text-end small fw-semibold text-nowrap">{{ formatKadar(b.detail.k) }}</td>
+                        <td v-if="canViewCatalogDetails" class="text-end small fw-semibold text-nowrap tabular-num">{{ formatWeight(b.detail.b) }}</td>
+                        <td v-if="canViewCatalogDetails" class="text-end small fw-semibold text-nowrap tabular-num">{{ formatKadar(b.detail.k) }}</td>
                         <td v-if="canViewCatalogDetails" class="small">{{ b.detail.s || "-" }}</td>
                         <td v-if="modalTabs.length > 0">
-                          <span class="badge bg-light text-dark border px-2 py-1 small fw-semibold">
+                          <span class="subcat-pill">
                             {{ getDetailTypeLabel(b.detailType) }}
                           </span>
                         </td>
-                        <td class="pe-3 text-muted small text-nowrap">
+                        <td class="pe-3 text-muted small text-nowrap tabular-num">
                           <span class="d-inline-flex align-items-center gap-1.5">
                             <i class="bi bi-clock text-secondary opacity-75"></i>
                             {{ formatDate(b.lastUpdated) }}
@@ -254,14 +275,13 @@
                 </div>
 
                 <!-- Pagination Toolbar -->
-                <div class="d-flex justify-content-between align-items-center mt-3 pt-3 border-top border-light flex-wrap gap-2">
+                <div class="d-flex justify-content-between align-items-center mt-3 pt-3 rincian-pagination-bar flex-wrap gap-2">
                   <div class="d-flex align-items-center gap-2 flex-wrap">
                     <div class="d-flex align-items-center gap-1.5 small text-secondary">
                       <select 
                         v-model.number="pageSize" 
                         @change="handlePageSizeChange"
-                        class="form-select form-select-sm rounded-pill py-1 px-2.5 bg-white border shadow-xs" 
-                        style="width: auto; font-size: 0.8rem; cursor: pointer;"
+                        class="form-select form-select-sm rincian-size-select"
                       >
                         <option :value="15">15</option>
                         <option :value="25">25</option>
@@ -270,7 +290,7 @@
                       </select>
                     </div>
 
-                    <span class="text-secondary small ps-sm-2 border-start border-secondary-subtle">
+                    <span class="text-secondary small ps-sm-2 border-start border-secondary-subtle tabular-num">
                       Menampilkan <strong class="text-dark">{{ rangeStart }}</strong> - <strong class="text-dark">{{ rangeEnd }}</strong> dari <strong class="text-dark">{{ totalFilteredCount }}</strong> barcode
                     </span>
                   </div>
@@ -311,7 +331,7 @@
                         <button 
                           v-else 
                           type="button"
-                          class="page-link rounded-pill px-2.5 py-1 d-flex align-items-center justify-content-center fw-semibold" 
+                          class="page-link rounded-pill px-2.5 py-1 d-flex align-items-center justify-content-center fw-semibold tabular-num" 
                           @click="goToPage(page)"
                           style="min-width: 30px; height: 30px; font-size: 0.8rem;"
                         >
@@ -348,10 +368,11 @@
               </div>
             </div>
           </div>
+          </template>
         </div>
       </div>
     </div>
-    <BarcodePhotoPreviewModal v-if="canViewCatalogDetails" :item="previewItem" @close="previewItem = null" />
+    <BarcodePhotoPreviewModal v-if="canViewCatalogDetails && !isDisplayRestricted" :item="previewItem" @close="previewItem = null" />
   </div>
 </template>
 
@@ -397,6 +418,7 @@ import {
   canonicalizeLocation,
   formatKadar,
   formatWeight,
+  isDisplayBarcodeRestricted,
   matchesRincianSearch,
   normalizeDetailRecord,
   toMillisSafe,
@@ -431,6 +453,8 @@ const currentIdentity = computed(() => ({
 const isSupervisor = computed(() => (
   currentIdentity.value.role === "supervisor" || currentIdentity.value.username === "supervisor"
 ));
+
+const isDisplayRestricted = computed(() => isDisplayBarcodeRestricted(props.location, auth.user));
 
 const canViewCatalogDetails = computed(() => props.canViewDetails || isSupervisor.value);
 
@@ -479,7 +503,7 @@ function getStockSnapshotForTarget(cat = props.mainCat, loc = props.location) {
 }
 
 const stockMismatchNote = computed(() => {
-  if (loadingBarcodes.value || !props.mainCat || !props.location) return "";
+  if (isDisplayRestricted.value || loadingBarcodes.value || !props.mainCat || !props.location) return "";
   const { canonicalLoc, stockQty } = getStockSnapshotForTarget();
   if (canonicalLoc !== "barang-display" && stockQty === null) return "";
   if (stockQty === null || categoryBarcodes.value.length === stockQty) return "";
@@ -842,8 +866,10 @@ async function loadCategoryBarcodes(force = false) {
   const cat = props.mainCat;
   const loc = props.location;
 
-  if (!cat || !loc) {
+  if (!cat || !loc || isDisplayRestricted.value) {
     categoryBarcodes.value = [];
+    crossSearchFeedback.value = null;
+    previewItem.value = null;
     return;
   }
 
@@ -892,6 +918,7 @@ async function loadCategoryBarcodes(force = false) {
 }
 
 async function handleBarcodeSearch() {
+  if (isDisplayRestricted.value) return;
   currentPage.value = 1;
   crossSearchFeedback.value = null;
 
@@ -1133,7 +1160,7 @@ function copySingleBarcode(code, index) {
 }
 
 function openPhotoPreview(b) {
-  if (!canViewCatalogDetails.value) return;
+  if (isDisplayRestricted.value || !canViewCatalogDetails.value) return;
   previewItem.value = {
     barcode: b.barcode,
     category: b.category || props.mainCat,
@@ -1146,7 +1173,7 @@ function openPhotoPreview(b) {
 }
 
 function handleModalShown() {
-  if (!props.activeFloor || !props.location || !props.mainCat) return;
+  if (isDisplayRestricted.value || !props.activeFloor || !props.location || !props.mainCat) return;
   if (loadingBarcodes.value || Date.now() - lastWatchLoadAt < 1000) return;
   loadCategoryBarcodes(false);
 }
@@ -1162,8 +1189,8 @@ onUnmounted(() => {
 });
 
 watch(
-  () => [props.location, props.mainCat],
-  () => {
+  () => [props.location, props.mainCat, isDisplayRestricted.value],
+  ([loc, cat, restricted]) => {
     barcodeSearchQuery.value = "";
     crossSearchFeedback.value = null;
     currentPage.value = 1;
@@ -1172,7 +1199,7 @@ watch(
     previewItem.value = null;
     Object.keys(brokenPhotos).forEach((k) => delete brokenPhotos[k]);
 
-    if (props.location && props.mainCat) {
+    if (loc && cat && !restricted) {
       lastWatchLoadAt = Date.now();
       loadCategoryBarcodes(false);
     }
@@ -1182,149 +1209,136 @@ watch(
 </script>
 
 <style scoped>
-.modal-thumb {
-  width: 42px;
-  height: 42px;
-  object-fit: cover;
-  background-color: #f8fafc;
+.rincian-modal-content {
+  --ease: cubic-bezier(0.32, 0.72, 0, 1);
+  font-family: "Plus Jakarta Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  border-radius: 1.35rem;
+  box-shadow: 0 24px 60px -16px rgba(15, 23, 42, 0.22);
 }
+.modal-dialog { will-change: transform; backface-visibility: hidden; }
+.modal-header { background: linear-gradient(135deg, #3f37c9, #4361ee) !important; color: #fff; }
+.modal-header .btn-close { filter: invert(1); }
+.modal-header-icon-badge {
+  width: 32px; height: 32px; border-radius: 10px;
+  background: rgba(255, 255, 255, 0.16);
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.header-mismatch-pill {
+  padding: 3px 10px; border-radius: 999px; font-size: 0.72rem; font-weight: 600;
+  background: rgba(255, 255, 255, 0.16); border: 1px solid rgba(255, 255, 255, 0.22); color: #fff;
+}
+.rincian-modal-body { background: #f8fafc; }
+.tabular-num { font-variant-numeric: tabular-nums; }
+.monospace { font-family: var(--bs-font-monospace), monospace; }
+
+.rincian-surface-card,
+.rincian-table-card {
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  border-radius: 1rem;
+  box-shadow: 0 2px 8px -4px rgba(15, 23, 42, 0.06);
+}
+.rincian-empty-card {
+  background: #ffffff;
+  border: 1px dashed rgba(15, 23, 42, 0.14);
+  border-radius: 1rem;
+}
+
+.modal-thumb,
 .modal-thumb-placeholder {
-  width: 42px;
-  height: 42px;
-  font-size: 1rem;
+  width: 40px; height: 40px; border-radius: 8px;
+  border: 1px solid rgba(15, 23, 42, 0.08);
 }
-.modal-header {
-  background: linear-gradient(135deg, #5966e0 0%, #4c63d2 100%) !important;
-  color: #fff;
-}
-.modal-dialog {
-  will-change: transform;
-  backface-visibility: hidden;
-}
-.modal-header .btn-close {
-  filter: invert(1);
-}
-.monospace {
-  font-family: var(--bs-font-monospace), monospace;
-}
+.modal-thumb { object-fit: cover; background: #f8fafc; }
+.modal-thumb-placeholder { font-size: 0.95rem; }
+
+/* Sub-tabs Tray */
 .scrollable-pills {
-  display: flex;
-  flex-wrap: nowrap !important;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-  padding-bottom: 5px;
-  width: 100%;
+  display: flex; flex-wrap: nowrap !important; overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%;
 }
-.scrollable-pills::-webkit-scrollbar {
-  height: 4px;
-}
-.scrollable-pills::-webkit-scrollbar-thumb {
-  background-color: rgba(0, 0, 0, 0.12);
-  border-radius: 4px;
-}
-.scrollable-pills::-webkit-scrollbar-track {
-  background: transparent;
-}
+.scrollable-pills::-webkit-scrollbar { height: 4px; }
+.scrollable-pills::-webkit-scrollbar-thumb { background: rgba(15, 23, 42, 0.12); border-radius: 4px; }
 .modal-pills {
-  gap: 4px;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.08);
-  padding-bottom: 12px;
-  width: 100%;
+  gap: 4px; padding: 4px;
+  background: rgba(15, 23, 42, 0.04); border: 1px solid rgba(15, 23, 42, 0.05); border-radius: 999px;
 }
 .modal-pills .nav-link {
-  font-size: 0.8rem;
-  padding: 6px 14px;
-  white-space: nowrap;
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
-  border-radius: 50rem !important;
+  font-size: 0.8rem; padding: 6px 13px; white-space: nowrap;
+  transition: transform 0.28s var(--ease), background-color 0.28s var(--ease), box-shadow 0.28s var(--ease);
 }
-.modal-pills .nav-link .badge {
-  font-size: 0.72rem;
-  padding: 2.5px 5.5px;
-  border-radius: 50rem;
-  transition: all 0.25s ease;
+.modal-pills .nav-link .badge { font-size: 0.7rem; padding: 2px 6px; border-radius: 999px; }
+.modal-pills .nav-link.active { box-shadow: 0 2px 6px -2px rgba(15, 23, 42, 0.14) !important; }
+
+/* Soft-Tinted Toolbar Pills */
+.rincian-pill-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  border: 0; border-radius: 999px; padding: 6px 13px;
+  font-size: 0.8rem; font-weight: 700; cursor: pointer;
+  transition: transform 0.28s var(--ease), background-color 0.28s var(--ease), opacity 0.2s var(--ease);
 }
-.modal-pills .nav-link.active {
-  box-shadow: 0 4px 12px rgba(13, 110, 253, 0.25) !important;
+.rincian-pill-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.rincian-pill-btn:not(:disabled):active { transform: scale(0.97); }
+.pill-neutral { background: rgba(15, 23, 42, 0.07); color: #1e293b; }
+.pill-neutral:not(:disabled):hover { background: rgba(15, 23, 42, 0.12); }
+.pill-indigo { background: rgba(67, 97, 238, 0.1); color: #3f37c9; }
+.pill-indigo:not(:disabled):hover { background: rgba(67, 97, 238, 0.17); }
+.pill-emerald { background: rgba(16, 185, 129, 0.12); color: #047857; }
+.pill-emerald:not(:disabled):hover { background: rgba(16, 185, 129, 0.2); }
+.pill-ghost { background: #ffffff; color: #475569; border: 1px solid rgba(15, 23, 42, 0.1); }
+.pill-ghost:not(:disabled):hover { background: #f1f5f9; color: #0f172a; }
+
+/* Search Bar */
+.rincian-search-box {
+  background: #ffffff; border: 1px solid rgba(15, 23, 42, 0.1); border-radius: 999px; overflow: hidden;
+  transition: border-color 0.28s var(--ease), box-shadow 0.28s var(--ease);
 }
-.barcode-row {
-  transition: background-color 0.15s ease;
+.rincian-search-box:focus-within { border-color: rgba(67, 97, 238, 0.6); box-shadow: 0 0 0 2px rgba(67, 97, 238, 0.12); }
+.rincian-search-box .form-control:focus { box-shadow: none !important; }
+.rincian-search-submit {
+  border: 0; border-radius: 999px; padding: 6px 14px; font-size: 0.82rem; font-weight: 700; color: #ffffff;
+  background: linear-gradient(135deg, #3f37c9, #4361ee); cursor: pointer;
+  transition: transform 0.28s var(--ease), opacity 0.2s var(--ease);
 }
-.barcode-row:hover {
-  background-color: rgba(13, 110, 253, 0.03) !important;
+.rincian-search-submit:not(:disabled):active { transform: scale(0.97); }
+.rincian-search-submit:disabled { opacity: 0.55; cursor: not-allowed; }
+
+/* Table Styling */
+.rincian-table thead th {
+  font-size: 0.72rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase;
+  color: #64748b; background: #f8fafc; border-bottom: 1px solid rgba(15, 23, 42, 0.06);
+  padding-top: 10px; padding-bottom: 10px; position: sticky; top: 0; z-index: 2;
 }
-.hover-primary {
-  transition: all 0.15s ease;
+.rincian-table tbody td { border-bottom: 1px solid rgba(15, 23, 42, 0.045); }
+.barcode-row { transition: background-color 0.2s var(--ease); }
+.barcode-row:hover { background-color: rgba(67, 97, 238, 0.03) !important; }
+.subcat-pill {
+  display: inline-flex; padding: 2px 8px; border-radius: 999px;
+  font-size: 0.74rem; font-weight: 700; background: #f1f5f9; color: #334155;
 }
-.hover-primary:hover {
-  color: #0d6efd !important;
-}
-.hover-bg-light {
-  transition: background-color 0.15s ease;
-}
-.hover-bg-light:hover {
-  background-color: #f1f3f5 !important;
-}
-.hover-btn-scale {
-  transition: all 0.2s ease;
-}
-.hover-btn-scale:hover:not(:disabled) {
-  transform: translateY(-1px);
-  box-shadow: 0 4px 10px rgba(13, 110, 253, 0.15) !important;
-}
-.custom-scrollbar::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-.custom-scrollbar::-webkit-scrollbar-track {
-  background: transparent;
-}
-.custom-scrollbar::-webkit-scrollbar-thumb {
-  background: rgba(100, 116, 139, 0.25);
-  border-radius: 4px;
-}
-.custom-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: rgba(100, 116, 139, 0.45);
-}
-.search-input-group {
-  transition: border-color 0.15s ease-in-out, box-shadow 0.15s ease-in-out;
-}
-.search-input-group:focus-within {
-  border-color: #86b7fe !important;
-  box-shadow: 0 0 0 0.25rem rgba(13, 110, 253, 0.25) !important;
-}
-.search-input-group .form-control:focus {
-  box-shadow: none !important;
+
+.hover-primary { transition: color 0.2s var(--ease); }
+.hover-primary:hover { color: #3f37c9 !important; }
+.hover-bg-light { transition: background-color 0.2s var(--ease); }
+.hover-bg-light:hover { background-color: #f1f5f9 !important; }
+
+.custom-scrollbar::-webkit-scrollbar { width: 6px; height: 6px; }
+.custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
+.custom-scrollbar::-webkit-scrollbar-thumb { background: rgba(100, 116, 139, 0.25); border-radius: 4px; }
+.custom-scrollbar::-webkit-scrollbar-thumb:hover { background: rgba(100, 116, 139, 0.45); }
+
+/* Pagination */
+.rincian-pagination-bar { border-top: 1px solid rgba(15, 23, 42, 0.06); }
+.rincian-size-select {
+  width: auto; font-size: 0.8rem; cursor: pointer; border-radius: 999px;
+  border: 1px solid rgba(15, 23, 42, 0.1); padding: 4px 28px 4px 12px;
 }
 .pagination .page-link {
-  border: 1px solid rgba(0, 0, 0, 0.08);
-  color: #495057;
-  transition: all 0.15s ease-in-out;
+  border: 1px solid rgba(15, 23, 42, 0.08); color: #475569;
+  transition: background-color 0.2s var(--ease), color 0.2s var(--ease);
 }
-.pagination .page-link:hover:not(:disabled) {
-  background-color: #e9ecef;
-  color: #0d6efd;
-}
+.pagination .page-link:hover:not(:disabled) { background-color: #f1f5f9; color: #3f37c9; }
 .pagination .page-item.active .page-link {
-  background-color: #0d6efd;
-  border-color: #0d6efd;
-  color: #fff;
-  box-shadow: 0 2px 6px rgba(13, 110, 253, 0.3);
+  background: linear-gradient(135deg, #3f37c9, #4361ee); border-color: transparent; color: #fff;
 }
-.pagination .page-item.disabled .page-link {
-  opacity: 0.5;
-  background-color: #f8f9fa;
-  border-color: rgba(0, 0, 0, 0.05);
-}
-.shadow-xs {
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
-}
-@keyframes spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-.spin-icon {
-  animation: spin 0.8s linear infinite;
-  display: inline-block;
-}
+.pagination .page-item.disabled .page-link { opacity: 0.45; background-color: #f8fafc; }
 </style>

@@ -33,10 +33,11 @@ export function useAlert() {
       html: options.html,
       icon: options.icon || "warning",
       showCancelButton: true,
-      confirmButtonColor: "#c8a96e",
+      confirmButtonColor: options.confirmButtonColor || "#c8a96e",
       cancelButtonColor: "#6c757d",
       confirmButtonText: options.confirmText || options.confirmButtonText || "Ya, lanjutkan",
       cancelButtonText: options.cancelButtonText || "Batal",
+      focusCancel: Boolean(options.focusCancel),
     });
 
   const error = (message, detail = "") => Swal.fire({ icon: "error", title: message, text: detail || undefined });

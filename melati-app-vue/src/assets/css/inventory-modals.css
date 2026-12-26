@@ -1,0 +1,283 @@
+/* Shared styles for inventory update modals (KomputerUpdateModal, StockUpdateModal). */
+.inv-dialog-sm {
+  max-width: min(390px, calc(100% - 1rem));
+  margin-inline: auto;
+}
+
+.inv-dialog-md {
+  max-width: min(440px, calc(100% - 1rem));
+  margin-inline: auto;
+}
+
+.inv-modal {
+  --ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --inv-grad: linear-gradient(135deg, #3f37c9, #4361ee);
+  --inv-cta-grad: linear-gradient(135deg, #3f37c9, #4361ee);
+  --inv-accent: #3f37c9;
+  --inv-pill-ink: #3f37c9;
+  --inv-soft: rgba(67, 97, 238, 0.1);
+  --inv-focus: #4361ee;
+  --inv-ring: rgba(67, 97, 238, 0.14);
+  --inv-row-hover: rgba(67, 97, 238, 0.03);
+  --inv-sh: rgba(63, 55, 201, 0.42);
+  --inv-sh-hover: rgba(63, 55, 201, 0.48);
+  font-family: "Plus Jakarta Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  border-radius: 1.5rem;
+  box-shadow: 0 24px 60px -16px rgba(15, 23, 42, 0.22);
+}
+
+.inv-modal-emerald {
+  --inv-grad: linear-gradient(135deg, #059669, #10b981);
+  --inv-cta-grad: linear-gradient(135deg, #059669, #047857);
+  --inv-accent: #059669;
+  --inv-pill-ink: #047857;
+  --inv-soft: rgba(16, 185, 129, 0.1);
+  --inv-focus: #10b981;
+  --inv-ring: rgba(16, 185, 129, 0.14);
+  --inv-row-hover: rgba(16, 185, 129, 0.03);
+  --inv-sh: rgba(5, 150, 105, 0.42);
+  --inv-sh-hover: rgba(5, 150, 105, 0.48);
+}
+
+.inv-modal .modal-header {
+  background: var(--inv-grad) !important;
+  padding: 11px 16px;
+}
+
+.inv-modal .modal-header .btn-close {
+  filter: invert(1);
+}
+
+.inv-header-badge {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.18);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.inv-modal-body {
+  background: #f8fafc;
+  padding: 14px 16px;
+}
+
+.inv-field-label {
+  display: block;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #334155;
+  margin-bottom: 4px;
+}
+
+.inv-tabular-num {
+  font-variant-numeric: tabular-nums;
+}
+
+.inv-context-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  border-radius: 0.85rem;
+  box-shadow: 0 2px 8px -4px rgba(15, 23, 42, 0.06);
+}
+
+.inv-context-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: var(--inv-soft);
+  color: var(--inv-accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.inv-context-pill {
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  background: var(--inv-soft);
+  color: var(--inv-pill-ink);
+  flex-shrink: 0;
+}
+
+.inv-modal .inv-control {
+  background-color: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  border-radius: 0.65rem;
+  padding: 0.36rem 0.65rem;
+  font-size: 0.84rem;
+  color: #0f172a;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+  transition: border-color 0.28s var(--ease), box-shadow 0.28s var(--ease);
+}
+
+.inv-table .inv-control {
+  padding: 0.24rem 0.5rem;
+  font-size: 0.82rem;
+  min-height: 30px;
+}
+
+.inv-modal .inv-control:focus {
+  border-color: var(--inv-focus);
+  box-shadow: 0 0 0 3px var(--inv-ring);
+  outline: none;
+}
+
+.inv-qty-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.inv-qty-input {
+  padding-right: 3rem !important;
+  font-weight: 700 !important;
+  font-size: 0.95rem !important;
+  min-height: 42px;
+}
+
+.inv-qty-unit {
+  position: absolute;
+  right: 10px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  background: #f1f5f9;
+  color: #64748b;
+  pointer-events: none;
+}
+
+.inv-table-card {
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  border-radius: 0.95rem;
+  box-shadow: 0 2px 8px -4px rgba(15, 23, 42, 0.06);
+}
+
+.inv-table thead th {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #64748b;
+  background: #f8fafc;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.06);
+  padding-top: 7px;
+  padding-bottom: 7px;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+
+.inv-table tbody td {
+  border-bottom: 1px solid rgba(15, 23, 42, 0.045);
+  padding-top: 5px;
+  padding-bottom: 5px;
+}
+
+.inv-table tbody tr {
+  transition: background-color 0.2s var(--ease);
+}
+
+.inv-table tbody tr:hover {
+  background-color: var(--inv-row-hover) !important;
+}
+
+.inv-modal-footer {
+  border-top: 1px solid rgba(15, 23, 42, 0.06) !important;
+  padding: 10px 16px;
+}
+
+.inv-cancel-btn {
+  border: 0;
+  border-radius: 999px;
+  padding: 7px 16px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  background: rgba(15, 23, 42, 0.07);
+  color: #334155;
+  cursor: pointer;
+  transition: background-color 0.25s var(--ease), transform 0.25s var(--ease);
+}
+
+.inv-cancel-btn:hover:not(:disabled) {
+  background: rgba(15, 23, 42, 0.13);
+}
+
+.inv-cancel-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.inv-cta-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  border: 0;
+  border-radius: 999px;
+  padding: 5px 5px 5px 16px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #ffffff;
+  background: var(--inv-cta-grad);
+  box-shadow: 0 8px 20px -8px var(--inv-sh);
+  cursor: pointer;
+  transition: transform 0.35s var(--ease), box-shadow 0.35s var(--ease), opacity 0.2s var(--ease);
+}
+
+.inv-cta-btn:disabled,
+.inv-cancel-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.inv-cta-btn:not(:disabled):hover {
+  transform: translateY(-1px);
+  box-shadow: 0 10px 24px -8px var(--inv-sh-hover);
+}
+
+.inv-cta-btn:not(:disabled):active {
+  transform: scale(0.98);
+}
+
+.inv-cta-orb {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.35s var(--ease);
+}
+
+.inv-cta-btn:not(:disabled):hover .inv-cta-orb {
+  transform: scale(1.06);
+}
+
+.inv-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.inv-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.inv-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.25);
+  border-radius: 4px;
+}
+
+.inv-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.45);
+}
