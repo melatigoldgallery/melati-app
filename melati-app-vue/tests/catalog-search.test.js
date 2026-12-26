@@ -5,12 +5,15 @@ import {
   buildCatalogItems,
   collectArchiveCandidateMonths,
   countBarcodesByLocAndCat,
+  countBarcodeDetailsByLocAndCat,
+  buildSummaryDetailBreakdown,
   filterBarcodesFromLocsMap,
   formatKadar,
   formatWeight,
   getBarcodePhotoUrl,
   getCatalogFilterOptions,
   hasFeatureUserAccess,
+  isDisplayBarcodeRestricted,
   kadarPercentToKarat,
   matchesRincianSearch,
   resolveCatalogSyncPlan,
@@ -337,6 +340,20 @@ test("hasFeatureUserAccess allows supervisor by default and checks allowlist cas
   assert.equal(hasFeatureUserAccess(["kasir1"], "staff", null), false);
 });
 
+test("isDisplayBarcodeRestricted limits display barcode rincian to username supervisor only", () => {
+  assert.equal(isDisplayBarcodeRestricted("barang-display", { username: "supervisor" }), false);
+  assert.equal(isDisplayBarcodeRestricted("display", { username: "Supervisor" }), false);
+  assert.equal(isDisplayBarcodeRestricted("barang-display", { uid: "legacy_supervisor", username: "" }), false);
+  assert.equal(
+    isDisplayBarcodeRestricted("barang-display", { username: "spv2", displayName: "Supervisor", role: "supervisor" }),
+    true
+  );
+  assert.equal(isDisplayBarcodeRestricted("barang-display", { username: "admin", role: "admin" }), true);
+  assert.equal(isDisplayBarcodeRestricted("barang-display", null), true);
+  assert.equal(isDisplayBarcodeRestricted("brankas", { username: "admin" }), false);
+  assert.equal(isDisplayBarcodeRestricted("posting", null), false);
+});
+
 test("resolveCatalogSyncPlan skips details when disallowed and catches up when permitted", () => {
   const nowMs = 1_000_000;
   const cooldownMs = 5 * 60 * 1000;
@@ -639,4 +656,86 @@ test("applyDetailsDeltas and applyCategoryDecrementUpdate normalize case and fal
   assert.equal(currentQty, 5);
   assert.equal(newQty, 2);
   assert.deepEqual(updatedCategory.details, { PUTIH: 1, LAINNYA: 1 });
+});
+
+test("countBarcodeDetailsByLocAndCat counts per-subtype details across location aliases", () => {
+  const locs = {
+    "K-1": ["display", "kalung", "biru", 100],
+    "K-2": ["brankas", "KALUNG", "biru", 101],
+    "K-3": ["brankas", "kalung", null, 102],
+    "K-4": ["belum-posting", "kalung", "putih", 103],
+    "BAD": "invalid",
+  };
+
+  assert.deepEqual(countBarcodeDetailsByLocAndCat(locs), {
+    "barang-display": { KALUNG: { BIRU: 1 } },
+    brankas: { KALUNG: { BIRU: 1, __NONE__: 1 } },
+    posting: { KALUNG: { PUTIH: 1 } },
+  });
+});
+
+test("buildSummaryDetailBreakdown computes klop, kurang, lebih, barcode-on/off, and unclassified rows", () => {
+  const tableRows = [
+    { key: "brankas", label: "Stok Brankas", enabled: true },
+    { key: "barang-display", label: "Display", enabled: true },
+  ];
+  const stockData = {
+    "barang-display": {
+      KALUNG: { quantity: 10, details: { BIRU: 9, HIJAU: 1 } },
+    },
+    brankas: {
+      KALUNG: { quantity: 99, details: { BIRU: 90, HIJAU: 9 } },
+    },
+    "stok-komputer": {
+      KALUNG: { quantity: 112, details: { BIRU: 100, HIJAU: 10, PUTIH: 2 } },
+    },
+  };
+
+  // 1. Barcode OFF: all locations read from stockData
+  const offResult = buildSummaryDetailBreakdown({
+    category: "KALUNG",
+    detailMode: "color",
+    types: ["HIJAU", "BIRU", "PUTIH"],
+    labels: { HIJAU: "Hijau", BIRU: "Biru", PUTIH: "Putih" },
+    stockData,
+    tableRows,
+    barcodeDetailCountsByLocCat: null,
+  });
+  assert.deepEqual(
+    offResult.rows.map((r) => [r.key, r.fisik, r.komputer, r.diff]),
+    [
+      ["HIJAU", 10, 10, 0],
+      ["BIRU", 99, 100, -1],
+      ["PUTIH", 0, 2, -2],
+    ]
+  );
+  assert.equal(offResult.totalFisik, 109);
+  assert.equal(offResult.totalKomputer, 112);
+  assert.equal(offResult.totalDiff, -3);
+
+  // 2. Barcode ON: barang-display stays from stockData, brankas reads barcodeDetailCountsByLocCat (+ unclassified)
+  const onResult = buildSummaryDetailBreakdown({
+    category: "KALUNG",
+    detailMode: "color",
+    types: ["HIJAU", "BIRU", "PUTIH"],
+    labels: { HIJAU: "Hijau", BIRU: "Biru", PUTIH: "Putih" },
+    stockData,
+    tableRows,
+    barcodeDetailCountsByLocCat: {
+      brankas: { KALUNG: { BIRU: 90, HIJAU: 9, PUTIH: 3, __NONE__: 2 } },
+      "barang-display": { KALUNG: { BIRU: 999 } }, // must be ignored in favor of stockData["barang-display"]
+    },
+  });
+  assert.deepEqual(
+    onResult.rows.map((r) => [r.key, r.fisik, r.komputer, r.diff]),
+    [
+      ["HIJAU", 10, 10, 0],
+      ["BIRU", 99, 100, -1],
+      ["PUTIH", 3, 2, 1],
+      ["__LAINNYA__", 2, 0, 2],
+    ]
+  );
+  assert.equal(onResult.totalFisik, 114);
+  assert.equal(onResult.totalKomputer, 112);
+  assert.equal(onResult.totalDiff, 2);
 });

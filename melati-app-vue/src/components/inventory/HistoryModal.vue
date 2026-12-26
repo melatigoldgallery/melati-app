@@ -1,104 +1,114 @@
 <template>
-  <div class="modal fade" id="historyModal" tabindex="-1" aria-hidden="true">
+  <div class="modal fade" id="historyModal" tabindex="-1" aria-labelledby="historyModalTitle" aria-hidden="true">
     <div class="modal-dialog modal-xl modal-dialog-centered">
-      <div class="modal-content border-0 shadow-lg rounded-3 overflow-hidden">
-        <div class="modal-header py-3 bg-info text-white border-0">
-          <h6 class="modal-title fw-bold">
-            <i class="bi bi-clock-history me-2"></i>
-            Riwayat - {{ mainCat }} / {{ subLabel }}
-          </h6>
-          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      <div class="modal-content inv-modal history-modal-content border-0 overflow-hidden">
+        <div class="modal-header py-3 px-4 text-white border-0 d-flex align-items-center justify-content-between gap-2">
+          <div class="d-flex align-items-center gap-2">
+            <span class="inv-header-badge" aria-hidden="true"><i class="bi bi-clock-history"></i></span>
+            <h6 id="historyModalTitle" class="modal-title fw-bold mb-0">
+              Riwayat — {{ mainCat }} / {{ subLabel }}
+            </h6>
+          </div>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Tutup"></button>
         </div>
-        <div class="modal-body p-4 bg-light-subtle" style="min-height: 460px;">
-          <div v-if="filteredHistoryList.length === 0" class="text-center text-muted py-5">
-            <i class="bi bi-journal-x fs-2 d-block mb-2 opacity-50"></i>
-            <span>Belum ada riwayat update untuk lokasi ini.</span>
+        <div class="modal-body p-4 inv-modal-body" style="min-height: 460px;">
+          <div v-if="filteredHistoryList.length === 0" class="history-empty-card text-center py-5 px-3">
+            <div class="history-empty-icon mx-auto mb-3" aria-hidden="true">
+              <i class="bi bi-journal-x fs-4"></i>
+            </div>
+            <p class="fw-semibold text-dark small mb-1">Belum ada riwayat update</p>
+            <span class="text-secondary small">Belum ada riwayat update untuk lokasi ini.</span>
           </div>
           <div v-else>
-            <div class="table-responsive border rounded-3 bg-white shadow-sm custom-scrollbar" style="max-height: 450px; overflow-y: auto;">
-              <table class="table table-striped table-hover align-middle mb-0">
-                <thead class="table-light border-bottom">
+            <div
+              tabindex="0"
+              role="region"
+              aria-label="Tabel riwayat update stok"
+              class="table-responsive inv-table-card inv-scrollbar"
+              style="max-height: 450px; overflow-y: auto;"
+            >
+              <table class="table inv-table history-table table-hover align-middle mb-0">
+                <thead>
                   <tr>
-                    <th class="ps-3 text-secondary small fw-semibold" style="width: 50px;">No</th>
-                    <th class="text-secondary small fw-semibold" style="width: 160px;">Tanggal</th>
-                    <th class="text-secondary small fw-semibold" style="width: 140px;">Staff</th>
-                    <th class="text-secondary small fw-semibold text-center" style="width: 110px;">Pcs</th>
-                    <th class="pe-3 text-secondary small fw-semibold">Catatan / Detail Mutasi</th>
+                    <th scope="col" class="ps-3" style="width: 52px;">No</th>
+                    <th scope="col" style="width: 165px;">Tanggal</th>
+                    <th scope="col" style="width: 145px;">Staff</th>
+                    <th scope="col" class="text-center" style="width: 112px;">Pcs</th>
+                    <th scope="col" class="pe-3">Catatan / Detail Perpindahan</th>
                   </tr>
                 </thead>
                 <tbody>
-                  <tr v-for="(h, i) in filteredHistoryList.slice(0, 25)" :key="i">
-                    <td class="ps-3 text-muted small fw-medium">{{ i + 1 }}</td>
-                    <td class="text-muted small">
+                  <tr v-for="(h, i) in filteredHistoryList.slice(0, 25)" :key="i" class="history-row">
+                    <td class="ps-3 text-muted small fw-medium tabular-num">{{ i + 1 }}</td>
+                    <td class="text-muted small text-nowrap tabular-num">
                       <span class="d-inline-flex align-items-center gap-1.5">
                         <i class="bi bi-calendar3 opacity-75"></i>
                         {{ formatDate(h.date) }}
                       </span>
                     </td>
-                    <td class="fw-semibold text-dark">
-                      {{ h.petugas || "-" }}
-                      <small v-if="h.sales && h.petugas && h.sales !== h.petugas" class="text-muted d-block" style="font-size: 0.9rem;">
+                    <td>
+                      <div class="fw-semibold text-dark small">{{ h.petugas || "-" }}</div>
+                      <small v-if="h.sales && h.petugas && h.sales !== h.petugas" class="text-secondary d-block" style="font-size: 0.75rem;">
                         <i class="bi bi-person me-1"></i>{{ h.sales }}
                       </small>
                     </td>
                     <td class="text-center">
-                      <span class="badge bg-secondary-subtle text-dark border px-2.5 py-1 rounded fw-bold fs-7 shadow-xs">
+                      <span class="history-pcs-pill tabular-num">
                         {{ getHistoryPcs(h) }} pcs
                       </span>
-                      <small v-if="h.oldQuantity !== undefined && h.newQuantity !== undefined" class="text-muted d-block font-monospace mt-0.5" style="font-size: 0.72rem;" title="Stok Sebelum → Sesudah">
+                      <small v-if="h.oldQuantity !== undefined && h.newQuantity !== undefined" class="text-muted d-block monospace tabular-num mt-1" style="font-size: 0.72rem;" title="Stok Sebelum → Sesudah">
                         {{ h.oldQuantity }} → {{ h.newQuantity }}
                       </small>
                     </td>
                     <td class="pe-3">
-                      <div class="fw-bold text-dark-emphasis mb-1 d-flex align-items-center flex-wrap gap-1" style="font-size: 0.9rem;">
-                        <span v-if="h.action === 'Kurangi'" class="badge bg-danger-subtle text-danger border" style="font-size: 0.72rem;">
-                          <i class="bi bi-dash-circle me-1"></i>Kurangi
+                      <div class="fw-semibold text-dark mb-1 d-flex align-items-center flex-wrap gap-1.5" style="font-size: 0.86rem;">
+                        <span v-if="h.action === 'Kurangi'" class="history-action-pill pill-danger">
+                          <i class="bi bi-dash-circle"></i>Kurangi
                         </span>
-                        <span v-else-if="h.action === 'Tambah'" class="badge bg-success-subtle text-success border" style="font-size: 0.72rem;">
-                          <i class="bi bi-plus-circle me-1"></i>Tambah
+                        <span v-else-if="h.action === 'Tambah'" class="history-action-pill pill-success">
+                          <i class="bi bi-plus-circle"></i>Tambah
                         </span>
                         <span>{{ formatHistoryNote(h) }}</span>
-                        <span v-if="getHistoryFlow(h)" class="badge bg-secondary-subtle text-secondary-emphasis border ms-1" style="font-size: 0.72rem;">
-                          <i class="bi bi-arrow-left-right me-1"></i>
+                        <span v-if="getHistoryFlow(h)" class="history-flow-pill">
+                          <i class="bi bi-arrow-left-right"></i>
                           {{ getHistoryFlow(h) }}
                         </span>
                       </div>
-                      <div v-if="getHistoryItemNotes(h)" class="small text-secondary mb-1">
-                        <i class="bi bi-chat-left-text me-1"></i><span class="text-dark-emphasis">{{ getHistoryItemNotes(h) }}</span>
+                      <div v-if="getHistoryItemNotes(h)" class="text-secondary mb-1" style="font-size: 0.78rem;">
+                        <i class="bi bi-chat-left-text me-1 opacity-75"></i><span class="text-dark-emphasis">{{ getHistoryItemNotes(h) }}</span>
                       </div>
-                      <div v-if="h.barcodes && h.barcodes.length" class="d-flex flex-wrap gap-1.5 align-items-center mt-1">
-                        <span 
+                      <div v-if="h.barcodes && h.barcodes.length" class="d-flex flex-wrap gap-1.5 align-items-center mt-1.5">
+                        <span
                           v-if="getHistoryRecordClassification(mainCat, h)"
                           :class="getHistoryRecordBadgeClass(mainCat, h)"
                           :style="getHistoryRecordBadgeStyle(mainCat, h)"
                         >
                           {{ getHistoryRecordClassification(mainCat, h) }}
                         </span>
-                        <span 
-                          v-for="bc in h.barcodes.slice(0, 5)" 
-                          :key="getBarcodeKey(bc)" 
-                          class="badge bg-light text-dark border monospace fw-bold" 
-                          style="font-size: 0.9rem;"
+                        <span
+                          v-for="bc in h.barcodes.slice(0, 5)"
+                          :key="getBarcodeKey(bc)"
+                          class="history-barcode-chip monospace"
                           :title="getBarcodeTooltip(bc)"
                         >
                           {{ getBarcodeKey(bc) }}
                         </span>
-                        <span 
-                          v-if="(h.totalBarcodesCount || h.barcodes.length) > 5" 
-                          class="badge bg-secondary-subtle text-secondary border fw-semibold"
-                          style="font-size: 0.7rem; cursor: pointer;"
+                        <button
+                          v-if="(h.totalBarcodesCount || h.barcodes.length) > 5"
+                          type="button"
+                          class="history-more-btn tabular-num"
                           @click="handleShowBulkDetail(h)"
                           title="Lihat Detail Perpindahan Gabungan"
                         >
                           +{{ (h.totalBarcodesCount || h.barcodes.length) - 5 }} lagi
-                        </span>
+                        </button>
                       </div>
                     </td>
                   </tr>
                 </tbody>
               </table>
             </div>
-            <div class="d-flex justify-content-between align-items-center mt-3 text-muted small">
+            <div class="history-footer d-flex justify-content-between align-items-center mt-3 pt-2 text-secondary small">
               <span>Menampilkan maksimal 25 riwayat terbaru.</span>
               <span v-if="isFetchingLogs" class="d-inline-flex align-items-center gap-1.5 text-primary fw-semibold">
                 <span class="spinner-border spinner-border-sm" role="status" style="width: 0.85rem; height: 0.85rem;"></span>
@@ -120,6 +130,7 @@ import { db } from "@/config/firebase";
 import { getCardDetailMode } from "@/services/inventory-service";
 import { formatLocationLabel } from "@/services/inventory-setting-service";
 import BulkDetailModal from "@/components/inventory/barcode-tracking/BulkDetailModal.vue";
+import "@/assets/css/inventory-modals.css";
 
 const bulkDetailModalRef = ref(null);
 
@@ -470,32 +481,23 @@ watch(
 </script>
 
 <style scoped>
-.modal-header {
-  background: linear-gradient(135deg, #0dcaf0 0%, #0aa2c0 100%) !important;
-  color: #fff;
-}
-.modal-dialog {
-  will-change: transform;
-  backface-visibility: hidden;
-}
-.modal-header .btn-close {
-  filter: invert(1);
-}
-.monospace {
-  font-family: var(--bs-font-monospace), monospace;
-}
-.custom-scrollbar::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-.custom-scrollbar::-webkit-scrollbar-track {
-  background: transparent;
-}
-.custom-scrollbar::-webkit-scrollbar-thumb {
-  background: rgba(100, 116, 139, 0.25);
-  border-radius: 4px;
-}
-.custom-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: rgba(100, 116, 139, 0.45);
-}
+.history-modal-content { border-radius: 1.35rem; }
+.modal-dialog { will-change: transform; backface-visibility: hidden; }
+.tabular-num { font-variant-numeric: tabular-nums; }
+.monospace { font-family: var(--bs-font-monospace), monospace; }
+.history-empty-card { background: #ffffff; border: 1px dashed rgba(15, 23, 42, 0.14); border-radius: 1rem; }
+.history-empty-icon { width: 52px; height: 52px; border-radius: 999px; background: #f1f5f9; color: #64748b; display: flex; align-items: center; justify-content: center; }
+.history-table-card, .inv-table-card { border-radius: 1rem; }
+.history-table thead th { font-size: 0.72rem; padding-top: 10px; padding-bottom: 10px; }
+.history-table tbody td { padding-top: 11px; padding-bottom: 11px; }
+.history-pcs-pill { display: inline-flex; align-items: center; justify-content: center; padding: 4px 10px; border-radius: 999px; font-size: 0.76rem; font-weight: 700; background: rgba(15, 23, 42, 0.06); color: #0f172a; }
+.history-action-pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px; border-radius: 999px; font-size: 0.72rem; font-weight: 700; }
+.pill-danger { background: rgba(239, 68, 68, 0.1); color: #b91c1c; }
+.pill-success { background: rgba(16, 185, 129, 0.12); color: #047857; }
+.history-flow-pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 999px; font-size: 0.72rem; font-weight: 600; background: rgba(67, 97, 238, 0.08); color: #3f37c9; }
+.history-barcode-chip { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 7px; font-size: 0.76rem; font-weight: 700; background: #f8fafc; color: #1e293b; border: 1px solid rgba(15, 23, 42, 0.08); }
+.history-more-btn { display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px; border: 0; font-size: 0.72rem; font-weight: 700; background: rgba(67, 97, 238, 0.1); color: #3f37c9; cursor: pointer; transition: transform 0.28s var(--ease), background-color 0.28s var(--ease); }
+.history-more-btn:hover { background: rgba(67, 97, 238, 0.17); }
+.history-more-btn:active { transform: scale(0.97); }
+.history-footer { border-top: 1px solid rgba(15, 23, 42, 0.06); }
 </style>

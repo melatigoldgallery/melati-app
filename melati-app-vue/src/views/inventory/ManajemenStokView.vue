@@ -53,64 +53,21 @@
 
     <template v-else>
       <!-- Pill Navigation for Aggregate vs Physical Barcode -->
-      <div v-if="isBarcodeEnabled" class="d-flex justify-content-center pb-3 mb-4 border-bottom">
-        <div class="main-pills-container p-1 bg-light rounded-pill d-inline-flex align-items-center shadow-sm">
+      <div v-if="isBarcodeEnabled" class="d-flex justify-content-center mb-4">
+        <div class="main-pills-container" role="tablist" aria-label="Menu Manajemen Stok">
           <button
-            class="main-pill-btn rounded-pill border-0 px-4 py-2 fw-bold d-flex align-items-center gap-2"
-            :class="{ 'active': mainTab === 'agregat' }"
-            @click="mainTab = 'agregat'"
+            v-for="nav in mainNavTabs"
+            :key="nav.id"
+            type="button"
+            role="tab"
+            :aria-selected="mainTab === nav.id"
+            class="main-pill-btn"
+            :class="{ 'active': mainTab === nav.id }"
+            @click="mainTab = nav.id"
           >
-            <i class="bi bi-grid-3x3-gap fs-6"></i>
-            <span>Stok Summary</span>
-          </button>
-          <button
-            v-if="canAccessCatalog"
-            class="main-pill-btn rounded-pill border-0 px-4 py-2 fw-bold d-flex align-items-center gap-2"
-            :class="{ 'active': mainTab === 'cariBarang' }"
-            @click="mainTab = 'cariBarang'"
-          >
-            <i class="bi bi-search fs-6"></i>
-            <span>Cari Barang</span>
-          </button>
-          <button
-            class="main-pill-btn rounded-pill border-0 px-4 py-2 fw-bold d-flex align-items-center gap-2"
-            :class="{ 'active': mainTab === 'lacakFisik' }"
-            @click="mainTab = 'lacakFisik'"
-          >
-            <i class="bi bi-arrow-left-right fs-6"></i>
-            <span>Lacak Barang</span>
-          </button>
-          <button
-            class="main-pill-btn rounded-pill border-0 px-4 py-2 fw-bold d-flex align-items-center gap-2"
-            :class="{ 'active': mainTab === 'stokOpname' }"
-            @click="mainTab = 'stokOpname'"
-          >
-            <i class="bi bi-clipboard-check fs-6"></i>
-            <span>Stok Opname</span>
-          </button>
-          <button
-            class="main-pill-btn rounded-pill border-0 px-4 py-2 fw-bold d-flex align-items-center gap-2"
-            :class="{ 'active': mainTab === 'klipBarang' }"
-            @click="mainTab = 'klipBarang'"
-          >
-            <i class="bi bi-paperclip fs-6"></i>
-            <span>Klip Barcode</span>
-          </button>
-          <button
-            v-if="canAccessDiscrepancy"
-            class="main-pill-btn rounded-pill border-0 px-4 py-2 fw-bold d-flex align-items-center gap-2 position-relative"
-            :class="{ 'active': mainTab === 'selisihStok' }"
-            @click="mainTab = 'selisihStok'"
-          >
-            <i class="bi bi-shield-exclamation fs-6"></i>
-            <span>Laporan Selisih</span>
-            <span
-              v-if="unresolvedDiscrepanciesCount > 0"
-              class="badge bg-danger rounded-circle p-0 ms-1 d-inline-flex justify-content-center align-items-center"
-              style="width: 18px; height: 18px; font-size: 0.65rem; line-height: 1;"
-            >
-              {{ unresolvedDiscrepanciesCount }}
-            </span>
+            <i :class="nav.icon" aria-hidden="true"></i>
+            <span>{{ nav.label }}</span>
+            <span v-if="nav.badge > 0" class="main-pill-badge">{{ nav.badge }}</span>
           </button>
         </div>
       </div>
@@ -137,7 +94,7 @@
               <!-- Top Accent Stripe with Dynamic Color from Settings -->
               <div class="card-accent-stripe"></div>
 
-              <div class="card-inner border">
+              <div class="card-inner">
                 <!-- Top Header: Category Icon, Name, and Status Badge Pill -->
                 <div class="card-top-row">
                   <div class="category-meta">
@@ -229,8 +186,18 @@
                 <!-- Footer: System Stock Comparison -->
                 <div class="card-bottom-row">
                   <span class="system-stock-text">
-                    Total Stok Barang di Sistem: <strong>{{ (summary[card.id]?.komputer ?? 0).toLocaleString('id-ID') }} pcs</strong>
+                    Sistem Desktop : <strong>{{ (summary[card.id]?.komputer ?? 0).toLocaleString('id-ID') }} pcs</strong>
                   </span>
+                  <button
+                    v-if="getCardDetailModeReactive(card.id) !== 'default'"
+                    type="button"
+                    class="card-detail-btn"
+                    :aria-label="`Lihat rincian ${card.label}`"
+                    @click.stop="openSummaryDetailModal(card.id)"
+                  >
+                    <i class="bi bi-list-ul" aria-hidden="true"></i>
+                    <span>Detail</span>
+                  </button>
                 </div>
               </div>
             </article>
@@ -241,12 +208,12 @@
         <div class="row g-3 mb-4">
           <!-- Kolom Kiri: Stok Fisik per Kategori (col-8 jika barcode aktif, col-12 jika nonaktif) -->
           <div :class="isBarcodeEnabled ? 'col-12 col-lg-8 d-flex flex-column' : 'col-12 d-flex flex-column'">
-            <div class="card border-0 shadow-sm rounded-3 overflow-hidden h-100 d-flex flex-column">
+            <div class="stock-surface-card overflow-hidden h-100 d-flex flex-column">
               <!-- Card Header -->
-              <div class="card-header bg-white border-0 pt-3 pb-2 px-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
+              <div class="card-header bg-white border-0 pt-3 pb-2 px-3 px-md-4 d-flex justify-content-between align-items-center flex-wrap gap-2">
                 <div class="d-flex align-items-center gap-2">
-                  <div class="icon-box bg-primary-subtle text-primary rounded-2 p-2 d-flex align-items-center justify-content-center" style="width: 34px; height: 34px;">
-                    <i class="bi bi-box-seam fs-5"></i>
+                  <div class="header-icon-pill" aria-hidden="true">
+                    <i class="bi bi-box-seam fs-6"></i>
                   </div>
                   <div>
                     <h6 class="mb-0 fw-bold text-dark fs-6">Data Stok per Kategori</h6>
@@ -254,28 +221,24 @@
                   </div>
                 </div>
                 <div v-if="isBarcodeEnabled" class="d-flex align-items-center gap-2 flex-wrap">
-                  <button
-                    v-if="canAccessCatalog"
-                    class="btn btn-outline-primary btn-sm px-3 fw-bold d-inline-flex align-items-center gap-1 shadow-sm p-2"
-                    @click="mainTab = 'cariBarang'"
-                    :disabled="loading"
-                  >
-                    <i class="bi bi-search"></i>
-                    <span>Cari Barang</span>
-                  </button>
-                  <button class="btn btn-success btn-sm px-3 fw-bold d-inline-flex align-items-center gap-1 shadow-sm p-2" @click="openQuickScanModal" :disabled="loading">
-                    <i class="bi bi-qr-code-scan"></i>
+                  <button type="button" class="scan-cta-btn" @click="openQuickScanModal" :disabled="loading">
                     <span>Scan Barcode di Sini</span>
+                    <span class="scan-cta-orb" aria-hidden="true">
+                      <i class="bi bi-qr-code-scan"></i>
+                    </span>
                   </button>
                 </div>
               </div>
 
               <!-- Card Body -->
-              <div class="card-body p-3 d-flex flex-column gap-2 flex-grow-1">
-                <ul v-if="hasTabs" class="nav nav-tabs compact justify-content-center mb-0">
+              <div class="card-body px-3 px-md-4 pt-2 pb-3 d-flex flex-column gap-3 flex-grow-1">
+                <ul v-if="hasTabs" class="nav cat-tabs-strip justify-content-center mb-0" role="tablist">
                   <li v-for="tab in tabs" :key="tab.id" class="nav-item">
                     <button
-                      class="nav-link text-nowrap small text-dark fw-bold"
+                      type="button"
+                      role="tab"
+                      :aria-selected="activeTab === tab.id"
+                      class="cat-tab-btn"
                       :class="{ active: activeTab === tab.id }"
                       @click="activeTab = tab.id"
                     >
@@ -284,65 +247,65 @@
                   </li>
                 </ul>
 
-                <div v-if="hasTabs" class="border rounded-3 overflow-hidden flex-grow-1">
+                <div v-if="hasTabs" class="stock-table-wrap flex-grow-1">
                   <div v-if="!isComputerTab" class="table-responsive">
-                    <table class="table table-hover mb-0">
-                      <thead class="table-light">
+                    <table class="table stock-table align-middle mb-0">
+                      <thead>
                         <tr>
-                          <th style="width: 44px">No</th>
+                          <th class="ps-3" style="width: 44px">No</th>
                           <th>Jenis</th>
                           <th v-if="isBarcodeEnabled" class="text-center">Rincian Barcode</th>
                           <th class="text-center">Jumlah</th>
                           <th class="text-center">Aksi</th>
                           <th class="text-center">Riwayat</th>
-                          <th class="text-center">Terakhir Update</th>
+                          <th class="text-center pe-3">Terakhir Update</th>
                         </tr>
                       </thead>
                       <tbody>
                         <tr v-for="(sub, idx) in tableRows" :key="sub.key">
-                          <td class="fw-semibold">{{ idx + 1 }}</td>
-                          <td class="fw-semibold">{{ sub.label }}</td>
+                          <td class="ps-3 text-muted fw-semibold">{{ idx + 1 }}</td>
+                          <td class="fw-semibold text-dark">{{ sub.label }}</td>
                           <td v-if="isBarcodeEnabled" class="text-center">
                             <button
-                              v-if="true"
-                              class="btn btn-outline-primary btn-sm d-inline-flex align-items-center gap-1"
+                              type="button"
+                              class="action-pill-btn action-pill-primary"
                               @click="openBarcodeRincianModal(activeTab, sub)"
                             >
-                              <i class="bi bi-qr-code-scan"></i>
+                              <i class="bi bi-qr-code-scan" aria-hidden="true"></i>
                               <span>Lihat</span>
                             </button>
-                            <span v-else class="text-muted small">-</span>
                           </td>
                           <td class="text-center">
-                            <span class="badge bg-success fs-6 px-2">{{ getQty(activeTab, sub.key) }}</span>
+                            <span class="qty-pill qty-pill-success">{{ getQty(activeTab, sub.key) }}</span>
                           </td>
                           <td class="text-center">
                             <button
                               v-if="!isBarcodeEnabled || sub.key === 'barang-display'"
-                              class="btn btn-success btn-sm"
+                              type="button"
+                              class="action-pill-btn action-pill-success"
                               @click="openUpdateModal(activeTab, sub)"
                             >
-                              <i class="bi bi-pencil me-1"></i>
-                              Update
+                              <i class="bi bi-pencil" aria-hidden="true"></i>
+                              <span>Update</span>
                             </button>
                             <span v-else class="text-muted small">-</span>
                           </td>
                           <td class="text-center">
-                            <button class="btn btn-info btn-sm text-white" @click="openHistoryModal(activeTab, sub)">
-                              <i class="bi bi-clock-history"></i>
+                            <button type="button" class="action-pill-btn action-pill-info" aria-label="Lihat riwayat" @click="openHistoryModal(activeTab, sub)">
+                              <i class="bi bi-clock-history" aria-hidden="true"></i>
                             </button>
                           </td>
-                          <td class="text-center text-muted small">
+                          <td class="text-center pe-3 text-muted small">
                             {{ formatDate(getItem(sub.key, activeTab)?.lastUpdated) }}
                           </td>
                         </tr>
                       </tbody>
                       <tfoot>
-                        <tr class="table-light fw-bold">
-                          <td :colspan="isBarcodeEnabled ? 3 : 2">Total Fisik</td>
-                          <td class="text-center">{{ summary[activeTab]?.fisik ?? 0 }}</td>
-                          <td colspan="3" class="text-center">
-                            <span class="badge" :class="`bg-${summary[activeTab]?.status.cls ?? 'secondary'}`">
+                        <tr class="stock-tfoot-row fw-bold">
+                          <td class="ps-3" :colspan="isBarcodeEnabled ? 3 : 2">Total Fisik</td>
+                          <td class="text-center tabular-num">{{ summary[activeTab]?.fisik ?? 0 }}</td>
+                          <td colspan="3" class="text-center pe-3">
+                            <span class="badge rounded-pill px-3 py-1" :class="`bg-${summary[activeTab]?.status.cls ?? 'secondary'}`">
                               {{ summary[activeTab]?.status.label ?? "-" }}
                             </span>
                           </td>
@@ -352,30 +315,30 @@
                   </div>
 
                   <div v-else class="table-responsive">
-                    <table class="table table-hover mb-0">
-                      <thead class="table-light">
+                    <table class="table stock-table align-middle mb-0">
+                      <thead>
                         <tr>
-                          <th style="width: 44px">No</th>
+                          <th class="ps-3" style="width: 44px">No</th>
                           <th>Jenis Barang</th>
                           <th class="text-center">Jumlah</th>
                           <th class="text-center">Aksi</th>
-                          <th class="text-center">Terakhir Update</th>
+                          <th class="text-center pe-3">Terakhir Update</th>
                         </tr>
                       </thead>
                       <tbody>
                         <tr v-for="(card, idx) in nonComputerCards" :key="card.id">
-                          <td class="fw-semibold">{{ idx + 1 }}</td>
-                          <td class="fw-semibold">{{ card.label }}</td>
+                          <td class="ps-3 text-muted fw-semibold">{{ idx + 1 }}</td>
+                          <td class="fw-semibold text-dark">{{ card.label }}</td>
                           <td class="text-center">
-                            <span class="badge bg-primary fs-6 px-2">{{ getQty(card.id, "stok-komputer") }}</span>
+                            <span class="qty-pill qty-pill-primary">{{ getQty(card.id, "stok-komputer") }}</span>
                           </td>
                           <td class="text-center">
-                            <button class="btn btn-primary btn-sm" @click="openKomputerModal(card.id)">
-                              <i class="bi bi-pencil me-1"></i>
-                              Update
+                            <button type="button" class="action-pill-btn action-pill-primary" @click="openKomputerModal(card.id)">
+                              <i class="bi bi-pencil" aria-hidden="true"></i>
+                              <span>Update</span>
                             </button>
                           </td>
-                          <td class="text-center text-muted small">
+                          <td class="text-center pe-3 text-muted small">
                             {{ formatDate(getItem("stok-komputer", card.id)?.lastUpdated) }}
                           </td>
                         </tr>
@@ -458,7 +421,6 @@
       :hala-types="HALA_TYPES"
       :hala-labels="HALA_LABELS"
       :staff-options="staffOptions"
-      :keterangan-opts="KETERANGAN_OPTS"
       :saving="saving"
       @submit="submitStockUpdate"
     />
@@ -483,7 +445,6 @@
       :is-quick-scan="barcodeForm.isQuickScan"
       :table-rows="tableRows"
       :staff-options="staffOptions"
-      :keterangan-opts="KETERANGAN_OPTS"
       :color-types="COLOR_TYPES"
       :color-labels="COLOR_LABELS"
       :hala-types="HALA_TYPES"
@@ -521,6 +482,14 @@
       :hala-labels="HALA_LABELS"
       @reverted="handleRevertSuccess"
     />
+
+    <!-- Modal Rincian Warna / Jenis Perhiasan dari Card Summary -->
+    <SummaryDetailModal
+      :card-id="summaryDetailMeta.cardId"
+      :card-label="summaryDetailMeta.cardLabel"
+      :detail-mode="summaryDetailMeta.detailMode"
+      :breakdown="summaryDetailMeta.breakdown"
+    />
   </div>
 </template>
 
@@ -536,6 +505,7 @@ import KomputerUpdateModal from "@/components/inventory/KomputerUpdateModal.vue"
 import BarcodeUpdateModal from "@/components/inventory/BarcodeUpdateModal.vue";
 import HistoryModal from "@/components/inventory/HistoryModal.vue";
 import BarcodeRincianModal from "@/components/inventory/BarcodeRincianModal.vue";
+import SummaryDetailModal from "@/components/inventory/SummaryDetailModal.vue";
 
 // Barcode-tracking specific components
 import MutationLog from "@/components/inventory/barcode-tracking/MutationLog.vue";
@@ -547,7 +517,6 @@ import CatalogSearchPanel from "@/components/inventory/barcode-tracking/CatalogS
 import { useBarcodeDiscrepancies } from "@/composables/useBarcodeDiscrepancies";
 
 import {
-  KETERANGAN_OPTS,
   calcFisikTotal,
   fetchAllStockData,
   getStockStatus,
@@ -569,10 +538,16 @@ import { getStockScopeCollections, getScopedStockCacheKey } from "@/utils/invent
 import {
   catalogRevision,
   getBarcodeCountsByLocationAndCategory,
+  getBarcodeDetailCountsByLocationAndCategory,
   hasCatalogLocationIndex,
   syncCatalogIndex,
 } from "@/services/catalog-index-service";
-import { canonicalizeLocation, extractLatestPhysicalStockStamp, hasFeatureUserAccess } from "@/utils/catalog-search";
+import {
+  buildSummaryDetailBreakdown,
+  canonicalizeLocation,
+  extractLatestPhysicalStockStamp,
+  hasFeatureUserAccess,
+} from "@/utils/catalog-search";
 
 const { toast, error: showError } = useAlert();
 const auth = useAuthStore();
@@ -732,6 +707,12 @@ const barcodeCountsByLocCat = computed(() => {
   return getBarcodeCountsByLocationAndCategory(auth.activeFloor);
 });
 
+const barcodeDetailCountsByLocCat = computed(() => {
+  catalogRevision.value;
+  if (!isBarcodeEnabled.value || !hasCatalogLocationIndex(auth.activeFloor)) return null;
+  return getBarcodeDetailCountsByLocationAndCategory(auth.activeFloor);
+});
+
 function syncBarcodeCounts() {
   if (!auth.activeFloor || !isBarcodeEnabled.value) return;
   syncCatalogIndex(auth.activeFloor, { syncDetails: false }).catch(() => {});
@@ -754,10 +735,6 @@ const tabs = computed(() => enabledCards.value);
 const hasTabs = computed(() => tabs.value.length > 0);
 const tableRows = computed(() => resolveScopedTableRows(displaySettings.value.tableRows, activeScopeKey.value));
 const isComputerTab = computed(() => getCardType(activeTab.value) === "computer");
-const showRincianColumn = computed(() => {
-  const mode = getScopedDetailMode(activeTab.value);
-  return mode === "color" || mode === "hala";
-});
 const isSupervisorOrAdmin = computed(() => ["supervisor", "admin"].includes(auth.userRole?.toLowerCase()));
 const canAccessDiscrepancy = computed(() =>
   hasFeatureUserAccess(displaySettings.value?.discrepancyAccessUsers, auth.userRole, auth.user)
@@ -768,6 +745,17 @@ const canAccessCatalog = computed(() =>
 const latestPhysicalStockStamp = computed(() => extractLatestPhysicalStockStamp(stockData.value));
 const barcodeDiscrepanciesStore = useBarcodeDiscrepancies();
 const unresolvedDiscrepanciesCount = barcodeDiscrepanciesStore.unresolvedCount;
+
+const mainNavTabs = computed(() => [
+  { id: "agregat", label: "Stok Summary", icon: "bi bi-grid-3x3-gap" },
+  ...(canAccessCatalog.value ? [{ id: "cariBarang", label: "Cari Barang", icon: "bi bi-search" }] : []),
+  { id: "lacakFisik", label: "Lacak Barang", icon: "bi bi-arrow-left-right" },
+  { id: "stokOpname", label: "Stok Opname", icon: "bi bi-clipboard-check" },
+  { id: "klipBarang", label: "Klip Barcode", icon: "bi bi-paperclip" },
+  ...(canAccessDiscrepancy.value
+    ? [{ id: "selisihStok", label: "Laporan Selisih", icon: "bi bi-shield-exclamation", badge: unresolvedDiscrepanciesCount.value }]
+    : []),
+]);
 
 const summaryGridStyle = computed(() => {
   const grid = displaySettings.value.summaryGrid || {};
@@ -821,6 +809,55 @@ function getCardType(id) {
   return getCardById(id)?.type || "simple";
 }
 
+function getCardDetailModeReactive(cardId) {
+  if (isExternalMode.value) return "default";
+  const card = getCardById(cardId);
+  if (card) {
+    const mode = String(card.detailMode || "").trim().toLowerCase();
+    if (mode === "color" || mode === "hala" || mode === "default") return mode;
+    if (card.type === "color") return "color";
+    if (card.type === "hala") return "hala";
+    return "default";
+  }
+  return getCardDetailMode(cardId);
+}
+
+const summaryDetailCat = ref("");
+
+const summaryDetailMeta = computed(() => {
+  const cat = summaryDetailCat.value;
+  if (!cat) {
+    return {
+      cardId: "",
+      cardLabel: "",
+      detailMode: "default",
+      breakdown: { rows: [], totalFisik: 0, totalKomputer: 0, totalDiff: 0 },
+    };
+  }
+  const card = getCardById(cat);
+  const detailMode = getCardDetailModeReactive(cat);
+  const isHala = detailMode === "hala";
+  return {
+    cardId: cat,
+    cardLabel: card?.label || cat,
+    detailMode,
+    breakdown: buildSummaryDetailBreakdown({
+      category: cat,
+      detailMode,
+      types: isHala ? HALA_TYPES.value : COLOR_TYPES.value,
+      labels: isHala ? HALA_LABELS.value : COLOR_LABELS.value,
+      stockData: stockData.value,
+      tableRows: tableRows.value,
+      barcodeDetailCountsByLocCat: barcodeDetailCountsByLocCat.value,
+    }),
+  };
+});
+
+function openSummaryDetailModal(cardId) {
+  summaryDetailCat.value = cardId;
+  showModal("summaryDetailModal");
+}
+
 function getStockDiff(cardId) {
   const fisik = toInt(summary.value?.[cardId]?.fisik);
   const komputer = toInt(summary.value?.[cardId]?.komputer);
@@ -862,23 +899,6 @@ function getCategoryIconType(cardId = "") {
   if (id.includes("GIWANG")) return "giwang";
   if (id.includes("BERLIAN")) return "berlian";
   return "default";
-}
-
-function cardStyle(cardId) {
-  const card = getCardById(cardId);
-  const start = card?.colorStart || "#eef7ff";
-  const end = card?.colorEnd || "#8cc8ff";
-  return {
-    background: `linear-gradient(135deg, ${start} 0%, ${end} 100%)`,
-  };
-}
-
-function summaryValueClass(cat) {
-  const fisik = toInt(summary.value?.[cat]?.fisik);
-  const komputer = toInt(summary.value?.[cat]?.komputer);
-  if (fisik < komputer) return "text-danger";
-  if (fisik === komputer) return "text-success";
-  return "text-primary";
 }
 
 function getItem(subDoc, mainCat) {
@@ -1036,7 +1056,7 @@ function switchStockScope(nextScope) {
   const target = nextScope === "external" && isExternalEnabled.value ? "external" : "toko";
   if (stockScope.value === target) return;
 
-  ["stockUpdateModal", "komputerUpdateModal", "historyModal", "barcodeUpdateModal", "barcodeRincianModal"].forEach(closeModal);
+  ["stockUpdateModal", "komputerUpdateModal", "historyModal", "barcodeUpdateModal", "barcodeRincianModal", "summaryDetailModal"].forEach(closeModal);
   if (target === "external") {
     mainTab.value = "agregat";
   }
@@ -1386,9 +1406,79 @@ onUnmounted(() => {
 
 <style scoped>
 .stock-page {
-  --tab-bg: linear-gradient(135deg, #c4dbf7 0%, #dbe9fc 100%);
+  --ease: cubic-bezier(0.32, 0.72, 0, 1);
+  font-family: "Plus Jakarta Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
 }
 
+.tabular-num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Main Navigation Pill Tray */
+.main-pills-container {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+  padding: 4px;
+  background: rgba(15, 23, 42, 0.04);
+  border: 1px solid rgba(15, 23, 42, 0.05);
+  border-radius: 1.15rem;
+}
+
+.main-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 0;
+  border-radius: 0.9rem;
+  padding: 8px 16px;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: #64748b;
+  background: transparent;
+  cursor: pointer;
+  transition: transform 0.3s var(--ease), background-color 0.3s var(--ease), color 0.3s var(--ease), box-shadow 0.3s var(--ease);
+}
+
+.main-pill-btn:hover:not(.active) {
+  color: #0f172a;
+  background: rgba(255, 255, 255, 0.55);
+}
+
+.main-pill-btn:active {
+  transform: scale(0.98);
+}
+
+.main-pill-btn:focus-visible,
+.cat-tab-btn:focus-visible,
+.action-pill-btn:focus-visible,
+.scan-cta-btn:focus-visible {
+  outline: 2px solid #4361ee;
+  outline-offset: 2px;
+}
+
+.main-pill-btn.active {
+  background: #ffffff;
+  color: #3f37c9;
+  box-shadow: 0 2px 6px -2px rgba(15, 23, 42, 0.1);
+}
+
+.main-pill-badge {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #dc2626;
+  color: #ffffff;
+  font-size: 0.66rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Summary Grid & Modern Low-Shadow Cards */
 .summary-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1396,21 +1486,15 @@ onUnmounted(() => {
 }
 
 @media (min-width: 768px) {
-  .summary-grid {
-    grid-template-columns: repeat(var(--summary-md-cols, 2), minmax(0, 1fr));
-  }
+  .summary-grid { grid-template-columns: repeat(var(--summary-md-cols, 2), minmax(0, 1fr)); }
 }
 
 @media (min-width: 992px) {
-  .summary-grid {
-    grid-template-columns: repeat(var(--summary-lg-cols, 3), minmax(0, 1fr));
-  }
+  .summary-grid { grid-template-columns: repeat(var(--summary-lg-cols, 3), minmax(0, 1fr)); }
 }
 
 @media (min-width: 1200px) {
-  .summary-grid {
-    grid-template-columns: repeat(var(--summary-xl-cols, 3), minmax(0, 1fr));
-  }
+  .summary-grid { grid-template-columns: repeat(var(--summary-xl-cols, 3), minmax(0, 1fr)); }
 }
 
 .summary-grid-item {
@@ -1418,31 +1502,47 @@ onUnmounted(() => {
 }
 
 .jewelry-summary-card {
+  --st-ink: #0f172a;
+  --st-bg: rgba(15, 23, 42, 0.06);
   position: relative;
-  background: linear-gradient(180deg, var(--card-color-start-alpha, rgba(238, 247, 255, 0.16)) 0%, #ffffff 42%);
-  border-radius: 14px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  border-radius: 1rem;
+  box-shadow: 0 2px 8px -4px rgba(15, 23, 42, 0.06);
   cursor: pointer;
   overflow: hidden;
-  transition: transform 0.22s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.22s cubic-bezier(0.4, 0, 0.2, 1), border-color 0.2s ease;
   display: flex;
   flex-direction: column;
+  transition: transform 0.32s var(--ease), box-shadow 0.32s var(--ease), border-color 0.32s var(--ease), background-color 0.32s var(--ease);
 }
 
 .jewelry-summary-card:hover {
-  transform: translateY(-3px);
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.08);
-  border-color: #d1d5db;
+  transform: translateY(-2px);
+  box-shadow: 0 8px 18px -8px rgba(15, 23, 42, 0.1);
+  border-color: rgba(15, 23, 42, 0.1);
+}
+
+.jewelry-summary-card:active {
+  transform: scale(0.99);
 }
 
 .jewelry-summary-card.is-active {
-  box-shadow: 0 0 0 2px var(--card-color-end, #c5a059), 0 8px 20px rgba(0, 0, 0, 0.08);
+  background: linear-gradient(180deg, var(--card-color-start-alpha, rgba(238, 247, 255, 0.16)) 0%, #ffffff 72%);
+  border-color: var(--card-color-end, #4361ee);
+  box-shadow: 0 8px 20px -10px rgba(15, 23, 42, 0.14);
 }
 
 .card-accent-stripe {
-  height: 4px;
+  height: 3px;
   width: 100%;
+  opacity: 0.55;
   background: linear-gradient(90deg, var(--card-color-start, #eef7ff) 0%, var(--card-color-end, #8cc8ff) 100%);
+  transition: opacity 0.3s var(--ease);
+}
+
+.jewelry-summary-card.is-active .card-accent-stripe,
+.jewelry-summary-card:hover .card-accent-stripe {
+  opacity: 1;
 }
 
 .card-inner {
@@ -1469,80 +1569,66 @@ onUnmounted(() => {
 .category-icon-box {
   width: 36px;
   height: 36px;
-  border-radius: 9px;
+  border-radius: 10px;
   background: linear-gradient(135deg, var(--card-color-start, #eef7ff) 0%, var(--card-color-end, #8cc8ff) 100%);
   color: #1e293b;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.06);
 }
 
 .jewelry-icon {
-  width: 20px;
-  height: 20px;
+  width: 19px;
+  height: 19px;
   color: #1e293b;
 }
 
 .category-info {
-  display: flex;
-  flex-direction: column;
   min-width: 0;
 }
 
 .category-name {
-  font-size: 0.95rem;
+  font-size: 0.92rem;
   font-weight: 700;
   margin: 0;
-  letter-spacing: 0.02em;
-  color: #1e293b;
+  letter-spacing: 0.01em;
+  color: #0f172a;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
+.status-klop { --st-ink: #047857; --st-bg: rgba(16, 185, 129, 0.1); }
+.status-kurang { --st-ink: #dc2626; --st-bg: rgba(220, 38, 38, 0.09); }
+.status-lebih { --st-ink: #2563eb; --st-bg: rgba(37, 99, 235, 0.09); }
+
 .status-pill {
-  padding: 3px 10px;
-  border-radius: 9999px;
-  font-size: 0.95rem;
-  font-weight: 700;
-  letter-spacing: 0.03em;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 0.94rem;
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: 0.02em;
   text-transform: uppercase;
   white-space: nowrap;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
-}
-
-.pill-klop {
-  background-color: #ecfdf5;
-  color: #059669;
-  border: 1px solid rgba(16, 185, 129, 0.25);
-}
-
-.pill-kurang {
-  background-color: #fef2f2;
-  color: #dc2626;
-  border: 1px solid rgba(239, 68, 68, 0.25);
-}
-
-.pill-lebih {
-  background-color: #eff6ff;
-  color: #2563eb;
-  border: 1px solid rgba(59, 130, 246, 0.25);
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  background: var(--st-bg);
+  color: var(--st-ink);
 }
 
 .card-metric-section {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding-top: 2px;
 }
 
 .metric-label {
   font-size: 0.68rem;
   font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.07em;
   color: #64748b;
 }
 
@@ -1555,121 +1641,261 @@ onUnmounted(() => {
 .metric-number {
   font-size: 1.7rem;
   font-weight: 800;
-  line-height: 1.2;
+  line-height: 1.15;
   letter-spacing: -0.02em;
-  color: #0f172a;
+  font-variant-numeric: tabular-nums;
+  color: var(--st-ink);
 }
 
 .metric-unit {
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   font-weight: 600;
   text-transform: uppercase;
-  color: #94a3b8;
-}
-
-/* Status Klop - Hijau */
-.status-klop .metric-number {
-  color: #059669;
-}
-.status-klop .metric-unit {
-  color: #10b981;
-}
-
-/* Status Kurang - Merah */
-.status-kurang .metric-number {
-  color: #dc2626;
-}
-.status-kurang .metric-unit {
-  color: #ef4444;
-}
-
-/* Status Lebih - Biru */
-.status-lebih .metric-number {
-  color: #2563eb;
-}
-.status-lebih .metric-unit {
-  color: #3b82f6;
+  color: var(--st-ink);
+  opacity: 0.72;
 }
 
 .card-bottom-row {
   padding-top: 8px;
-  border-top: 1px solid #f1f5f9;
+  border-top: 1px solid rgba(15, 23, 42, 0.05);
   font-size: 0.78rem;
   color: #64748b;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.card-detail-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  border-radius: 999px;
+  padding: 2px 9px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #3f37c9;
+  background: rgba(67, 97, 238, 0.1);
+  cursor: pointer;
+  transition: background-color 0.25s var(--ease), transform 0.25s var(--ease);
+}
+
+.card-detail-btn:hover {
+  background: rgba(67, 97, 238, 0.18);
+}
+
+.card-detail-btn:active {
+  transform: scale(0.96);
+}
+
+.card-detail-btn:focus-visible {
+  outline: 2px solid #4361ee;
+  outline-offset: 2px;
 }
 
 .system-stock-text strong {
   color: #1e293b;
+  font-variant-numeric: tabular-nums;
 }
 
-.nav-tabs.compact {
-  border-bottom: 3px solid #e9ecef;
-  background: var(--tab-bg);
-  border-radius: 12px 12px 0 0;
-  padding: 8px 10px;
+/* Main Data Table Surface */
+.stock-surface-card {
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  border-radius: 1rem;
+  box-shadow: 0 2px 8px -4px rgba(15, 23, 42, 0.06);
+}
+
+.header-icon-pill {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: rgba(67, 97, 238, 0.1);
+  color: #3f37c9;
+  display: inline-flex;
+  align-items: center;
   justify-content: center;
+}
+
+.scan-cta-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  border: 0;
+  border-radius: 999px;
+  padding: 5px 5px 5px 16px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #ffffff;
+  background: linear-gradient(135deg, #059669, #047857);
+  box-shadow: 0 4px 12px -4px rgba(5, 150, 105, 0.35);
+  cursor: pointer;
+  transition: transform 0.35s var(--ease), box-shadow 0.35s var(--ease);
+}
+
+.scan-cta-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 8px 18px -6px rgba(5, 150, 105, 0.42);
+}
+
+.scan-cta-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.scan-cta-orb {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.35s var(--ease);
+}
+
+.scan-cta-btn:hover:not(:disabled) .scan-cta-orb {
+  transform: scale(1.06);
+}
+
+/* Modern Category Tab Strip */
+.cat-tabs-strip {
+  display: flex;
   flex-wrap: wrap;
-  row-gap: 6px;
-  column-gap: 4px;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
+  gap: 4px;
+  padding: 4px;
+  background: #f1f5f9;
+  border-radius: 0.85rem;
 }
 
-.nav-tabs.compact::-webkit-scrollbar {
-  display: none;
-  width: 0;
-  height: 0;
+.cat-tab-btn {
+  border: 0;
+  border-radius: 0.65rem;
+  padding: 6px 12px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #64748b;
+  background: transparent;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.25s var(--ease), color 0.25s var(--ease), box-shadow 0.25s var(--ease);
 }
 
-.nav-tabs.compact .nav-link.active {
-  background: rgba(255, 255, 255, 0.75);
-  border: none;
-  border-bottom: 2px solid #3f37c9;
+.cat-tab-btn:hover:not(.active) {
+  color: #0f172a;
 }
 
-.table thead th {
-  font-size: 0.83rem;
+.cat-tab-btn.active {
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
+}
+
+.stock-table-wrap {
+  border: 1px solid rgba(15, 23, 42, 0.05);
+  border-radius: 0.85rem;
+  overflow: hidden;
+}
+
+.stock-table thead th {
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
   text-transform: uppercase;
+  color: #64748b;
+  background: #f8fafc;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.06);
+  padding-top: 10px;
+  padding-bottom: 10px;
   position: sticky;
   top: 0;
   z-index: 2;
-  background: #f3f5f8;
 }
 
-.table td,
-.table th {
-  vertical-align: middle;
+.stock-table tbody td {
+  border-bottom: 1px solid rgba(15, 23, 42, 0.045);
+  padding-top: 9px;
+  padding-bottom: 9px;
+}
+
+.stock-table tbody tr:hover {
+  background: rgba(67, 97, 238, 0.025);
+}
+
+.stock-tfoot-row td {
+  background: #f8fafc;
+  border-top: 1px solid rgba(15, 23, 42, 0.06);
+  border-bottom: 0;
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+
+.qty-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.85rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.qty-pill-success {
+  background: rgba(16, 185, 129, 0.12);
+  color: #047857;
+}
+
+.qty-pill-primary {
+  background: rgba(67, 97, 238, 0.1);
+  color: #3f37c9;
+}
+
+.action-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  border-radius: 999px;
+  padding: 5px 11px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.28s var(--ease), background-color 0.28s var(--ease);
+}
+
+.action-pill-btn:active {
+  transform: scale(0.96);
+}
+
+.action-pill-primary {
+  background: rgba(67, 97, 238, 0.09);
+  color: #3f37c9;
+}
+.action-pill-primary:hover {
+  background: rgba(67, 97, 238, 0.16);
+}
+
+.action-pill-success {
+  background: rgba(16, 185, 129, 0.11);
+  color: #047857;
+}
+.action-pill-success:hover {
+  background: rgba(16, 185, 129, 0.18);
+}
+
+.action-pill-info {
+  background: rgba(14, 165, 233, 0.11);
+  color: #0369a1;
+  padding: 5px 9px;
+}
+.action-pill-info:hover {
+  background: rgba(14, 165, 233, 0.19);
 }
 
 .table-responsive {
   max-height: none;
-}
-
-.main-pills-container {
-  background-color: #f1f3f7;
-  border: 1px solid #e2e8f0;
-}
-
-.main-pill-btn {
-  font-size: 0.9rem;
-  color: #64748b;
-  cursor: pointer;
-  outline: none;
-  background-color: transparent;
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-.main-pill-btn:hover:not(.active) {
-  color: #1e293b;
-  background-color: rgba(0, 0, 0, 0.04) !important;
-}
-
-.main-pill-btn.active {
-  background: linear-gradient(135deg, #5966e0 0%, #4c63d2 100%) !important;
-  color: #ffffff !important;
-  box-shadow: 0 4px 12px rgba(76, 99, 210, 0.35) !important;
 }
 </style>

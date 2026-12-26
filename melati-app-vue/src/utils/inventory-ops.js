@@ -1,4 +1,5 @@
 import {
+  canonicalizeLocation,
   reconcileCategoryDetailsCounts,
 } from "./catalog-search.js";
 
@@ -359,6 +360,161 @@ export function buildPostSaleStockMap(stockRows = [], resolvedLines = [], runnin
     }
   }
   return updated;
+}
+
+const PRIMARY_DESTINATION_ORDER = ["brankas", "posting", "sudah-posting", "barang-display"];
+const PRIMARY_DESTINATION_SET = new Set(PRIMARY_DESTINATION_ORDER);
+const CAUTION_DESTINATION_RE = /(?:rusak|batu[-_\s]?lepas|bermasalah|mutasi)/i;
+
+export function normalizeDestinationCanonicalKey(locKey = "") {
+  const canon = canonicalizeLocation(locKey).toLowerCase();
+  if (canon === "stok-brankas" || canon === "stok_brankas" || canon === "stok brankas") return "brankas";
+  if (canon === "rusak") return "barang-rusak";
+  return canon;
+}
+
+export function isPrimaryDestinationLocation(destKey = "") {
+  return PRIMARY_DESTINATION_SET.has(normalizeDestinationCanonicalKey(destKey));
+}
+
+export function isCautionDestinationLocation(destKey = "", label = "") {
+  const canon = normalizeDestinationCanonicalKey(destKey);
+  if (canon === "barang-rusak" || canon === "batu-lepas" || canon === "mutasi") return true;
+  return CAUTION_DESTINATION_RE.test(`${destKey} ${label}`);
+}
+
+/**
+ * Split destination options into primary daily locations and secondary/non-routine locations.
+ */
+export function partitionDestinationLocations(tableRows = [], includeMutasi = true) {
+  const seen = new Set();
+  const primary = [];
+  const other = [];
+
+  const pushRow = (rawRow) => {
+    const key = String(rawRow?.key || "").trim();
+    if (!key) return;
+    const canon = normalizeDestinationCanonicalKey(key);
+    // Manual stock location syncs automatically from Mutasi Kode, so exclude it as a scan destination.
+    if (!canon || canon === "manual" || seen.has(canon)) return;
+    seen.add(canon);
+
+    const label = String(rawRow?.label || key).trim() || key;
+    const item = {
+      key,
+      canonicalKey: canon,
+      label,
+      isPrimary: PRIMARY_DESTINATION_SET.has(canon),
+      caution: isCautionDestinationLocation(key, label),
+    };
+
+    if (item.isPrimary) {
+      primary.push(item);
+    } else {
+      other.push(item);
+    }
+  };
+
+  for (const row of tableRows || []) {
+    if (row?.enabled === false) continue;
+    pushRow(row);
+  }
+
+  if (includeMutasi) {
+    pushRow({ key: "mutasi", label: "Mutasi" });
+  }
+
+  primary.sort(
+    (a, b) => PRIMARY_DESTINATION_ORDER.indexOf(a.canonicalKey) - PRIMARY_DESTINATION_ORDER.indexOf(b.canonicalKey)
+  );
+
+  const isRusakItem = (it) =>
+    it.canonicalKey === "barang-rusak" ||
+    it.canonicalKey === "batu-lepas" ||
+    /rusak|batu[-_\s]?lepas/i.test(it.label);
+  const isOwnerItem = (it) =>
+    it.canonicalKey === "owner" || /\bowner\b/i.test(it.label);
+
+  const rusakItems = other.filter(isRusakItem);
+  const orderedOther = other.filter((it) => !isRusakItem(it));
+  const ownerIndex = orderedOther.findIndex(isOwnerItem);
+  if (rusakItems.length > 0 && ownerIndex !== -1) {
+    orderedOther.splice(ownerIndex + 1, 0, ...rusakItems);
+    return { primary, other: orderedOther };
+  }
+
+  return { primary, other };
+}
+
+/**
+ * Summarize scanned barcodes by current origin location for pre-submit route preview.
+ */
+export function summarizeBarcodeOrigins(checkedItems = [], isInputBaruMode = false) {
+  const counts = new Map();
+  let newCount = 0;
+
+  for (const item of checkedItems || []) {
+    if (!item?.exists) {
+      if (isInputBaruMode) newCount += 1;
+      continue;
+    }
+    const loc = normalizeDestinationCanonicalKey(item.location) || String(item.location || "").trim();
+    if (!loc) continue;
+    counts.set(loc, (counts.get(loc) || 0) + 1);
+  }
+
+  const groups = Array.from(counts.entries()).map(([key, count]) => ({ key, count }));
+  if (newCount > 0) {
+    groups.push({ key: "sistem_baru", count: newCount });
+  }
+  return groups;
+}
+
+const DEFAULT_DESTINATION_NOTES = {
+  brankas: "Restok",
+  posting: "Restok",
+  "sudah-posting": "Sudah Posting",
+  "barang-display": "Dipajang",
+  "barang-rusak": "Rusak / Batu Lepas",
+  "batu-lepas": "Rusak / Batu Lepas",
+  admin: "Wishlist Customer",
+  dp: "Wishlist Customer",
+  "keep-staf": "Keep Staf",
+  "keep-staff": "Keep Staf",
+  owner: "Owner / Contoh Custom",
+  "kode-bermasalah": "Kode Bermasalah",
+  mutasi: "Mutasi",
+};
+
+/**
+ * Resolve automatic mutation note from the selected destination key/label.
+ */
+export function resolveDefaultDestinationNote(destKey = "", destLabel = "") {
+  const canon = normalizeDestinationCanonicalKey(destKey);
+  if (DEFAULT_DESTINATION_NOTES[canon]) return DEFAULT_DESTINATION_NOTES[canon];
+  const normalizedText = `${destKey} ${destLabel}`.toLowerCase();
+  if (/keep\s*staff?/.test(normalizedText)) return "Keep Staf";
+  if (/\bowner\b/.test(normalizedText)) return "Owner / Contoh Custom";
+  if (/kode\s*bermasalah/.test(normalizedText)) return "Kode Bermasalah";
+  if (/rusak|batu\s*lepas/.test(normalizedText)) return "Rusak / Batu Lepas";
+  return String(destLabel || destKey || "").trim() || "Mutasi Barcode";
+}
+
+/**
+ * Filter and rank staff names (exact -> prefix -> substring) for quick Enter selection.
+ */
+export function filterStaffOptions(staffOptions = [], query = "") {
+  const q = String(query || "").trim().toLowerCase();
+  const list = (staffOptions || []).map((s) => String(s || "").trim()).filter(Boolean);
+  if (!q) return list;
+  const score = (name) => {
+    const low = name.toLowerCase();
+    if (low === q) return 0;
+    return low.startsWith(q) ? 1 : 2;
+  };
+  return list
+    .filter((name) => name.toLowerCase().includes(q))
+    .sort((a, b) => score(a) - score(b) || a.localeCompare(b, "id"));
 }
 
 export const EXTERNAL_STOCK_KEYS = Object.freeze(["brankas", "barang-display", "admin"]);
